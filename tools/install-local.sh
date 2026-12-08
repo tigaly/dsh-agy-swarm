@@ -53,6 +53,6 @@ node -e "
 " "$TARGET"
 
 echo "== 5/5 完成"
-echo "下一步：重启 DSH（插件在进程启动时加载），重启后到 设置 → 蜂群 检查配置页，"
-echo "在任意会话的「对话 | 轨迹」右侧点「蜂群」页签检查会话面板。"
+echo "下一步：重启 DSH（插件在进程启动时加载），重启后到 设置 → 鲸群 检查配置页，"
+echo "在任意会话的「对话 | 轨迹」右侧点「鲸群」页签检查会话面板。"
 echo "回滚：rm -rf '$TARGET' && mv '$BACKUP_ROOT/dsh-agy-swarm-$STAMP' '$TARGET'"

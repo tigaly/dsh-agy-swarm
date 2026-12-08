@@ -32,9 +32,11 @@ const themeCss = String.raw`
   --dsw-alias-bg-base: #f5f7fa;
   --dsw-alias-bg-module-platform: #fff;
   --dsw-alias-state-business-primary: #3478f6;
+  --dsw-alias-state-success-primary: #34865f;
   --dsw-alias-state-error-primary: #d93843;
   --dsw-alias-interactive-bg-hover: #edf3fc;
   --dsw-alias-interactive-hover-solid: #e5ebf3;
+  --dsw-alias-interactive-bg-hover-solid: #e5ebf3;
   --dsw-radius-md: 8px;
   --dsw-radius-lg: 12px;
   --dsw-alias-border-radius-lg: 12px;
@@ -130,9 +132,19 @@ window.__ModuleLoader__ = {
   const App = page === 'settings' ? components.SettingsPage : components.SessionPage;
   const rootClass = page === 'settings' ? 'dsw-plugin-shell agy-settings-shell' : 'dsw-plugin-shell';
   const props = page === 'settings' ? {} : { sessionId: slots.current.sessionId, useProjection };
-  const root = window.ReactDOM.createRoot(document.getElementById('app'));
+  class PreviewBoundary extends React.Component {
+    constructor(props) { super(props); this.state = { failed: false }; }
+    static getDerivedStateFromError() { return { failed: true }; }
+    componentDidCatch(error) { recordPreviewError(error); }
+    render() { return this.state.failed ? null : this.props.children; }
+  }
+  window.__previewDebug = { page, appType: typeof App, appName: App && App.name, board: data.board, reactVersion: React.version };
+  const root = window.ReactDOM.createRoot(document.getElementById('app'), {
+    onCaughtError: recordPreviewError,
+    onUncaughtError: recordPreviewError,
+  });
   const renderedAt = Date.now();
-  root.render(React.createElement('div', { className: rootClass }, React.createElement(App, props)));
+  window.ReactDOM.flushSync(() => root.render(React.createElement('div', { className: rootClass }, React.createElement(PreviewBoundary, null, React.createElement(App, props)))));
 
   function ready() {
     if (page === 'settings') {

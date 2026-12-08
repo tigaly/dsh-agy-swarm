@@ -339,7 +339,7 @@ test('module registers settings, session conversation tab and legacy slots witho
   assert.equal(registrations.length, 6)
   const bySlot = new Map(registrations.map(item => [item.injected, item.registration.descriptor]))
   assert.equal(bySlot.get('settings.section').id, 'agy-swarm')
-  assert.equal(bySlot.get('settings.section').order, 22)
+  assert.equal(bySlot.get('settings.section').order, 12)
   assert.equal(bySlot.get('settings.section').label(), 'settings.tab')
   assert.equal(bySlot.get('settings.section').locale, 'dsh-agy-swarm')
   assert.equal(bySlot.get('settings.section.icon').id, 'agy-swarm')
@@ -386,7 +386,7 @@ test('session and board scopes remount and clear sensitive unsent drafts', async
   assert.ok(componentStart >= 0 && componentEnd > componentStart)
   const snippet = source.slice(componentStart, componentEnd).replace(
     'return { SettingsPage, SessionPage, LivePanel, CommandView }',
-    'return { SettingsPage, SessionPage, LivePanel, CommandView, StartBoard, Composer, MemberCard }',
+    'return { SettingsPage, SessionPage, LivePanel, CommandView, StartBoard, Composer, MemberCard, Tabs }',
   )
   let hooks = [], cursor = 0, pendingEffects = []
   const depsChanged = (a, b) => !a || !b || a.length !== b.length || a.some((value, index) => !Object.is(value, b[index]))
@@ -484,11 +484,15 @@ test('session and board scopes remount and clear sensitive unsent drafts', async
   assert.equal(tree.props.key, 'start-session-A')
   projected = boardFixture()
   tree = render(components.SessionPage, { sessionId: 'session-A', useProjection: () => projected })
+  findAll(tree, node => node.props?.className === 'agy-session-toolbar')[0].props.children[0].props.onChange('messages')
+  tree = render(components.SessionPage, { sessionId: 'session-A', useProjection: () => projected })
   let composer = findAll(tree, node => node.type === components.Composer)[0]
   assert.equal(composer.props.key, `composer-session-A-${projected.id}`)
   assert.ok(findAll(tree, node => node.type === components.MemberCard).every(node => node.props.key.startsWith(`member-session-A-${projected.id}-`)))
   composer.props.setMode('tell'); composer.props.setTarget('frontend')
   tree = render(components.SessionPage, { sessionId: 'session-B', useProjection: () => projected })
+  tree = render(components.SessionPage, { sessionId: 'session-B', useProjection: () => projected })
+  findAll(tree, node => node.props?.className === 'agy-session-toolbar')[0].props.children[0].props.onChange('messages')
   tree = render(components.SessionPage, { sessionId: 'session-B', useProjection: () => projected })
   composer = findAll(tree, node => node.type === components.Composer)[0]
   assert.equal(composer.props.key, `composer-session-B-${projected.id}`)

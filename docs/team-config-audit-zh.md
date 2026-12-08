@@ -1,4 +1,4 @@
-# 蜂群（agy-swarm）团队配置审计
+# 鲸群（agy-swarm）团队配置审计
 
 - 审计日期：2026-12-08
 - 代码基线：`2641b58`，工作区分支 `audit/team-config`
@@ -157,7 +157,7 @@ node tools/simulate-team.mjs
 
 ### 6.5 无命中不是完全静默，但最容易被误认为“团队已经开工”
 
-followup 会交给协调者，命令也会返回已启动；但在协调者实际调用 `swarm_assign` 之前，board 只有 coordinator + monitor。检查自动建队是否发生，应看是否存在 worker/verifier 成员，而不是只看“Swarm 已启动”。
+followup 会交给协调者，命令也会返回已启动；但在协调者实际调用 `swarm_assign` 之前，board 只有 coordinator + monitor。检查自动建队是否发生，应看是否存在 worker/verifier 成员，而不是只看“Whale Pod 已启动”。
 
 ### 6.6 空关键词不会触发 `every` 空真值误命中
 

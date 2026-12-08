@@ -187,7 +187,10 @@ export async function capturePreview({
     const navigation = await cdp.send('Page.navigate', { url: pathToFileURL(htmlPath).href }, sessionId);
     if (navigation.errorText) throw new Error(`Could not open preview HTML: ${navigation.errorText}`);
 
-    await waitUntil(cdp, sessionId, `document.body?.dataset.previewReady === 'true'`, Math.max(20000, timeoutMs + 10000), 'rendered content');
+    await waitUntil(cdp, sessionId, `document.body?.dataset.previewReady === 'true' || document.body?.dataset.previewError === 'true'`, Math.max(20000, timeoutMs + 10000), 'rendered content').catch(async (error) => {
+      const debug = await evaluate(cdp, sessionId, `JSON.stringify({ previewError: window.__previewError, ready: document.body?.dataset.previewReady, app: document.querySelector('#app')?.innerHTML?.slice(0, 1200), moduleLoaded: Boolean(window.__swarmPreview), react: Boolean(window.React), reactDom: Boolean(window.ReactDOM), detail: window.__previewDebug })`).catch(() => 'debug unavailable');
+      throw new Error(`${error.message}\nPreview debug: ${debug}`);
+    });
 
     if (page === 'session' && tab !== 'overview') {
       const tabIndexes = { messages: 1, members: 2, graph: 3 };

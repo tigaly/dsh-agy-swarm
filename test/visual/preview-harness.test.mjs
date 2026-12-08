@@ -19,8 +19,8 @@ test('fixtures satisfy the real component config, catalog and board contracts', 
   assert.equal(options.providerModels.gateway.provider, 'gateway');
   assert.ok(options.providerModels.gateway.models.every((model) => model.id && model.name));
   assert.ok(board.id && board.title && board.objective && board.phase);
-  assert.equal(board.members.length, 3);
-  assert.equal(board.posts.length, 3);
+  assert.equal(board.members.length, 8);
+  assert.equal(board.posts.length, 14);
 });
 
 test('client instrumentation is in memory and does not modify the checked-in file', async () => {

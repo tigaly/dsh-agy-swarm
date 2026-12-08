@@ -91,7 +91,7 @@ export function createBoard() {
     version: 3,
     id: 'session-preview',
     sessionId: 'session-preview',
-    title: '鲸群插件 UI 与配置可靠性验收',
+    title: '蜂群插件 UI 与配置可靠性验收',
     objective: '以静态数据复核设置页、会话拓扑、成员状态和失败降级，不连接真实 DSH。',
     phase: 'active',
     members: [

@@ -248,9 +248,9 @@ test('real Edge replay controls, live cursor, mentions, zoom and fullscreen work
       await evaluate(`document.querySelector('[aria-label="放大"]').click()`);
       await waitUntil(`document.querySelector('.agy-honeycomb').style.width === '110%'`);
       await evaluate(`document.querySelector('[aria-label="全屏"]').click()`);
-      await waitUntil(`document.fullscreenElement || document.querySelector('.agy-graph-card.is-fullscreen')`);
+      await waitUntil(`(document.fullscreenElement || document.querySelector('.agy-graph-card.is-fullscreen')) && document.querySelector('[aria-label="退出全屏"]')?.getClientRects().length > 0`);
       await evaluate(`document.querySelector('[aria-label="退出全屏"]').click()`);
-      await waitUntil(`!document.fullscreenElement && !document.querySelector('.agy-graph-card.is-fullscreen')`);
+      await waitUntil(`!document.fullscreenElement && !document.querySelector('.agy-graph-card.is-fullscreen') && document.querySelector('[aria-label="全屏"]')?.getClientRects().length > 0`);
       await evaluate(`document.querySelector('[aria-label="首条"]').click()`);
       await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('0 of 15')`);
       await evaluate(`document.querySelector('.agy-replay-play').click()`);

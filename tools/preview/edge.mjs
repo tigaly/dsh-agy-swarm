@@ -1,0 +1,238 @@
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { metricsExpression } from './html.mjs';
+
+export function findReactUmd(explicitRoot) {
+  const roots = [
+    explicitRoot,
+    process.env.SWARM_PREVIEW_DEPS,
+    resolve('node_modules'),
+    process.env.DSH_HOME && join(process.env.DSH_HOME, 'profiles', 'desktop', 'node_modules'),
+    'D:\\DSH_HOME\\profiles\\desktop\\node_modules',
+    'N:\\pi-tmp\\swarm-preview-deps',
+  ].filter(Boolean);
+  for (const root of roots) {
+    for (const base of [root, join(root, 'node_modules')]) {
+      const react = join(base, 'react', 'umd', 'react.production.min.js');
+      const reactDom = join(base, 'react-dom', 'umd', 'react-dom.production.min.js');
+      if (existsSync(react) && existsSync(reactDom)) return { root: base, react, reactDom };
+    }
+  }
+  throw new Error([
+    'React UMD files were not found.',
+    'Install them outside the repository with:',
+    'npm install --prefix N:\\pi-tmp\\swarm-preview-deps --save-exact react@18.3.1 react-dom@18.3.1',
+    'Or pass --deps <directory containing node_modules>.',
+  ].join('\n'));
+}
+
+export function findEdge(explicitPath) {
+  const candidates = [
+    explicitPath,
+    process.env.EDGE_PATH,
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  ].filter(Boolean);
+  const edge = candidates.find((candidate) => existsSync(candidate));
+  if (!edge) throw new Error('Microsoft Edge was not found. Pass --edge <msedge.exe path>.');
+  return edge;
+}
+
+class CdpConnection {
+  constructor(socket) {
+    this.socket = socket;
+    this.nextId = 0;
+    this.pending = new Map();
+    socket.addEventListener('message', (event) => {
+      const message = JSON.parse(String(event.data));
+      if (!message.id || !this.pending.has(message.id)) return;
+      const { resolve: resolvePending, reject, timer } = this.pending.get(message.id);
+      this.pending.delete(message.id);
+      clearTimeout(timer);
+      if (message.error) reject(new Error(`${message.error.message} (${message.error.code})`));
+      else resolvePending(message.result || {});
+    });
+    socket.addEventListener('close', () => {
+      for (const { reject, timer } of this.pending.values()) {
+        clearTimeout(timer);
+        reject(new Error('Edge DevTools connection closed.'));
+      }
+      this.pending.clear();
+    });
+  }
+
+  static async connect(url) {
+    const socket = new WebSocket(url);
+    await new Promise((resolveOpen, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timed out connecting to Edge DevTools.')), 10000);
+      socket.addEventListener('open', () => { clearTimeout(timer); resolveOpen(); }, { once: true });
+      socket.addEventListener('error', () => { clearTimeout(timer); reject(new Error('Could not connect to Edge DevTools.')); }, { once: true });
+    });
+    return new CdpConnection(socket);
+  }
+
+  send(method, params = {}, sessionId) {
+    const id = ++this.nextId;
+    const message = { id, method, params };
+    if (sessionId) message.sessionId = sessionId;
+    return new Promise((resolveSend, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`DevTools command timed out: ${method}`));
+      }, 30000);
+      this.pending.set(id, { resolve: resolveSend, reject, timer });
+      this.socket.send(JSON.stringify(message));
+    });
+  }
+
+  close() {
+    this.socket.close();
+  }
+}
+
+async function waitForDevTools(child, portFile) {
+  let childError = '';
+  child.once('error', (error) => { childError = error.message; });
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (childError) throw new Error(`Could not start Edge: ${childError}`);
+    if (child.exitCode !== null) throw new Error(`Edge exited before DevTools was ready (code ${child.exitCode}).`);
+    try {
+      const [port, path] = (await readFile(portFile, 'utf8')).trim().split(/\r?\n/);
+      if (port && path) return `ws://127.0.0.1:${port}${path}`;
+    } catch (error) {
+      if (!['ENOENT', 'EBUSY', 'EPERM'].includes(error.code)) throw error;
+    }
+    await sleep(50);
+  }
+  throw new Error('Timed out waiting for Edge DevToolsActivePort.');
+}
+
+async function evaluate(cdp, sessionId, expression, awaitPromise = false) {
+  const response = await cdp.send('Runtime.evaluate', {
+    expression, returnByValue: true, awaitPromise, userGesture: true,
+  }, sessionId);
+  if (response.exceptionDetails) {
+    const detail = response.exceptionDetails.exception?.description || response.exceptionDetails.text;
+    throw new Error(`Preview browser evaluation failed: ${detail}`);
+  }
+  return response.result?.value;
+}
+
+async function waitUntil(cdp, sessionId, expression, timeoutMs, description) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const state = await evaluate(cdp, sessionId, `(() => {
+      if (window.__previewError) return { fatal: window.__previewError };
+      return { ready: Boolean(${expression}) };
+    })()`);
+    if (state?.fatal) throw new Error(`Preview render failed: ${state.fatal}`);
+    if (state?.ready) return;
+    await sleep(50);
+  }
+  throw new Error(`Timed out waiting for ${description}.`);
+}
+
+async function keyboardFocus(cdp, sessionId, selector) {
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }, sessionId);
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }, sessionId);
+  const found = await evaluate(cdp, sessionId, `(() => {
+    const element = document.querySelector(${JSON.stringify(selector)});
+    if (!element || element.disabled) return false;
+    element.focus();
+    return document.activeElement === element;
+  })()`);
+  if (!found) throw new Error(`Could not focus preview element: ${selector}`);
+}
+
+export async function capturePreview({
+  html, viewport, page, tab = 'overview', focus = 'none', mode = 'normal', timeoutMs = 15000,
+  edgePath, scroll = 'top',
+}) {
+  const edge = findEdge(edgePath);
+  const tempRoot = process.env.SWARM_PREVIEW_TEMP || 'N:\\pi-tmp';
+  const runDir = await mkdtemp(join(tempRoot, 'swarm-preview-'));
+  const profileDir = join(runDir, 'profile');
+  const htmlPath = join(runDir, 'preview.html');
+  await writeFile(htmlPath, html, 'utf8');
+
+  let child;
+  let cdp;
+  let stderr = '';
+  try {
+    child = spawn(edge, [
+      '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profileDir}`,
+      '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+      '--disable-background-networking', '--disable-component-update', '--disable-sync',
+      '--metrics-recording-only', '--mute-audio', `about:blank`,
+    ], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+    child.stderr.on('data', (chunk) => { stderr = (stderr + String(chunk)).slice(-8000); });
+
+    const webSocketUrl = await waitForDevTools(child, join(profileDir, 'DevToolsActivePort'));
+    cdp = await CdpConnection.connect(webSocketUrl);
+    const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+    await cdp.send('Page.enable', {}, sessionId);
+    await cdp.send('Runtime.enable', {}, sessionId);
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false,
+      screenWidth: viewport.width, screenHeight: viewport.height,
+    }, sessionId);
+    await cdp.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+    }, sessionId);
+    const navigation = await cdp.send('Page.navigate', { url: pathToFileURL(htmlPath).href }, sessionId);
+    if (navigation.errorText) throw new Error(`Could not open preview HTML: ${navigation.errorText}`);
+
+    await waitUntil(cdp, sessionId, `document.body?.dataset.previewReady === 'true'`, Math.max(20000, timeoutMs + 10000), 'rendered content');
+
+    if (page === 'session' && tab !== 'overview') {
+      const tabIndexes = { messages: 1, members: 2, graph: 3 };
+      const tabIndex = tabIndexes[tab];
+      if (tabIndex === undefined) throw new Error(`Unsupported session tab: ${tab}`);
+      await evaluate(cdp, sessionId, `document.querySelectorAll('.agy-session-toolbar .agy-tabs [role="tab"]')[${tabIndex}].click()`);
+      const selectors = { messages: '.agy-post', members: '.agy-member-card', graph: '.agy-graph-node' };
+      await waitUntil(cdp, sessionId, `document.querySelector(${JSON.stringify(selectors[tab])})`, 5000, `${tab} tab`);
+    }
+
+    if (focus === 'task') {
+      if (page !== 'settings' || mode !== 'normal') throw new Error('--focus task requires normal settings page.');
+      await keyboardFocus(cdp, sessionId, '.agy-choice-card');
+    } else if (focus === 'save') {
+      if (page !== 'settings' || mode !== 'normal') throw new Error('--focus save requires normal settings page.');
+      await evaluate(cdp, sessionId, `document.querySelector('.agy-switch').click()`);
+      await waitUntil(cdp, sessionId, `!document.querySelector('.agy-savebar .agy-btn.primary').disabled`, 3000, 'enabled save button');
+      await keyboardFocus(cdp, sessionId, '.agy-savebar .agy-btn.primary');
+    } else if (focus !== 'none') {
+      throw new Error(`Unsupported focus target: ${focus}`);
+    }
+
+    if (scroll === 'bottom') {
+      await evaluate(cdp, sessionId, 'window.scrollTo(0, document.documentElement.scrollHeight)');
+    }
+
+    await evaluate(cdp, sessionId, 'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))', true);
+    const metrics = await evaluate(cdp, sessionId, metricsExpression);
+    if (metrics?.previewError) throw new Error(`Preview render failed: ${metrics.previewError}`);
+    const screenshot = await cdp.send('Page.captureScreenshot', {
+      format: 'png', fromSurface: true, captureBeyondViewport: false,
+    }, sessionId);
+    return { png: Buffer.from(screenshot.data, 'base64'), metrics, edge };
+  } catch (error) {
+    if (stderr) error.message += `\nEdge stderr (tail):\n${stderr}`;
+    throw error;
+  } finally {
+    if (cdp) {
+      try { await cdp.send('Browser.close'); } catch { /* process cleanup below */ }
+      cdp.close();
+    }
+    if (child && child.exitCode === null) {
+      await Promise.race([new Promise((resolveExit) => child.once('exit', resolveExit)), sleep(5000)]);
+      if (child.exitCode === null) child.kill();
+    }
+    await rm(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}

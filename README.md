@@ -92,4 +92,6 @@ Web 端为 RC 注册子代理列表底部插槽，为 Alpha 注册会话面板�
 - 修复继承路由崩溃：规则成员未单独指定 provider/model 时会读取 `undefined.provider` 导致启动失败；现在未指定路由的成员按协调者路由继承，并新增 `test/runtime-route.test.js` 守护。
 - 修正 `test/config.test.js` 中与校验逻辑不一致的旧断言（仓库基线原本 56/57）。
 - 新增离线预览与 UI 验收：`npm run preview`（真实 Edge + CDP，产物在 `.artifacts/preview/`），用法见 `docs/preview.md`。
+- 三步建队的前端任务类型补齐真实缺陷用词（配置页面 / 设置页 / 样式 / 按钮 / 布局 / 错位 / 配色 / 间距 / 交互 / 响应式 / 组件 / CSS / UE / UX / 界面），生成的规则能命中「按钮位置不对」这类需求；新增 `test/options.test.js`。
+- 窄屏（375px）会话面板页签最后 1px 裁切与进度文案插值修正。
 - 新增团队匹配模拟器 `tools/simulate-team.mjs` 与配置审计 `docs/team-config-audit-zh.md`（含可直接替换的推荐 YAML）。

@@ -48,7 +48,7 @@ node -e "
   const [dir, manifestPath, spec] = process.argv.slice(1);
   const pkg = JSON.parse(fs.readFileSync(dir + '/package.json', 'utf8'));
   for (const rel of ['lib/client.js', 'lib/avatar.js', 'lib/typert.host.js', 'index.js', 'src/host.js', 'src/service.js']) {
-    if (!fs.existsSync(dir + "/" + rel)) throw new Error('缺文件: ' + rel);
+    if (!fs.existsSync(dir + '/' + rel)) throw new Error('缺文件: ' + rel);
   }
   // DSH 每次启动都会按 profile manifest 重新 npm install；不钉住这里，重启后会被旧 tgz 覆盖。
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));

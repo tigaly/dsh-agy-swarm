@@ -2,7 +2,7 @@ const locale = (zh, en) => Object.freeze({ zh, en })
 
 export const TASK_TYPES = Object.freeze([
   { id: 'frontend', label: locale('前端', 'Frontend'), description: locale('页面、交互、样式与响应式体验', 'Pages, interaction, styling and responsive UX'),
-    keywords: ['前端', 'frontend', 'UI', '页面'] },
+    keywords: ['前端', 'frontend', 'UI', 'UE', 'UX', '界面', '页面', '配置页面', '设置页', '样式', '按钮', '布局', '错位', '配色', '间距', '交互', '响应式', '组件', 'CSS', '界面丑'] },
   { id: 'backend', label: locale('后端', 'Backend'), description: locale('接口、服务、数据与业务逻辑', 'APIs, services, data and business logic'),
     keywords: ['后端', 'backend', 'API', '接口'] },
   { id: 'debug', label: locale('调试修复', 'Debugging'), description: locale('复现问题、定位根因并修复缺陷', 'Reproduce, diagnose and fix defects'),

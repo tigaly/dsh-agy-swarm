@@ -61,7 +61,7 @@ export const projection = {
       // Broken plugin data can stop its own run; the host Session must remain readable.
       const at = new Date(event.time)
       const p = { no: board.posts.length + 1, at: Number.isNaN(at.getTime()) ? board.posts.at(-1)?.at ?? '' : at.toISOString(), from: 'system',
-        to: [], kind: 'notice', text: 'Swarm stopped at an unreadable board record #' + event.seq + '.' }
+        to: [], kind: 'notice', text: 'Whale Pod stopped at an unreadable board record #' + event.seq + '.' }
       return { ...state, board: { ...board, phase: 'stopped', posts: board.posts.concat(p) } }
     }
     const delta = parsed.data

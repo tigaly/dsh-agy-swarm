@@ -152,7 +152,7 @@ export class SwarmRemote {
   async stop(args) {
     argsOf(args, ['sessionId'])
     const { root, board } = this.active(args.sessionId)
-    this.rt.close(root, board, { phase: 'stopped', posts: [note('user', [], 'finish', '用户停止了本轮 Swarm。')] })
+    this.rt.close(root, board, { phase: 'stopped', posts: [note('user', [], 'finish', '用户停止了本轮 Whale Pod。')] })
     if (root.status === 'running') root.cancel({ kind: 'user' })
     return snapshot(this.rt.board(root))
   }

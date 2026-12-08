@@ -39,16 +39,22 @@ test('讨论板正序滚底、上滚未读与回底清未读逻辑存在', async
   assert.match(source, /followRef\.current = atBottom; setShowLatest\(!atBottom\)/);
 });
 
-test('所有跟踪文件无“蜂群”残留，命令和工具标识未被文案替换破坏', async () => {
-  const result = spawnSync('git', ['grep', '-n', '蜂群', '--', '.'], { encoding: 'utf8' });
+test('所有跟踪文件无旧中文产品名残留，命令和工具标识未被文案替换破坏', async () => {
+  const legacyName = ['蜂', '群'].join('');
+  const result = spawnSync('git', ['grep', '-n', legacyName, '--', '.'], { encoding: 'utf8' });
   assert.equal(result.status, 1, result.stdout || result.stderr);
-  const [index, tools] = await Promise.all([
+  const [index, tools, remote, board] = await Promise.all([
     readFile(new URL('../index.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/tools.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/remote.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/board.js', import.meta.url), 'utf8'),
   ]);
   assert.match(index, /ctx\.commands\.register\(\{ name: 'swarm', definitionId: 'dsh-agy-swarm'/);
   assert.match(index, /export const name = 'agy-swarm'/);
   assert.doesNotMatch(index + tools, /\/Whale Pod|agy-Whale Pod/);
+  assert.match(remote, /用户停止了本轮 Whale Pod/);
+  assert.match(board, /Whale Pod stopped at an unreadable board record/);
+  assert.doesNotMatch(remote + board, /用户停止了本轮 Swarm|Swarm stopped at an unreadable board record/);
   for (const name of ['swarm_assign', 'swarm_post', 'swarm_report', 'swarm_review', 'swarm_manage', 'swarm_finish']) {
     assert.match(tools, new RegExp(`register\\('${name}'`));
   }

@@ -21,6 +21,7 @@ vm.runInContext(`${source.slice(start + startMarker.length, end)}\nglobalThis.pu
   normalizeConfig, cleanConfig, validateConfig, parseKeywords, utf8Length, moveItem,
   prepareOptions, buildRule, addTeamRule, findMatchingTeam, teamSelectionKey, commonWorkerRoute, updateRuleTaskTypes, withWorkerRole, uniqueAlias, withConfigurationMetadata,
   commandBoardId, commandMatchesBoard, boardStats, filterPosts, buildGraph,
+  scrollTimelineToLatest, timelineFollowsLatest, timelineOuterScroller, buildHoneycomb, buildMentionEdges,
 }`, context, { filename: 'client-pure.js' })
 const pure = context.pureApi
 

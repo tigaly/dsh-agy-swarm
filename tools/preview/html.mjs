@@ -50,20 +50,27 @@ button, input, textarea, select { font: inherit; }
 #app { min-height: 100vh; }
 `;
 
+const constrainedSessionCss = `
+/* 会话 slot 在 DSH 中占固定高度；默认预览同样约束高度，page 布局则验证页面滚动回退。 */
+body.preview-session { height: 100vh; overflow: hidden; }
+body.preview-session #app { height: 100%; min-height: 0; }
+body.preview-session #app > .dsw-plugin-shell { height: 100%; min-height: 0; }
+`;
+
 function serialize(value) {
   return JSON.stringify(value).replaceAll('<', '\\u003c');
 }
 
-export function buildPreviewHtml({ clientSource, reactSource, reactDomSource, data, page, locale, mode, timeoutMs }) {
+export function buildPreviewHtml({ clientSource, reactSource, reactDomSource, data, page, locale, mode, timeoutMs, constrainSession = true }) {
   return `<!doctype html>
 <html lang="${locale === 'en' ? 'en' : 'zh-CN'}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Whale Pod preview: ${page} / ${mode}</title>
-<style>${themeCss}</style>
+<style>${themeCss}${constrainSession ? constrainedSessionCss : ''}</style>
 </head>
-<body>
+<body class="${page === 'session' ? 'preview-session' : 'preview-settings'}">
 <div id="app"></div>
 <script>
 window.__previewError = '';
@@ -125,9 +132,18 @@ window.__ModuleLoader__ = {
   const t = (key, params = {}) => String(dictionary[key] || key).replace(/\\{([a-zA-Z]+)\\}/g, (_, name) => String(params[name] ?? ''));
   const components = window.__swarmPreview.createComponents(React, t, remoteCall);
   const slots = { current: { sessionId: 'session-preview' } };
+  let updatePreviewBoard = null;
   const useProjection = () => {
-    const [board] = React.useState(() => copy(data.board));
+    const [board, setBoard] = React.useState(() => copy(data.board));
+    updatePreviewBoard = setBoard;
     return board;
+  };
+  window.__previewAppendPost = (text = '预览新消息：自动跟随最新。') => {
+    const last = data.board.posts.at(-1);
+    const at = new Date(Date.parse(last.at) + 60000).toISOString();
+    data.board = { ...data.board, posts: data.board.posts.concat({ no: last.no + 1, from: 'coordinator', to: ['ui-designer'], kind: 'message', text, at }) };
+    window.ReactDOM.flushSync(() => updatePreviewBoard(copy(data.board)));
+    return data.board.posts.length;
   };
   const App = page === 'settings' ? components.SettingsPage : components.SessionPage;
   const rootClass = page === 'settings' ? 'dsw-plugin-shell agy-settings-shell' : 'dsw-plugin-shell';
@@ -138,7 +154,7 @@ window.__ModuleLoader__ = {
     componentDidCatch(error) { recordPreviewError(error); }
     render() { return this.state.failed ? null : this.props.children; }
   }
-  window.__previewDebug = { page, appType: typeof App, appName: App && App.name, board: data.board, reactVersion: React.version };
+  window.__previewDebug = { page, appType: typeof App, appName: App && App.name, reactVersion: React.version };
   const root = window.ReactDOM.createRoot(document.getElementById('app'), {
     onCaughtError: recordPreviewError,
     onUncaughtError: recordPreviewError,
@@ -194,12 +210,18 @@ export const metricsExpression = String.raw`(() => {
   });
   const firstRemoteCall = remoteEvents.find((event) => event.type === 'call');
   const graph = document.querySelector('.agy-graph-scroll');
+  const sessionScroll = document.querySelector('.agy-session-scroll');
+  const pageScroll = document.scrollingElement;
+  const postElements = [...document.querySelectorAll('.agy-post')];
+  const graphSvg = document.querySelector('.agy-honeycomb');
+  const latestButton = document.querySelector('.agy-latest-button');
   const settings = document.querySelector('.agy-settings');
   const form = document.querySelector('.agy-settings-stack');
   const savebar = document.querySelector('.agy-savebar');
   const builder = document.querySelector('.agy-builder');
   const firstRule = document.querySelector('.agy-rule');
   return {
+    probe: window.__previewProbe || null,
     viewport: { width: innerWidth, height: innerHeight },
     document: {
       clientWidth: document.documentElement.clientWidth,
@@ -233,7 +255,22 @@ export const metricsExpression = String.raw`(() => {
       memberCards: document.querySelectorAll('.agy-member-card').length,
       posts: document.querySelectorAll('.agy-post').length,
       graphNodes: document.querySelectorAll('.agy-graph-node').length,
+      avatars: document.querySelectorAll('.agy-avatar-svg').length,
+      latestButton: Boolean(latestButton),
+      latestSeen: Boolean(window.__previewLatestSeen),
+      unread: latestButton?.querySelector('.agy-unread-badge')?.textContent || '0',
+      scroll: sessionScroll ? { top: Math.round(sessionScroll.scrollTop), height: sessionScroll.scrollHeight, clientHeight: sessionScroll.clientHeight, atBottom: sessionScroll.scrollHeight - sessionScroll.clientHeight - sessionScroll.scrollTop < 24 } : null,
+      pageScroll: pageScroll ? { top: Math.round(pageScroll.scrollTop), height: pageScroll.scrollHeight, clientHeight: pageScroll.clientHeight, atBottom: pageScroll.scrollHeight - pageScroll.clientHeight - pageScroll.scrollTop < 24 } : null,
+      visiblePosts: postElements.filter(element => { const box = element.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight; }).map(element => Number(element.id.split('-').at(-1))),
+      replayControls: [...document.querySelectorAll('.agy-replay-buttons button')].map(button => ({ label: button.getAttribute('aria-label'), disabled: button.disabled })),
+      graphModes: [...document.querySelectorAll('.agy-graph-modes button')].map(button => ({ text: button.textContent, pressed: button.getAttribute('aria-pressed'), disabled: button.disabled })),
+      graphEdges: document.querySelectorAll('.agy-graph-edge').length,
+      graphTransform: graphSvg?.style.width || null,
+      replayStatus: document.querySelector('.agy-replay-status')?.textContent || null,
+      graphControls: [...document.querySelectorAll('.agy-graph-tools button')].map(button => ({ label: button.getAttribute('aria-label'), disabled: button.disabled })),
+      graphNodeRects: [...document.querySelectorAll('.agy-hex-shape')].map(element => rect(element)),
       graph: graph ? { rect: rect(graph), clientWidth: graph.clientWidth, scrollWidth: graph.scrollWidth, overflowX: getComputedStyle(graph).overflowX } : null,
+      layout: ['.agy-session-toolbar', '.agy-session-content', '.agy-member-directory', '.agy-member-searchbar', '.agy-member-card', '.agy-member-head', '.agy-member-identity', '.agy-member-name', '.agy-member-summary', '.agy-member-side'].map(selector => { const element = document.querySelector(selector); return element ? { selector, parent: element.parentElement?.className, rect: rect(element), display: getComputedStyle(element).display, position: getComputedStyle(element).position, margin: getComputedStyle(element).margin, padding: getComputedStyle(element).padding } : { selector }; }),
     },
     focus: active ? {
       tag: active.tagName,

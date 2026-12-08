@@ -150,7 +150,7 @@ async function keyboardFocus(cdp, sessionId, selector) {
 
 export async function capturePreview({
   html, viewport, page, tab = 'overview', focus = 'none', mode = 'normal', timeoutMs = 15000,
-  edgePath, scroll = 'top',
+  edgePath, scroll = 'auto', probe = null,
 }) {
   const edge = findEdge(edgePath);
   const tempRoot = process.env.SWARM_PREVIEW_TEMP || 'N:\\pi-tmp';
@@ -199,6 +199,9 @@ export async function capturePreview({
       await evaluate(cdp, sessionId, `document.querySelectorAll('.agy-session-toolbar .agy-tabs [role="tab"]')[${tabIndex}].click()`);
       const selectors = { messages: '.agy-post', members: '.agy-member-card', graph: '.agy-graph-node' };
       await waitUntil(cdp, sessionId, `document.querySelector(${JSON.stringify(selectors[tab])})`, 5000, `${tab} tab`);
+      if (tab === 'messages' && scroll === 'auto') {
+        await waitUntil(cdp, sessionId, `(() => { const posts = document.querySelectorAll('.agy-post'); const last = posts[posts.length - 1]; if (!last) return false; const box = last.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight; })()`, 5000, 'automatic latest scroll');
+      }
     }
 
     if (focus === 'task') {
@@ -213,8 +216,22 @@ export async function capturePreview({
       throw new Error(`Unsupported focus target: ${focus}`);
     }
 
-    if (scroll === 'bottom') {
-      await evaluate(cdp, sessionId, 'window.scrollTo(0, document.documentElement.scrollHeight)');
+    if (scroll === 'latest') {
+      await evaluate(cdp, sessionId, `document.querySelector('.agy-session-scroll')?.scrollTo(0, 0)`);
+      await waitUntil(cdp, sessionId, `document.querySelector('.agy-latest-button')`, 3000, 'latest button after scrolling up');
+      await evaluate(cdp, sessionId, `window.__previewLatestSeen = true; document.querySelector('.agy-latest-button')?.click()`);
+      await waitUntil(cdp, sessionId, `!document.querySelector('.agy-latest-button')`, 3000, 'latest button dismissed');
+    } else if (scroll === 'bottom' || (scroll === 'top' && page === 'session')) {
+      const target = page === 'session' ? `document.querySelector('.agy-session-scroll')` : 'window';
+      await evaluate(cdp, sessionId, `(() => { const target = ${target}; if (!target) return false; target.scrollTo(0, ${scroll === 'bottom' ? '(target === window ? document.documentElement.scrollHeight : target.scrollHeight)' : '0'}); return true; })()`);
+      await evaluate(cdp, sessionId, 'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))', true);
+    }
+
+    if (probe) {
+      await probe({
+        evaluate: (expression, awaitPromise = false) => evaluate(cdp, sessionId, expression, awaitPromise),
+        waitUntil: (expression, timeout = 5000, description = 'preview probe') => waitUntil(cdp, sessionId, expression, timeout, description),
+      });
     }
 
     await evaluate(cdp, sessionId, 'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))', true);

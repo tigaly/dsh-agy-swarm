@@ -1,0 +1,394 @@
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { EVENT, LEAD, MONITOR, byName, line, note, openBoard, plan, retire } from './board.js'
+import { resolveAutoAssignment } from './config.js'
+
+const blocks = text => [{ type: 'text', text }]
+const isChild = member => member.role === 'worker' || member.role === 'verifier'
+const sameRoute = (a, b) => a && b && a.provider === b.provider && a.model === b.model
+const sameEffort = (a, b) => (a?.reasoningEffort ?? undefined) === (b?.reasoningEffort ?? undefined)
+const faultText = error => String(error?.message ?? error).slice(0, 400)
+const addressed = (post, name) => post.kind !== 'goal' && post.to.includes(name)
+
+export class SwarmRuntime {
+  constructor(ctx, projection, quietMs, appendRecord) {
+    this.ctx = ctx
+    this.projection = projection
+    this.quietMs = quietMs
+    this.appendRecord = appendRecord
+    this.inflight = new Map()
+    this.timers = new Map()
+    this.epochs = new Map()
+    this.closed = false
+  }
+
+  board(root) { return this.projection.stateOf(root.session).board }
+
+  // rootOf verifies exact live Agent identity. A separately opened child has no tree authority.
+  locate(agent) {
+    if (!agent || this.closed) return
+    const root = agent.session.header.origin === 'subagent'
+      ? this.ctx.agents.get(agent.session.header.parentSession) : agent
+    if (!root || this.ctx.agents.get(root.id) !== root) return
+    const board = this.board(root)
+    const member = board?.members.find(m => m.id === agent.id)
+    if (!member) return
+    try { if (this.ctx.subagents.rootOf(agent) !== root) return }
+    catch (error) { if (error.code === 'UNAUTHORIZED') return; throw error }
+    return { root, board, member }
+  }
+
+  require(agent, roles) {
+    const found = this.locate(agent)
+    if (!found || found.board.phase !== 'active' || found.member.state === 'killed'
+      || (roles && !roles.includes(found.member.role))) throw new Error('This action is unavailable to this swarm member.')
+    return found
+  }
+
+  current(root, id) {
+    if (this.closed || this.ctx.agents.get(root.id) !== root) return
+    const board = this.board(root)
+    if (board?.id === id && board.phase === 'active') return board
+  }
+
+  // The read, validation and append happen in one JS turn. Await only after commit.
+  change(root, id, delta) {
+    const board = this.current(root, id)
+    if (!board) throw new Error('The swarm changed or closed. Read the board again.')
+    const update = [...(delta.update ?? [])]
+    for (const m of board.members) {
+      if (m.state === 'paused' && delta.posts?.some(p =>
+        ['post', 'report', 'review'].includes(p.kind) && p.to.includes(m.name))) {
+        update.unshift({ id: m.id, state: 'waiting', fault: '' })
+      }
+    }
+    this.appendRecord(root.session, EVENT, { version: 1, rootId: root.id, boardId: id, ...delta, update })
+    return this.board(root)
+  }
+
+  open(root, objective) {
+    if (this.ctx.subagents.rootOf(root) !== root) throw new Error('Start a swarm in its coordinator conversation.')
+    if (this.board(root)?.phase === 'active') throw new Error('A swarm is active. Use /swarm post or continue in this conversation.')
+    if (!this.ctx.subagents.getProvider('spawn')) throw new Error('The profile needs the DSH in-process spawn provider.')
+    const board = openBoard(root, objective)
+    this.appendRecord(root.session, EVENT, { version: 1, rootId: root.id, boardId: board.id, open: board })
+    return board
+  }
+
+  start(root, objective, attachments) {
+    const board = this.open(root, objective)
+    try {
+      root.followup(createUserMessage({ source: { kind: 'user' },
+        content: [...attachments, ...blocks(`/swarm ${objective}\nCoordinate this objective using swarm_assign. Refer to /swarm board for the shared record.`)] }))
+    } catch (error) {
+      this.change(root, board.id, { phase: 'stopped', posts: [note('system', [], 'notice', 'Coordinator input was rejected.')] })
+      throw error
+    }
+    this.monitor(root, board.id)
+    return { board: this.board(root), mode: 'followup' }
+  }
+
+  /** Start from live Remote configuration, falling back to the legacy coordinator flow. */
+  async startConfigured(root, objective, attachments, config, signal = new AbortController().signal) {
+    const assignment = resolveAutoAssignment(config, objective)
+    if (assignment.mode === 'followup') return this.start(root, objective, attachments)
+    const routes = new Map(assignment.workers.map(worker => {
+      const route = worker.route
+      return [JSON.stringify([route.provider, route.model, route.reasoningEffort]), route]
+    }))
+    // Reject unauthorized or unavailable configured routes before creating a board.
+    await Promise.all([...routes.values()].map(route => this.validateRoute(root, route, signal)))
+    signal.throwIfAborted()
+    const board = this.open(root, objective)
+    try {
+      const selection = root.model.current()
+      const defaultRoute = selection && { provider: selection.provider, model: selection.model,
+        ...(selection.reasoningEffort && { reasoningEffort: selection.reasoningEffort }) }
+      const delta = plan(board, { workers: assignment.workers }, defaultRoute)
+      // The explicit followup below is the coordinator's copy of the goal (and attachments).
+      delta.update = [...(delta.update ?? []), { id: root.id, cursor: board.posts.at(-1)?.no ?? 0 }]
+      await this.publish(root, board.id, delta)
+      signal.throwIfAborted()
+      const names = assignment.rules.map(rule => rule.name).join(', ')
+      root.followup(createUserMessage({ source: { kind: 'user' }, content: [...attachments,
+        ...blocks(`/swarm ${objective}\nAssignments were created automatically by rules: ${names}. Coordinate the existing team; do not create duplicate assignments. Refer to /swarm board for the shared record.`)] }))
+    } catch (error) {
+      const current = this.current(root, board.id)
+      if (current) this.close(root, current, { phase: 'stopped',
+        posts: [note('system', [], 'notice', 'Automatic swarm startup failed: ' + faultText(error))] })
+      throw error
+    }
+    this.monitor(root, board.id)
+    return { board: this.board(root), mode: 'auto' }
+  }
+
+  async validateRoute(root, route, signal, human = false) {
+    if (!route) return
+    const current = root.model.current()
+    // Only an identical call route may skip DSH's reasoning-effort validation.
+    // Authorization below intentionally compares provider/model only.
+    if (sameRoute(current, route) && sameEffort(current, route)) return
+    const allowed = this.projection.stateOf(root.session).allowedRoutes
+    if ((!human || allowed !== null) && !allowed?.some(r => sameRoute(r, route))) {
+      throw new Error('Select an authorized DSH child model route, or ask the user to use /swarm model.')
+    }
+    const catalog = await this.ctx.llm.listModels(route.provider)
+    signal.throwIfAborted()
+    if (!catalog.some(m => m.id === route.model)) throw new Error('Model is absent from the selected provider’s DSH model catalog.')
+    await this.ctx.llm.resolveCallConfig(route, signal)
+  }
+
+  pending(board, m) {
+    if (m.state === 'killed' || m.state === 'paused' || m.role === 'monitor') return []
+    const pending = board.posts.filter(p => p.no > m.cursor && addressed(p, m.name))
+    // A verifier reads its brief with the first real assignment or mention.
+    if (m.role === 'verifier' && !m.started && pending.every(p => p.kind === 'brief')) return []
+    return pending
+  }
+
+  async publish(root, id, delta) {
+    this.change(root, id, delta)
+    await this.deliver(root, id)
+  }
+
+  async deliver(root, id) {
+    const board = this.current(root, id)
+    if (!board) return
+    const jobs = []
+    for (const m of board.members) {
+      if (!this.pending(board, m).length) continue
+      const key = id + '/' + m.id
+      let slot = this.inflight.get(key)
+      if (!slot) {
+        slot = { root, boardId: id, memberId: m.id, controller: new AbortController(), again: false }
+        this.inflight.set(key, slot)
+        slot.promise = Promise.resolve().then(async () => {
+          try {
+            do {
+              slot.again = false
+              await this.drain(slot)
+            } while (slot.again && !slot.controller.signal.aborted)
+          } finally { this.inflight.delete(key) }
+        })
+      } else slot.again = true
+      jobs.push(slot.promise)
+    }
+    await Promise.all(jobs)
+    this.monitor(root, id)
+  }
+
+  async drain({ root, boardId, memberId, controller }) {
+    const signal = controller.signal
+    for (;;) {
+      const board = this.current(root, boardId)
+      if (!board || signal.aborted) return
+      const m = board.members.find(m => m.id === memberId)
+      const pending = this.pending(board, m)
+      if (!pending.length) return
+      const text = pending.map(line).join('\n\n')
+      try {
+        // Flush the public outbox before handing an assignment to another Session.
+        await this.ctx.sessions.flush(root.session)
+        const current = this.current(root, boardId)?.members.find(item => item.id === m.id)
+        if (signal.aborted || !current || current.state === 'killed' || current.state === 'paused') return
+        if (m.role === 'coordinator') {
+          root.steer(createUserMessage({ source: { kind: 'agy-swarm', form: 'notice', summary: 'Swarm board' }, content: blocks(text) }))
+        } else if (m.started) {
+          await this.ctx.subagents.sendMessage(root, m.id, blocks(text), { signal })
+        } else {
+          const prompt = `Swarm objective:\n${board.objective}\n\nYou are @${m.name} (${m.role}). Your public brief:\n${m.brief}\n\nShared board:\n${text}`
+          const activation = await this.ctx.subagents.startActivation({
+            provider: 'spawn', parent: root, childId: m.id, name: this.hostName(m), label: '@' + m.name,
+            prompt: blocks(prompt), delivery: 'caller', signal,
+            maxDepth: this.ctx.subagents.resolveMaxDepth(),
+            ...(m.route && { agentOptions: m.route }), ...(m.cwd && { cwd: m.cwd }),
+          })
+          // Lifecycle events cover cold resumes too. Always observe the receipt's rejection.
+          activation.result.catch(e => this.ctx.logger.warn('Swarm child settlement: ' + faultText(e)))
+          if (signal.aborted || !this.current(root, boardId)) { await activation.dispose(); return }
+        }
+        if (!signal.aborted && this.current(root, boardId)) {
+          this.change(root, boardId, { update: [{ id: m.id, started: true, cursor: pending.at(-1).no }] })
+        }
+      } catch (error) {
+        if (signal.aborted || !this.current(root, boardId)) return
+        // A new end edge frees capacity. Keep the public assignment in the outbox until then.
+        if (['ACTIVATION_LIMIT_REACHED', 'ACTIVATION_CLOSING'].includes(error.code)) return
+        if (!m.started && ['DUPLICATE_CHILD', 'DUPLICATE_AGENT_NAME'].includes(error.code)) {
+          // A crash may separate native catalog admission from our cursor commit.
+          try {
+            const catalogId = await this.ctx.subagents.resolveName(root, this.hostName(m), signal)
+            if (signal.aborted || !this.current(root, boardId)) return
+            if (catalogId === m.id) {
+              this.change(root, boardId, { update: [{ id: m.id, started: true }] })
+              continue
+            }
+          } catch (lookupError) {
+            if (!signal.aborted) this.pause(root, boardId, m, faultText(lookupError))
+            return
+          }
+        }
+        this.pause(root, boardId, m, faultText(error))
+        return
+      }
+    }
+  }
+
+  hostName(member) {
+    // DSH's sibling catalog outlives a board. Keep aliases reusable on subsequent runs.
+    return member.name.slice(0, 23) + '-' + member.id.slice(0, 8)
+  }
+
+  pause(root, id, member, reason) {
+    const board = this.current(root, id)
+    const latest = board?.members.find(m => m.id === member.id)
+    if (!latest || ['paused', 'killed'].includes(latest.state)) return
+    this.change(root, id, {
+      update: [{ id: member.id, state: 'paused', fault: reason }],
+      posts: [note('system', member.role === 'coordinator' ? [] : [LEAD], 'notice', `@${member.name} paused: ${reason}`)],
+    })
+    if (member.role !== 'coordinator') this.later(() => this.deliver(root, id))
+  }
+
+  background(promise) {
+    promise.catch(e => { if (!this.closed) this.ctx.logger.warn('Swarm: ' + faultText(e)) })
+  }
+
+  // Native Session observers may run inside an append. DSH forbids reentrant writes.
+  later(action) {
+    this.background(Promise.resolve().then(() => this.closed ? undefined : action()))
+  }
+
+  onStart(info) {
+    const root = this.ctx.agents.get(info.parentSessionId)
+    const board = root && this.board(root)
+    const member = board?.members.find(m => m.id === info.id)
+    if (board?.phase !== 'active' || !member || member.state === 'killed') return
+    this.epochs.set(info.id, { runId: info.runId, root })
+    this.change(root, board.id, { update: [{ id: member.id, state: 'working', fault: '' }] })
+  }
+
+  onEnd(info) {
+    const root = this.ctx.agents.get(info.parentSessionId)
+    const board = root && this.board(root)
+    if (board?.phase !== 'active') return
+    const m = board.members.find(m => m.id === info.id)
+    const epoch = this.epochs.get(info.id)
+    if (m && m.state !== 'killed' && (!epoch?.runId || epoch.runId === info.runId)) {
+      this.epochs.delete(info.id)
+      if (info.stopReason === 'completed') {
+        this.change(root, board.id, { update: [{ id: m.id, state: 'waiting' }] })
+      } else this.pause(root, board.id, m, info.stopReason)
+    }
+    // Retry parked requests only after DSH has finished releasing this residency.
+    setImmediate(() => this.background(this.deliver(root, board.id)))
+  }
+
+  restore(agent) {
+    if (this.closed || this.ctx.agents.get(agent.id) !== agent) return
+    const parent = this.ctx.agents.get(agent.session.header.parentSession)
+    const parentBoard = parent && this.board(parent)
+    const m = parentBoard?.members.find(m => m.id === agent.id)
+    if (parentBoard?.phase === 'active' && m && m.state !== 'killed') {
+      if (m.pendingRoute) {
+        if (!sameRoute(agent.model.current(), m.route)) agent.model.select(m.route)
+        this.change(parent, parentBoard.id, { update: [{ id: m.id, pendingRoute: false }] })
+      }
+      if (!this.epochs.has(m.id)) this.epochs.set(m.id, { root: parent })
+      if (m.isolated) this.recordCheckout(agent, parent, parentBoard, m)
+    }
+    const board = this.board(agent)
+    if (board?.phase !== 'active') return
+    const update = board.members.filter(m => m.state === 'working' && this.ctx.agents.get(m.id)?.status !== 'running')
+      .map(m => ({ id: m.id, state: 'waiting' }))
+    if (update.length) this.change(agent, board.id, { update })
+    this.background(this.deliver(agent, board.id))
+  }
+
+  recordCheckout(agent, root, board, member) {
+    const checkout = this.projection.stateOf(agent.session).checkout
+    if (!checkout || member.state === 'killed' || member.checkout?.path === checkout.path) return
+    this.change(root, board.id, { update: [{ id: member.id, checkout }],
+      posts: [note(member.name, [], 'notice', 'Worktree ' + checkout.path + '\nBranch ' + checkout.branch)] })
+  }
+
+  monitor(root, id) {
+    const existing = this.timers.get(id)
+    if (existing) clearTimeout(existing)
+    this.timers.delete(id)
+    if (!this.current(root, id) || root.status === 'running') return
+    const timer = setTimeout(() => {
+      this.timers.delete(id)
+      const board = this.current(root, id)
+      if (!board || root.status === 'running' || byName(board, LEAD).state === 'paused') return
+      if (board.members.some(m => m.state === 'working' || this.inflight.has(id + '/' + m.id))) return
+      // One alert per substantive change. Status transitions and monitor delivery cannot rearm it.
+      const lastAlert = board.posts.findLastIndex(p => p.kind === 'monitor')
+      if (!board.posts.slice(lastAlert + 1).some(p => p.from === 'user' || p.to.length || p.kind === 'notice')) return
+      const text = 'All members are quiet while the swarm is open. Inspect the board, follow up on missing reports or reviews, or finish the verified work.'
+      this.background(this.publish(root, id, { posts: [note(MONITOR, [LEAD], 'monitor', text)] }))
+    }, this.quietMs)
+    timer.unref?.()
+    this.timers.set(id, timer)
+  }
+
+  agentStatus(agent, status) {
+    if (this.ctx.agents.get(agent.id) !== agent) return
+    if (agent.session.header.origin === 'subagent') {
+      // Human steering can wake a still-resident child without a new start edge.
+      if (status !== 'running') return
+      const found = this.locate(agent)
+      if (found?.board.phase === 'active' && !['working', 'killed'].includes(found.member.state))
+        this.change(found.root, found.board.id, { update: [{ id: agent.id, state: 'working', fault: '' }] })
+      return
+    }
+    const board = this.board(agent)
+    if (board?.phase !== 'active') return
+    const lead = byName(board, LEAD)
+    const state = status === 'running' ? 'working' : 'waiting'
+    if (!(lead.state === 'paused' && state === 'waiting') && lead.state !== state)
+      this.change(agent, board.id, { update: [{ id: agent.id, state, fault: '' }] })
+    this.monitor(agent, board.id)
+  }
+
+  cancelMember(root, id, member) {
+    this.inflight.get(id + '/' + member.id)?.controller.abort()
+    this.epochs.delete(member.id)
+    if (isChild(member)) this.ctx.subagents.interrupt(member.id, { kind: 'ancestor', agent: root })
+  }
+
+  async remove(root, board, name) {
+    const m = byName(board, name)
+    this.change(root, board.id, retire(board, m))
+    this.cancelMember(root, board.id, m)
+    await this.deliver(root, board.id)
+  }
+
+  close(root, board, delta) {
+    const update = board.members.filter(m => m.state !== 'killed').map(m => ({ id: m.id,
+      state: delta.phase === 'stopped' && isChild(m) ? 'killed' : 'waiting' }))
+    this.change(root, board.id, { ...delta, update })
+    clearTimeout(this.timers.get(board.id))
+    this.timers.delete(board.id)
+    for (const m of board.members) this.cancelMember(root, board.id, m)
+  }
+
+  detach(root) {
+    if (this.closed) return
+    for (const slot of this.inflight.values()) if (slot.root === root) slot.controller.abort()
+    const board = this.board(root)
+    if (board) { clearTimeout(this.timers.get(board.id)); this.timers.delete(board.id) }
+  }
+
+  async dispose() {
+    this.closed = true
+    for (const timer of this.timers.values()) clearTimeout(timer)
+    this.timers.clear()
+    for (const slot of this.inflight.values()) slot.controller.abort()
+    for (const [id, { root }] of this.epochs) {
+      if (this.ctx.agents.get(root.id) === root && this.ctx.agents.get(id))
+        this.ctx.subagents.interrupt(id, { kind: 'ancestor', agent: root })
+    }
+    await Promise.allSettled([...this.inflight.values()].map(slot => slot.promise))
+    this.epochs.clear()
+  }
+}

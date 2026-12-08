@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { LIMITS, normalizeConfig, resolveAutoAssignment } from '../src/config.js'
+
+const worker = (name = 'alice', extra = {}) => ({ name, brief: `Task for ${name}`, provider: 'test', model: 'base', ...extra })
+const rule = (id = 'api', extra = {}) => ({ id, name: id, enabled: true, match: 'any', keywords: ['api'], workers: [worker()], ...extra })
+
+test('defaults, stable generated ids, trimming, keyword dedupe and optional fields normalize', () => {
+  assert.deepEqual(normalizeConfig(), { quietMs: 30_000, autoAssign: true, rules: [] })
+  const source = rule('  rule-1  ', { name: '  API work  ', keywords: [' API ', 'api', ' Docs '],
+    workers: [worker('alice', { reasoningEffort: ' high ', group: ' devs ', cwd: ' D:\\work ', unknown: true })], unknown: true })
+  const first = normalizeConfig({ quietMs: 0, autoAssign: true, rules: [source] })
+  assert.equal(first.quietMs, 0)
+  assert.equal(first.rules[0].id, 'rule-1')
+  assert.equal(first.rules[0].name, 'API work')
+  assert.deepEqual(first.rules[0].keywords, ['API', 'Docs'])
+  assert.deepEqual(first.rules[0].workers[0], { name: 'alice', brief: 'Task for alice', provider: 'test', model: 'base',
+    reasoningEffort: 'high', group: 'devs', cwd: 'D:\\work' })
+  const generated = normalizeConfig({ rules: [{ ...rule('temporary'), id: undefined }] })
+  assert.match(generated.rules[0].id, /^[0-9a-f-]{36}$/)
+  assert.equal(normalizeConfig(generated).rules[0].id, generated.rules[0].id)
+  assert.deepEqual(normalizeConfig({ quietMs: 1, autoAssign: false, rules: [], extra: 'discard' }),
+    { quietMs: 1, autoAssign: false, rules: [] })
+})
+
+test('any/all matching is case-insensitive and merges matching workers in rule order', () => {
+  const config = { rules: [
+    rule('api', { name: 'API', keywords: ['API', 'backend'], workers: [worker('api-worker', { model: 'fast', reasoningEffort: 'max' })] }),
+    rule('docs', { name: 'Docs', match: 'all', keywords: ['WRITE', 'docs'], workers: [worker('doc-worker')] }),
+    rule('disabled', { name: 'Disabled', enabled: false, keywords: ['api'], workers: [worker('off-worker')] }),
+    rule('other', { name: 'Other', keywords: ['database'], workers: [worker('db-worker')] }),
+  ] }
+  const result = resolveAutoAssignment(config, 'Please WRITE the API docs')
+  assert.equal(result.mode, 'auto')
+  assert.deepEqual(result.rules.map(item => item.id), ['api', 'docs'])
+  assert.deepEqual(result.workers.map(item => item.name), ['api-worker', 'doc-worker'])
+  assert.deepEqual(result.workers[0].route, { provider: 'test', model: 'fast', reasoningEffort: 'max' })
+  assert.equal(resolveAutoAssignment(config, 'write docs').mode, 'auto')
+  assert.equal(resolveAutoAssignment(config, 'write guide').mode, 'followup')
+  assert.equal(resolveAutoAssignment({ ...config, autoAssign: false }, 'API').mode, 'followup')
+})
+
+test('configuration rejects duplicate ids, rule names and worker aliases globally', () => {
+  assert.throws(() => normalizeConfig({ rules: [rule('same'), rule('same', { workers: [worker('other')] })] }), /duplicate rule id/)
+  assert.throws(() => normalizeConfig({ rules: [rule('a', { name: 'Same' }), rule('b', { name: ' same ', workers: [worker('other')] })] }), /duplicate rule name/)
+  assert.throws(() => normalizeConfig({ rules: [rule('a'), rule('b')] }), /duplicate worker name/)
+  assert.throws(() => normalizeConfig({ rules: [rule('a', { workers: [worker('alice', { group: 'shared' })] }),
+    rule('b', { workers: [worker('shared')] })] }), /group collides/)
+})
+
+test('configuration rejects empty briefs, invalid aliases/routes and incomplete rules', () => {
+  for (const name of ['coordinator', 'lead', 'verifier-2', 'Alice', '-bad', 'a'.repeat(33)]) {
+    assert.throws(() => normalizeConfig({ rules: [rule('a', { workers: [worker(name)] })] }), /Invalid swarm configuration/)
+  }
+  assert.throws(() => normalizeConfig({ rules: [rule('a', { workers: [worker('alice', { brief: '  ' })] })] }), /brief requires text/)
+  assert.throws(() => normalizeConfig({ rules: [rule('a', { workers: [worker('alice', { provider: '' })] })] }), /provider requires text/)
+  assert.throws(() => normalizeConfig({ rules: [rule('a', { workers: [worker('alice', { model: '' })] })] }), /model requires text/)
+  assert.throws(() => normalizeConfig({ rules: [rule('a', { match: 'some' })] }), /match must be any or all/)
+  assert.throws(() => normalizeConfig({ rules: [rule('a', { keywords: [] })] }), /at least one keyword/)
+  assert.throws(() => normalizeConfig({ rules: [rule('a', { keywords: [' '] })] }), /keywords\[0\] requires text/)
+  assert.throws(() => normalizeConfig({ rules: [rule('a', { workers: [] })] }), /at least one worker/)
+})
+
+test('configuration enforces scalar, collection and serialized-size limits', () => {
+  assert.throws(() => normalizeConfig({ quietMs: -1 }), /quietMs/)
+  assert.throws(() => normalizeConfig({ quietMs: 1.5 }), /quietMs/)
+  assert.throws(() => normalizeConfig({ quietMs: LIMITS.quietMs + 1 }), /quietMs/)
+  assert.throws(() => normalizeConfig({ autoAssign: 'yes' }), /autoAssign/)
+  assert.throws(() => normalizeConfig({ rules: Array(LIMITS.rules + 1).fill(null) }), /rules exceeds/)
+  assert.throws(() => normalizeConfig({ rules: [rule('a', { keywords: Array.from({ length: LIMITS.keywords + 1 }, (_, i) => String(i)) })] }), /keywords exceeds/)
+  assert.throws(() => normalizeConfig({ rules: [rule('a', { workers: Array.from({ length: LIMITS.workersPerRule + 1 }, (_, i) => worker('w' + i)) })] }), /workers exceeds/)
+  assert.throws(() => normalizeConfig({ rules: [rule('a', { workers: [worker('alice', { brief: 'x'.repeat(LIMITS.brief + 1) })] })] }), /brief exceeds/)
+  const rules = Array.from({ length: 4 }, (_, r) => rule('r' + r, {
+    workers: Array.from({ length: 32 }, (_, w) => worker(`w-${r}-${w}`, { brief: 'x'.repeat(3000) })),
+  }))
+  assert.throws(() => normalizeConfig({ rules }), /serialized config exceeds/)
+})
+
+test('optional selection metadata survives round trips without changing keyword matching', () => {
+  const config = normalizeConfig({ rules: [rule('guided', { taskTypes: [' frontend ', 'frontend', 'backend'],
+    workers: [worker('frontend', { role: ' frontend ' })] })] })
+  assert.deepEqual(config.rules[0].taskTypes, ['frontend', 'backend'])
+  assert.equal(config.rules[0].workers[0].role, 'frontend')
+  const cleaned = normalizeConfig(JSON.parse(JSON.stringify(config)))
+  assert.deepEqual(cleaned, config)
+  assert.deepEqual(resolveAutoAssignment(config, 'API').workers.map(worker => worker.name), ['frontend'])
+  assert.equal(resolveAutoAssignment(config, 'frontend task only').mode, 'followup')
+  const withoutMetadata = { ...config, rules: config.rules.map(rule => {
+    const { taskTypes, ...rest } = rule
+    return { ...rest, workers: rule.workers.map(worker => { const { role, ...workerRest } = worker; return workerRest }) }
+  }) }
+  assert.deepEqual(resolveAutoAssignment(withoutMetadata, 'API').workers.map(worker => worker.name), ['frontend'])
+  assert.throws(() => normalizeConfig({ rules: [rule('bad', { taskTypes: 'frontend' })] }), /taskTypes must be an array/)
+  assert.throws(() => normalizeConfig({ rules: [rule('bad', { taskTypes: [' '] })] }), /taskTypes\[0\] requires text/)
+  assert.throws(() => normalizeConfig({ rules: [rule('bad', { taskTypes: ['x'.repeat(LIMITS.taskType + 1)] })] }), /taskTypes\[0\] exceeds/)
+  assert.throws(() => normalizeConfig({ rules: [rule('bad', { workers: [worker('alice', { role: 1 })] })] }), /workers\[0\]\.role must be a string/)
+  assert.throws(() => normalizeConfig({ rules: [rule('bad', { workers: [worker('alice', { role: 'x'.repeat(LIMITS.role + 1) })] })] }), /role exceeds/)
+})

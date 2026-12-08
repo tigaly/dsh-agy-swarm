@@ -1,0 +1,149 @@
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { LEAD, boardText, byName, finish, message, note, plan, report, review, revise } from './board.js'
+
+const string = (description, required = false) => ({ type: 'string', description, ...(required && { required }) })
+const route = { type: 'object', additionalProperties: false, properties: {
+  provider: string('DSH provider id.', true), model: string('Exact model id.', true),
+} }
+const output = { schema: { type: 'string' }, render: (_, text) => [{ type: 'text', text }] }
+const lead = ['coordinator'], allRoles = ['coordinator', 'worker', 'verifier']
+
+const coordinatorPolicy = `You coordinate this swarm in the current conversation. Use swarm_assign to name independent workers and publish one self-contained brief per worker. Each brief defines ownership, exclusions, deliverables and acceptance checks. Partition overlapping edits or sequence dependent work with board mentions. Use a shared directory by default. When isolation is requested, use an existing checkout as cwd, or have the worker use the host's enabled worktree tools and publish its branch and integration evidence. Ask for changes to land before verification and retirement.
+The runtime assigns independent verifiers. Route questions through swarm_post; use the revise action of swarm_manage when acceptance criteria change. End your turn between reports so the user can steer. When idle, do not poll. Use swarm_finish only after every retained worker has a current pass. Tell the user what was verified, what was retired and what remains uncertain. The user can inspect /swarm board.`
+
+export function registerSwarmTools(ctx, rt) {
+  function register(name, description, roles, parameters, execute) {
+    ctx.tools.register(defineTool({ name, description, parameters, output,
+      execute(args, exec) {
+        exec.signal.throwIfAborted()
+        return execute(args, rt.require(exec.agent, roles), exec.signal)
+      },
+    }), { when: ({ agent }) => {
+      const f = rt.locate(agent)
+      return !!f && f.board.phase === 'active' && f.member.state !== 'killed' && roles.includes(f.member.role)
+    } })
+  }
+
+  register('swarm_assign', 'Publish a batch of named, disjoint assignments and start their workers in parallel. An independent verifier is assigned per group of up to four workers.',
+    lead, {
+      title: string('Short public title of the swarm.'),
+      workers: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
+        name: string('Unique lowercase handle, e.g. docs or fix-1.', true),
+        brief: string('Self-contained task, allowed scope, exclusions and acceptance criteria.', true),
+        group: string('Optional shared handle, e.g. fixes.'), cwd: string('Optional existing checkout directory.'),
+        isolated: { type: 'boolean', description: 'Have this worker create and enter a dedicated Git worktree with the native create_worktree tool before working.' },
+        route,
+      } } },
+      verifier_route: { ...route, description: 'Optional authorized DSH provider/model for independent verification.' },
+    }, async (args, { root, board }, signal) => {
+      if (args.workers.some(w => w.isolated) && !ctx.tools.get('create_worktree', root)) {
+        throw new Error('Enable DSH’s worktree bundle or assign an existing isolated checkout with cwd.')
+      }
+      const routes = [args.verifier_route, ...args.workers.map(w => w.route)].filter(Boolean)
+      const unique = new Map(routes.map(r => [JSON.stringify([r.provider, r.model]), r]))
+      await Promise.all([...unique.values()].map(r => rt.validateRoute(root, r, signal)))
+      signal.throwIfAborted()
+      const current = rt.current(root, board.id)
+      if (!current) throw new Error('The swarm changed while preparing the assignments.')
+      const selection = root.model.current()
+      const defaultRoute = selection && { provider: selection.provider, model: selection.model }
+      const delta = plan(current, args, defaultRoute)
+      await rt.publish(root, board.id, delta)
+      return 'Assigned ' + delta.add.map(m => '@' + m.name).join(', ') + '. End the turn while waiting for mentions.'
+    })
+
+  register('swarm_board', 'Read the public roster, review status and ordered posts. Use after to continue a page.',
+    allRoles, { after: { type: 'integer', description: 'Read posts after this number, starting at 0.' },
+      member: string('Optional member filter, without @.') },
+    (args, { board }) => boardText(board, args))
+
+  register('swarm_post', 'Post publicly. @name, @group and @all wake recipients. Set to explicitly when the message quotes a literal @handle.',
+    allRoles, { text: string('Public message.', true), to: { type: 'array', items: { type: 'string' },
+      description: 'Explicit handles. An empty array publishes without waking anyone.' } },
+    async (args, { root, board, member }) => {
+      const n = board.posts.length + 1
+      await rt.publish(root, board.id, message(board, member.name, args.text, args.to))
+      return 'Posted #' + n
+    })
+
+  register('swarm_report', 'Submit or resubmit your deliverable to your assigned verifier. Include paths, checks and observed output.',
+    ['worker'], { evidence: string('Result and reproducible verification evidence.', true) },
+    async (args, { root, board, member }) => {
+      const n = board.posts.length + 1
+      await rt.publish(root, board.id, report(board, member, args.evidence))
+      return `Report #${n} submitted to @${member.reviewer}. End this turn to wait for feedback.`
+    })
+
+  register('swarm_review', 'Record your independent check of one exact report. changes wakes the author; pass updates the coordinator.',
+    ['verifier'], { worker: string('Worker handle without @.', true), report: { type: 'integer', required: true,
+      description: 'Current numbered report checked.' }, verdict: { type: 'string', enum: ['changes', 'pass'], required: true },
+      evidence: string('What you inspected or ran, actual outcome, and specific defects if any.', true) },
+    async (args, { root, board, member }) => {
+      await rt.publish(root, board.id, review(board, member, args))
+      return 'Recorded ' + args.verdict + ' for #' + args.report
+    })
+
+  register('swarm_manage', 'Replace a worker’s brief (revise invalidates prior approval), retire a member, or change a waiting member’s authorized DSH model.',
+    lead, { action: { type: 'string', enum: ['revise', 'remove', 'model'], required: true }, member: string('Member handle without @.', true),
+      brief: string('Complete replacement brief for revise.'), route },
+    async (args, { root, board }, signal) => {
+      if (args.action === 'revise') await rt.publish(root, board.id, revise(board, LEAD, byName(board, args.member), args.brief))
+      else if (args.action === 'remove') await rt.remove(root, board, args.member)
+      else await switchModel(rt, root, board, args.member, args.route, signal, false)
+      return 'Updated @' + args.member
+    })
+
+  register('swarm_finish', 'Close the swarm after independent verification of each current worker report. Then present the result to the user.',
+    lead, { summary: string('Verified outcome and any remaining limitations.', true) }, (args, { root, board }) => {
+      rt.close(root, board, finish(board, args.summary))
+      return 'Swarm complete. Deliver the verified summary to the user.'
+    })
+
+  ctx.systemPrompt.section({ name: 'agy-swarm:role', order: ctx.systemPrompt.getSectionOrder('TEAM_POLICY'),
+    text: ({ agent }) => {
+      const f = rt.locate(agent)
+      if (!f || f.board.phase !== 'active' || f.member.state === 'killed') return ''
+      if (f.member.role === 'coordinator') return coordinatorPolicy
+      const job = f.member.role === 'worker'
+        ? 'Own only your assigned scope. Submit artifacts and checks with swarm_report. If a verifier requests changes, fix the issue and submit a new report.'
+        : 'Independently inspect each assigned report. Read actual artifacts, reproduce checks and send swarm_review with its exact post number. Use changes for defects and pass only for evidence you verified.'
+      const setup = f.member.isolated && !f.member.checkout
+        ? ' First call create_worktree to enter your isolated checkout. If unavailable, tell @coordinator on the board.' : ''
+      return `You are @${f.member.name}, a swarm ${f.member.role}.${setup} ${job} Use swarm_board to read public briefs and swarm_post for coordination. End the turn when waiting. A mention opens the next turn in this same conversation.`
+    } })
+
+  // Team members have one public communication channel. Host user messaging stays available.
+  const bypass = new Set(['send_message', 'subagent', 'subagent_fork', 'wait_agent', 'interrupt_agent'])
+  const beforeCheckout = new Set(['create_worktree', 'swarm_board', 'swarm_post', 'run_code'])
+  ctx.tools.guard(exec => {
+    const f = rt.locate(exec.agent)
+    if (f?.board.phase !== 'active' || f.member.state === 'killed') return
+    if (f.member.isolated && !f.member.checkout && !beforeCheckout.has(exec.name))
+      return 'Create and enter your assigned worktree with create_worktree first.'
+    if (bypass.has(exec.name))
+      return 'Use the swarm board for delegation and messages. End the turn when waiting for a mention.'
+  })
+}
+
+export async function switchModel(rt, root, board, name, route, signal, human) {
+  if (!route?.provider || !route.model) throw new Error('Supply the DSH provider and model ids.')
+  await rt.validateRoute(root, route, signal, human)
+  signal.throwIfAborted()
+  const current = rt.current(root, board.id)
+  if (!current) throw new Error('Swarm is no longer active.')
+  const m = byName(current, name)
+  if (!['worker', 'verifier'].includes(m.role) || !['waiting', 'paused'].includes(m.state)
+    || rt.inflight.has(board.id + '/' + m.id)) throw new Error('Select a waiting or paused worker or verifier.')
+  const live = rt.ctx.agents.get(m.id)
+  if (live?.status === 'running') throw new Error('Member is running.')
+  let pendingRoute = false
+  if (m.started && typeof rt.ctx.subagents.selectModel === 'function') {
+    await rt.ctx.subagents.selectModel(m.id, route, { kind: 'ancestor', agent: root }, signal)
+    if (rt.current(root, board.id)?.members.find(item => item.id === m.id)?.state === 'killed')
+      throw new Error('Member was retired while switching model.')
+  } else if (live) live.model.select(route)
+  else pendingRoute = m.started
+  // RC cold children apply their pending selection during agent/created, before their first step.
+  await rt.publish(root, board.id, { update: [{ id: m.id, route, pendingRoute, state: 'waiting', fault: '' }],
+    posts: [note(human ? 'user' : LEAD, [m.name], 'post', `Use DSH model ${route.provider}/${route.model} for your pending work.`)] })
+}

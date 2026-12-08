@@ -1,0 +1,262 @@
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { namePattern, validAlias } from './alias.js'
+
+export const EVENT = 'plugin:dsh-agy-swarm/change'
+export const WORKTREE = 'plugin:worktree/created'
+export const KEY = 'agySwarm'
+export const LEAD = 'coordinator'
+export const MONITOR = 'monitor'
+const nameSchema = z.string().regex(namePattern)
+const routeSchema = z.object({ provider: z.string(), model: z.string(), reasoningEffort: z.string().optional() })
+const checkoutSchema = z.object({ path: z.string(), branch: z.string(), baseCommit: z.string(), repositoryRoot: z.string() })
+const memberSchema = z.object({
+  id: z.string(), name: nameSchema, role: z.enum(['coordinator', 'worker', 'verifier', 'monitor']),
+  brief: z.string(), group: z.string().optional(), reviewer: z.string().optional(),
+  cwd: z.string().optional(), route: routeSchema.optional(), pendingRoute: z.boolean().optional(),
+  isolated: z.boolean().optional(), checkout: checkoutSchema.optional(),
+  started: z.boolean(), state: z.enum(['waiting', 'working', 'paused', 'killed']),
+  cursor: z.number().int().nonnegative(), report: z.number().int().nonnegative(),
+  verdict: z.enum(['pending', 'changes', 'pass']), fault: z.string().optional(),
+})
+const postSchema = z.object({
+  no: z.number().int().positive(), at: z.string(), from: z.string(), to: z.array(z.string()),
+  kind: z.enum(['goal', 'brief', 'post', 'report', 'review', 'monitor', 'notice', 'finish']),
+  text: z.string(),
+})
+const boardSchema = z.object({
+  id: z.string(), title: z.string(), objective: z.string(),
+  phase: z.enum(['active', 'complete', 'stopped']),
+  members: z.array(memberSchema), posts: z.array(postSchema),
+})
+const stateSchema = z.object({ rootId: z.string(), inherited: z.number().int().nonnegative(),
+  checkout: checkoutSchema.nullable(), allowedRoutes: z.array(routeSchema).nullable(), board: boardSchema.nullable() })
+const deltaSchema = z.object({
+  rootId: z.string(), boardId: z.string(), version: z.literal(1),
+  open: boardSchema.optional(), title: z.string().optional(),
+  add: z.array(memberSchema).optional(),
+  update: z.array(memberSchema.partial().required({ id: true })).optional(),
+  posts: z.array(postSchema.omit({ no: true })).optional(),
+  phase: z.enum(['complete', 'stopped']).optional(),
+})
+
+export const projection = {
+  key: KEY, stateVersion: 1, stateSchema,
+  init: (header, inherited = 0) => ({ rootId: header.id, inherited, checkout: null, allowedRoutes: null, board: null }),
+  apply(state, event) {
+    if (event.type === 'subagent/model-selection-policy' && state.allowedRoutes === null) {
+      const routes = z.array(routeSchema).safeParse(event.data?.allowedModels)
+      return { ...state, allowedRoutes: routes.success ? routes.data : [] }
+    }
+    if (event.ignorable !== true || event.seq < state.inherited) return state
+    if (event.type === WORKTREE) {
+      const checkout = checkoutSchema.safeParse(event.data)
+      return checkout.success ? { ...state, checkout: checkout.data } : state
+    }
+    if (event.type !== EVENT || event.data?.rootId !== state.rootId) return state
+    const parsed = deltaSchema.safeParse(event.data)
+    if (!parsed.success) {
+      const board = state.board
+      if (board?.phase !== 'active' || board.id !== event.data.boardId) return state
+      // Broken plugin data can stop its own run; the host Session must remain readable.
+      const at = new Date(event.time)
+      const p = { no: board.posts.length + 1, at: Number.isNaN(at.getTime()) ? board.posts.at(-1)?.at ?? '' : at.toISOString(), from: 'system',
+        to: [], kind: 'notice', text: 'Swarm stopped at an unreadable board record #' + event.seq + '.' }
+      return { ...state, board: { ...board, phase: 'stopped', posts: board.posts.concat(p) } }
+    }
+    const delta = parsed.data
+    if (delta.open) return { ...state, board: delta.open }
+    const board = state.board
+    if (!board || board.phase !== 'active' || board.id !== delta.boardId) return state
+    let members = board.members
+    if (delta.add?.length) members = members.concat(delta.add)
+    if (delta.update?.length) {
+      members = members.map(member => {
+        const changes = delta.update.filter(item => item.id === member.id)
+        return changes.length ? Object.assign({}, member, ...changes) : member
+      })
+    }
+    const posts = delta.posts?.length ? board.posts.concat(delta.posts.map((post, index) =>
+      ({ ...post, no: board.posts.length + index + 1 }))) : board.posts
+    return { ...state, board: {
+      ...board, title: delta.title ?? board.title, phase: delta.phase ?? board.phase, members, posts,
+    } }
+  },
+  wire: { summary: false, viewSchema: boardSchema.nullable(), view: state => state.board },
+}
+
+export function note(from, to, kind, text) {
+  return { at: new Date().toISOString(), from, to: [...new Set(to)], kind, text }
+}
+
+function member(name, role, brief, fields = {}) {
+  return { id: randomUUID(), name, role, brief, started: false, state: 'waiting',
+    cursor: 0, report: 0, verdict: 'pending', ...fields }
+}
+
+export function openBoard(root, objective) {
+  const selection = root.model.current()
+  return {
+    id: randomUUID(), title: objective.split(/\r?\n/)[0].slice(0, 90), objective, phase: 'active',
+    members: [
+      member(LEAD, 'coordinator', '分工、处理分歧并根据验证结果汇总。', {
+        id: root.id, started: true, ...(selection && { route: { provider: selection.provider, model: selection.model } }),
+      }),
+      member(MONITOR, 'monitor', '全员空闲且目标未完成时提醒协调者。'),
+    ],
+    posts: [{ ...note('user', [LEAD], 'goal', objective), no: 1 }],
+  }
+}
+
+export function nonblank(value, field) {
+  if (typeof value !== 'string' || !value.trim()) throw new Error(`${field} requires text.`)
+  return value.trim()
+}
+
+export function byName(board, name) {
+  const found = board.members.find(m => m.name === name)
+  if (!found) throw new Error(`Unknown swarm member @${name}.`)
+  return found
+}
+
+// Commit all assignments and public briefs before any child can read the board.
+export function plan(board, args, defaultRoute) {
+  if (!Array.isArray(args.workers) || !args.workers.length) throw new Error('Supply at least one worker.')
+  const existing = new Set(board.members.map(m => m.name))
+  const groups = new Set(board.members.map(m => m.group).filter(Boolean))
+  const names = args.workers.map(spec => {
+    const name = validAlias(nonblank(spec.name, 'name'))
+    if (existing.has(name) || groups.has(name)) throw new Error(`Name already in use: ${name}`)
+    existing.add(name)
+    return name
+  })
+  const add = [], posts = []
+  let verifierCount = board.members.filter(m => m.role === 'verifier').length
+  let i = 0
+  for (let groupsLeft = Math.ceil(names.length / 4); groupsLeft > 0; groupsLeft--) {
+    verifierCount++
+    const reviewer = verifierCount === 1 ? 'verifier' : `verifier-${verifierCount}`
+    const batch = args.workers.slice(i, i + Math.ceil((names.length - i) / groupsLeft))
+    const targets = names.slice(i, i + batch.length).map(n => '@' + n).join(', ')
+    const check = member(reviewer, 'verifier',
+      `Independently verify ${targets}. Inspect actual artifacts and exercise the stated acceptance criteria. Send a separate verdict with evidence for each current report. Report defects to its author.`,
+      (args.verifier_route || defaultRoute) ? { route: args.verifier_route ?? defaultRoute } : {})
+    add.push(check)
+    posts.push(note(LEAD, [reviewer], 'brief', check.brief))
+    for (const spec of batch) {
+      const fields = { reviewer }
+      if (spec.route || defaultRoute) fields.route = spec.route ?? defaultRoute
+      if (spec.group) {
+        fields.group = validAlias(spec.group)
+        if (existing.has(fields.group)) throw new Error(`Group collides with member @${fields.group}.`)
+      }
+      if (spec.cwd) fields.cwd = nonblank(spec.cwd, 'cwd')
+      if (spec.isolated) fields.isolated = true
+      const worker = member(spec.name.trim(), 'worker', nonblank(spec.brief, 'brief'), fields)
+      add.push(worker)
+      posts.push(note(LEAD, [worker.name], 'brief', worker.brief))
+    }
+    i += batch.length
+  }
+  return { ...(args.title && { title: nonblank(args.title, 'title') }), add, posts }
+}
+
+export function recipients(board, addresses, from) {
+  const live = board.members.filter(m => m.state !== 'killed')
+  const targets = new Set()
+  for (const raw of addresses) {
+    const address = raw.replace(/^@/, '').toLowerCase()
+    let matches
+    if (address === 'all') matches = live
+    else if (address === 'lead') matches = live.filter(m => m.role === 'coordinator')
+    else if (address === 'workers' || address === 'verifiers') matches = live.filter(m => m.role + 's' === address)
+    else matches = live.filter(m => m.name === address || m.group === address)
+    if (!matches.length) throw new Error(`Unknown or retired mention @${address}.`)
+    for (const m of matches) if (m.name !== from && m.role !== 'monitor') targets.add(m.name)
+  }
+  return [...targets]
+}
+
+export function parseMentions(text) {
+  // Ignore email addresses and inline words. Chinese punctuation is a delimiter.
+  return [...text.matchAll(/(?<![a-zA-Z0-9_@.+-])@([a-z][a-z0-9-]{0,31})(?![a-zA-Z0-9_-])/g)].map(hit => hit[1])
+}
+
+export function message(board, from, text, to = parseMentions(text)) {
+  return { posts: [note(from, recipients(board, to, from), 'post', nonblank(text, 'message'))] }
+}
+
+export function revise(board, from, worker, brief) {
+  if (worker.role !== 'worker' || worker.state === 'killed') throw new Error('Select an assigned worker.')
+  brief = nonblank(brief, 'replacement brief')
+  return { update: [{ id: worker.id, brief, report: 0, verdict: 'pending' }],
+    posts: [note(from, [worker.name], 'post', 'Revised assignment. Submit a new report.\n' + brief)] }
+}
+
+export function retire(board, m) {
+  if (!['worker', 'verifier'].includes(m.role) || m.state === 'killed') throw new Error('Select a current worker or verifier.')
+  const delta = { update: [{ id: m.id, state: 'killed' }], posts: [note(LEAD, [], 'notice', 'Retired @' + m.name)] }
+  const workers = board.members.filter(w => w.reviewer === m.name && w.state !== 'killed')
+  if (workers.length) {
+    const index = board.members.filter(v => v.role === 'verifier').length + 1
+    const reviewer = 'verifier-' + index
+    const brief = 'Take over independent verification for ' + workers.map(w => '@' + w.name).join(', ') + '.'
+    delta.add = [member(reviewer, 'verifier', brief, m.route ? { route: m.route } : {})]
+    delta.posts.push(note(LEAD, [reviewer], 'brief', brief))
+    for (const w of workers) {
+      delta.update.push({ id: w.id, reviewer })
+      if (w.report && w.verdict === 'pending')
+        delta.posts.push(note(LEAD, [reviewer], 'post', 'Review @' + w.name + ' report #' + w.report + '.'))
+    }
+  }
+  return delta
+}
+
+export function report(board, worker, evidence) {
+  if (worker.role !== 'worker') throw new Error('Only an assigned worker can submit work.')
+  if (worker.isolated && !worker.checkout) throw new Error('Create the assigned worktree before reporting.')
+  let text = nonblank(evidence, 'evidence')
+  if (worker.checkout) text += '\nCheckout: ' + worker.checkout.path + '\nBranch: ' + worker.checkout.branch + '\nBase: ' + worker.checkout.baseCommit
+  return { update: [{ id: worker.id, report: board.posts.length + 1, verdict: 'pending' }],
+    posts: [note(worker.name, [worker.reviewer], 'report', text)] }
+}
+
+export function review(board, verifier, args) {
+  const worker = byName(board, args.worker)
+  if (verifier.role !== 'verifier' || worker.reviewer !== verifier.name || worker.state === 'killed') {
+    throw new Error('Only the assigned verifier may review an active worker’s report.')
+  }
+  if (!worker.report || worker.report !== args.report || worker.verdict !== 'pending') {
+    throw new Error('Review the latest pending report on the board.')
+  }
+  if (!['changes', 'pass'].includes(args.verdict)) throw new Error('Expected changes or pass.')
+  const to = args.verdict === 'pass' ? [LEAD] : [worker.name]
+  return { update: [{ id: worker.id, verdict: args.verdict }],
+    posts: [note(verifier.name, to, 'review', `@${worker.name} #${worker.report} [${args.verdict}] ${nonblank(args.evidence, 'evidence')}`)] }
+}
+
+export function finish(board, summary) {
+  const workers = board.members.filter(m => m.role === 'worker' && m.state !== 'killed')
+  if (!workers.length) throw new Error('Assign workers before finishing.')
+  const missing = workers.filter(m => m.verdict !== 'pass')
+  if (missing.length) throw new Error(`Independent verification pending: ${missing.map(m => '@' + m.name).join(', ')}`)
+  return { phase: 'complete', posts: [note(LEAD, [], 'finish', nonblank(summary, 'summary'))] }
+}
+
+export function line(p) {
+  const to = p.to.length ? ' → ' + p.to.map(n => '@' + n).join(' ') : ''
+  return `#${p.no} ${p.at} @${p.from}${to} [${p.kind}] ${p.text}`
+}
+
+export function boardText(board, { after = 0, member: filter, limit = 40 } = {}) {
+  if (!Number.isSafeInteger(after) || after < 0) throw new Error('after must be a non-negative post number.')
+  const matching = board.posts.filter(p => p.no > after && (!filter || p.from === filter || p.to.includes(filter)))
+  const page = matching.slice(0, limit)
+  const roster = board.members.map(m => {
+    const info = [m.role, m.state, m.route?.model, m.reviewer && 'review @' + m.reviewer,
+      m.group && 'group @' + m.group, m.report && `#${m.report} ${m.verdict}`, m.fault, m.checkout?.path ?? m.cwd].filter(Boolean)
+    return `@${m.name}  ${info.join(' · ')}`
+  })
+  const more = matching.length > page.length ? `\n/swarm board ${page.at(-1).no}${filter ? ' @' + filter : ''}` : ''
+  return [`${board.title} [${board.phase}] · ${board.posts.length} posts`, ...roster, '', ...page.map(line)].join('\n') + more
+}

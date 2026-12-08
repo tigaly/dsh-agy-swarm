@@ -1,0 +1,84 @@
+# dsh-agy-swarm
+
+在 DSH 项目会话输入 `/swarm <任务>`，当前会话就成为协调者。执行者在各自的 DSH 子会话里并行工作，通过公开消息板交流。每份交付都交给另一名验证者，协调者收到全部通过结论后才能调用 `swarm_finish` 收尾。
+
+## 在目标机器安装
+
+使用已配置模型、可以正常对话的 DSH Web profile。将发布包复制到目标机器，在包所在目录执行下列命令，然后重新打开对应的 DSH 会话。插件和浏览器入口均随包提供，安装阶段无需编译。[DSH 插件打包与安装](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/docs/user/develop/basic/publish.zh.md)
+
+```sh
+dsh plugin --profile web add ./dsh-agy-swarm-0.2.0.tgz
+dsh --profile web --dump-config
+dsh --profile web
+```
+
+配置输出中应有 `id: agy-swarm` 和 `name: dsh-agy-swarm`。如果已有 Web 服务在运行，使用原服务的重启入口。移除时运行 `dsh plugin --profile web remove dsh-agy-swarm`。
+
+## 选择式配置
+
+打开「账号菜单 → 设置 → 蜂群」。Swarm 是设置父导航下的独立页面，不再位于「内置插件」的标签页中。
+
+- **蜂群自动组队**：页面顶部开关决定是否让 `/swarm <任务>` 按规则自动组队。关闭时仍保留配置，普通任务沿用协调者的 followup 行为；空规则时也可在会话的「蜂群」页手动开始。
+- **三步组队**：先多选任务类型，再选择团队模板，最后从 DSH 实际目录中选择 Provider、模型和推理强度。任务类型自带匹配关键词；模板自动创建成员、角色别名和职责简报。点击「生成并添加团队」加入现有规则；相同任务与模板的重复点击或双击只会定位已有团队，主按钮变为「查看团队」，不会隐式复制规则或启动两套相同关键词的团队。
+- **任务类型**：提供前端、后端、调试修复、重构优化、测试验收、文档、调研、安全八类，可多选；自动生成规则名和去重关键词。高级设置可改为「任一关键词 / 全部关键词」并维护额外自定义关键词。
+- **团队与角色**：提供精简协作、前后端协同、前端体验、质量交付、文档调研、维护优化六种模板。成员卡片可通过下拉菜单添加或更换 frontend、backend、tester、reviewer、docs、researcher、security 等角色；重名角色自动使用 `frontend-2`、`reviewer-3` 等确定性别名。切换角色保留已填写的别名和职责，仅给空字段补默认值；需要恢复模板文案时使用明确的「重置为角色默认」。
+- **真实模型目录**：Provider、模型、推理强度均来自 Host `llm` 服务，模型随 Provider 联动，推理强度随所选模型的 capability 更新，并保留「模型默认」。「应用到全部成员」是显式批量操作；成员路由不一致时显示多个值并等待重新选择，不会把首个成员的旧值静默套给全组。Provider 目录失败时仍显示任务、模板、已有规则和高级字段，可局部重试并保存无关修改；已保存但目录不存在的旧路由作为不可用当前值原样保留。
+- **高级自定义**：规则的名称、匹配方式、自定义关键词，以及成员别名、完整职责、通信组、工作目录都收纳在详情区域。模型与推理强度在真正建队前仍由 DSH 校验。
+- **保存与恢复**：保存前执行字段级校验，错误摘要可定位并自动展开对应详情。保存以请求时的快照为准；保存期间继续编辑的内容不会被旧响应覆盖。切换 zh/en 只重新本地化静态目录，不重新加载或覆盖脏草稿。切换设置栏目或关闭再打开时，模块级存储会恢复未保存的配置并显示提示，异步 config/options 响应不会覆盖它。脏草稿重置需要确认，页面卸载前会提示未保存修改；重置或完整成功保存会清除待恢复草稿。
+- **可访问性与窄屏**：任务、模板、角色和路由均可键盘操作，表单错误关联 `aria-invalid` / `aria-describedby`；任务和模板在 ≤680px 改为单列，长英文在 320/375px 下换行。每批最多四名 worker 共用一名独立验证者；验证者默认继承被验证 worker 的路由。
+
+### 旧配置迁移
+
+旧版 `rules[].keywords` 和 `rules[].workers[]` 可直接读取，自动匹配仍只依据关键词和 workers，不依赖 UI 元数据。新版会持久化可选的 `rules[].taskTypes: string[]` 与 `rules[].workers[].role: string`，用于恢复选择状态；旧配置缺少这些字段时，页面按关键词和别名只读推断显示。保存后保留显式选择及自定义关键词，不要求手工迁移。
+
+## 会话里的蜂群详情
+
+在会话上方的「对话｜轨迹｜蜂群」中选择 **蜂群**。该页按当前主会话隔离显示目标、阶段、成员角色与模型、任务简报、运行状态、待验收/已通过数量以及完整通信；支持按成员和关键词筛选、定位帖子、查看提及关系图，并可公开发帖、定向消息、修改简报、移除成员或停止本轮。切换会话或新一轮蜂群时，未发送的草稿不会串到其他会话或消息板。
+
+## 跑一轮 Swarm
+
+```text
+/swarm 让 @date-tests 为日期格式化补边界测试，@currency-tests 为货币格式化补舍入测试。各自只改自己的测试文件，让验证者独立运行两组测试并报告结果。
+```
+
+协调者给每名执行者写一份公开简报，说明负责范围、交付物和验收条件。插件先一次性登记全组成员和简报，再并行请求 DSH 创建子会话。每批最多四名执行者共用一名验证者，五名执行者会分为三人和两人两组。验证者直到第一次收到交付或被点名时才启动。
+
+| 在会话中输入 | 结果 |
+| --- | --- |
+| `/swarm board` | 打开当前消息板。Web 中可切换消息、成员和带回放的提及关系图。在提供 DSH 命令输出的其他界面中显示文本。 |
+| `/swarm board 12 @date-tests` | 从第 13 帖起分页查看与该成员有关的帖子。单独使用 `/swarm board @date-tests` 查看近期记录。 |
+| `/swarm status` | 查看角色、模型、运行状态、负责人和交付帖的验收结论。 |
+| `/swarm post @date-tests 加上闰年边界` | 发布全组可见的消息，并唤醒指定成员。也可以提及已命名的组、`@workers`、`@verifiers` 或 `@all`。 |
+| `/swarm revise @date-tests 只负责闰年边界，交付测试文件和运行结果` | 用完整的新简报替换原任务，作废此前的交付和验收结论。 |
+| `/swarm tell @date-tests 请说明所用测试夹具` | 通过 DSH 用户消息接口直达已启动的子会话。消息正文出现在子会话以及本次命令记录中，消息板不转发正文。 |
+| `/swarm model @verifier <provider-id> <model-id>` | 为等待或暂停的成员选择 DSH 提供商已列出的模型，继续使用原子会话。 |
+| `/swarm remove @date-tests` | 停止该成员接收本队消息并中断其工作。移除仍负责执行者的验证者时，插件会安排接替者。 |
+| `/swarm stop` | 停止本轮调度，取消在途投递并中断本轮执行者。消息板保留供回看。 |
+| `/swarm help` | 显示命令用法。任务文本恰好以控制词开头时，可用 `/swarm start <完整任务>`。 |
+
+成员列表中的 `@date-tests` 是本轮别名。原生 DSH 子会话带有同名标签和唯一后缀，可以从 DSH 自带的子代理列表打开记录、处理审批或继续对话。实际调用的提供商、模型和权限来自当前 DSH 环境。[DSH 子代理界面](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.2.2-rc.5/packages/client/ui-subagent)
+
+## 实现与官方接口
+
+截至 2026-12-07，`@deepseek-ai/dsh` 的 npm `latest` 与 `next` 都指向 `0.2.2-rc.5`，`alpha` 指向 `0.2.3-alpha.4`。清单中的 `engines.dsh` 精确列出这两版。RC 宿主要求 Node ≥24.9.0，Alpha 宿主要求 Node 24.x ≥24.22.3 或 ≥26.13.1。[npm 分发标签](https://registry.npmjs.org/-/package/@deepseek-ai/dsh/dist-tags) · [RC 发布](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5) · [Alpha 发布](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4)
+
+| Swarm 行为 | 插件如何在 DSH 中实现 |
+| --- | --- |
+| 当前会话协调，具名成员独立工作 | `ctx.commands.register` 接入 `/swarm`。`ctx.tools.register` 按调用者角色开放工具。`subagents.startActivation` 选择 `spawn`，传递固定子会话 ID、简报、目录和宿主深度限制。 |
+| 公开通信，按提及唤醒 | 帖子先写入协调者的 Session，再由 `subagents.sendMessage` 投递。正在工作的成员在后续步骤接收，休眠成员沿原子会话恢复。各收件人有独立的已投递游标。 |
+| 验证、返工与收尾 | `swarm_report` 把交付帖发给指定验证者。`swarm_review` 要求提供准确帖号和独立检查证据。`changes` 唤醒原作者，`pass` 通知协调者。复核者不能替其他复核者签收，过期帖号会被拒绝。 |
+| 等待和停滞监控 | `@monitor` 是事件驱动的监控角色。全员空闲且目标仍开放 30 秒时，它向协调者发一次提醒。等待和计时本身不调用模型，同一次停滞不会反复提醒。模型故障会将成员标为暂停，定向新消息或换模可以继续。 |
+| 共用或隔离工作区 | 默认沿用协调者目录；`swarm_assign` 的 `cwd` 可指定已经存在的工作副本。启用宿主的工作树工具后，`isolated: true` 要求执行者先调用原生 `create_worktree`，插件根据宿主记录公开路径、分支和基准提交。协调者应安排合入目标分支后再验收。工作树保留和归档沿用 DSH 规则。 |
+| 实时看板和历史 | 主会话保存 `plugin:dsh-agy-swarm/change` 记录。`sessionProjections` 将其投影为 `agySwarm`，浏览器订阅投影。重新打开原主会话可以继续工作；普通 fork 获得自己的消息板空间。 |
+
+协作规则参考 Google 对协调者、执行者、验证者、监控、提及和空闲唤醒的说明。Web 面板使用 DSH 的会话界面；终端端的通用入口是 `/swarm board`。[Google Antigravity Swarm](https://antigravity.google/docs/swarm/) · [DSH 子代理协议](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/docs/subsystems/subagent.md) · [DSH 工作树](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/experimental/worktree/README.md)
+
+RC 的插件记录函数来自 `@deepseek-ai/dsh-session`，Alpha 已移至 `@deepseek-ai/dsh-session-store`。Alpha 还提供可直接更新休眠子会话的 `subagents.selectModel`。RC 在子会话恢复后、第一步模型调用前应用已记录的换模选择。宿主包通过 peer 解析，以复用正在运行的 DSH 实例。[RC 会话接口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/core/session/src/index.ts) · [Alpha 会话存储](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.4/packages/core/session-store/src/index.ts) · [Alpha 子代理接口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.4/packages/subagent/subagent/src/index.ts) · [DSH 模块解析规则](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/.agents/notes/implemented/architecture/2026-09-19-profile-resolution-lookup-order.md)
+
+Web 端为 RC 注册子代理列表底部插槽，为 Alpha 注册会话面板分区；两版共用 `/swarm board` 的聊天命令视图。Web 的筛选和关系图回放都在浏览器内完成。[RC 官方面板示例](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/client/ui-agent-team/src/client/mount.ts) · [Alpha 官方面板示例](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.4/packages/client/ui-agent-team/src/client/mount.ts)
+
+## 交给测试代理
+
+开发交付以两个发布标签的公开接口为基准。模型调用、宿主加载、界面和重启恢复由目标机器验收。自动化用例和需要真实提供商的验收步骤均随包提供。[异机验收说明](TESTING.md)
+
+消息板与 DSH 收件箱分别持久化。如果进程在收件箱接受消息之后、游标落盘之前异常退出，恢复时可能再次投递同一帖。重放保留原帖号，验证者签收的是该帖号对应的交付版本。DSH 在恢复的子会话结束时也可能发送原生结束通知，验收记录以消息板上的具名结论为准。

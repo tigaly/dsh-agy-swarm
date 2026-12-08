@@ -1,0 +1,847 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+import vm from 'node:vm'
+import { normalizeConfig as hostNormalizeConfig } from '../src/config.js'
+import { configurationOptions } from '../src/options.js'
+
+const clientUrl = new URL('../lib/client.js', import.meta.url)
+const clientPath = fileURLToPath(clientUrl)
+const source = readFileSync(clientUrl, 'utf8')
+const startMarker = '// __AGY_PURE_START__'
+const endMarker = '// __AGY_PURE_END__'
+const start = source.indexOf(startMarker)
+const end = source.indexOf(endMarker)
+assert.ok(start >= 0 && end > start, 'pure-function extraction markers must exist')
+const context = vm.createContext({ PACKAGE: 'dsh-agy-swarm' })
+vm.runInContext(`${source.slice(start + startMarker.length, end)}\nglobalThis.pureApi = {
+  unwrapRemoteResult, descriptorsFor, argsCodec, createWorker, createRule, isPlainObject, stableJson,
+  normalizeConfig, cleanConfig, validateConfig, parseKeywords, utf8Length, moveItem,
+  prepareOptions, buildRule, addTeamRule, findMatchingTeam, teamSelectionKey, commonWorkerRoute, updateRuleTaskTypes, withWorkerRole, uniqueAlias, withConfigurationMetadata,
+  commandBoardId, commandMatchesBoard, boardStats, filterPosts, buildGraph,
+}`, context, { filename: 'client-pure.js' })
+const pure = context.pureApi
+
+function validConfig() {
+  return {
+    autoAssign: true,
+    quietMs: 30000,
+    rules: [{
+      id: 'frontend-rule', name: 'Frontend experience', enabled: true, match: 'all',
+      keywords: ['UI', '前端'],
+      workers: [{
+        name: 'frontend', brief: 'Implement and verify the client UI.', provider: 'gateway',
+        model: 'moma/kimi-k3.1-pro', reasoningEffort: 'max', group: 'design', cwd: 'D:\\pi',
+      }],
+    }],
+  }
+}
+
+function boardFixture() {
+  return {
+    id: '12345678-1234-1234-1234-123456789abc', title: 'Build swarm UI', objective: 'Build and verify the UI', phase: 'active',
+    members: [
+      { id: 'm1', name: 'coordinator', role: 'coordinator', state: 'working', report: 0, verdict: null },
+      { id: 'm2', name: 'monitor', role: 'monitor', state: 'waiting', report: 0, verdict: null },
+      { id: 'm3', name: 'frontend', role: 'worker', state: 'waiting', report: 3, verdict: 'pending', reviewer: 'verifier-frontend' },
+      { id: 'm4', name: 'verifier-frontend', role: 'verifier', state: 'working', report: 0, verdict: null },
+      { id: 'm5', name: 'removed', role: 'worker', state: 'killed', report: 0, verdict: null },
+    ],
+    posts: [
+      { no: 1, at: '2026-12-08T00:00:00Z', from: 'user', to: ['coordinator'], kind: 'goal', text: 'Build the UI' },
+      { no: 2, at: '2026-12-08T00:00:01Z', from: 'coordinator', to: ['frontend'], kind: 'brief', text: 'Implement Frontend' },
+      { no: 3, at: '2026-12-08T00:00:02Z', from: 'frontend', to: ['coordinator'], kind: 'report', text: 'UI delivered' },
+      { no: 4, at: '2026-12-08T00:00:03Z', from: 'verifier-frontend', to: ['frontend'], kind: 'review', text: 'PASS: responsive UI' },
+    ],
+  }
+}
+
+test('shipped client parses as JavaScript', () => {
+  const result = spawnSync(process.execPath, ['--check', clientPath], { encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr || result.stdout)
+})
+
+test('Remote descriptors match the eleven Host endpoints and avoid Cordis lifecycle names', () => {
+  const endpoints = ['config', 'saveConfig', 'options', 'models', 'modelInfo', 'start', 'post', 'tell', 'revise', 'removeMember', 'stop']
+  assert.equal(endpoints.includes('remove'), false, 'remove is reserved by the Cordis Service lifecycle')
+  const descriptors = pure.descriptorsFor('dsh-agy-swarm', endpoints)
+  assert.deepEqual(Array.from(descriptors, item => item.method), endpoints)
+  for (const [index, descriptor] of descriptors.entries()) {
+    assert.equal(descriptor.id, `dsh-agy-swarm#dsh-agy-swarm/${endpoints[index]}`)
+    assert.equal(descriptor.service, 'dsh-agy-swarm')
+    assert.equal(descriptor.namespace, 'dsh-agy-swarm')
+    assert.equal(descriptor.invocation.kind, 'direct')
+    assert.equal(descriptor.result.mode, 'src-json')
+    assert.equal(descriptor.parameters.length, 1)
+    const codecFactory = descriptor.parameters[0].codec
+    assert.equal(codecFactory.mode, 'strict')
+    const codec = codecFactory.create()
+    assert.equal(Object.keys(codec.parse(undefined)).length, 0)
+    const args = { sessionId: 'session-1', text: '@lead hello' }
+    assert.equal(codec.parse(args), args)
+    assert.throws(() => codec.parse(null), /Expected endpoint arguments object/)
+    assert.throws(() => codec.parse([]), /Expected endpoint arguments object/)
+  }
+})
+
+test('RemoteResult envelopes unwrap values and preserve readable failures', () => {
+  assert.deepEqual(pure.unwrapRemoteResult({ ok: true, value: { config: validConfig() } }).config.quietMs, 30000)
+  assert.deepEqual(pure.unwrapRemoteResult({ ok: true, value: { ok: true } }), { ok: true })
+  assert.throws(() => pure.unwrapRemoteResult({ ok: false, error: { code: 'E_BUSY', message: 'Swarm is busy' } }), error => {
+    assert.equal(error.message, 'Swarm is busy')
+    assert.equal(error.code, 'E_BUSY')
+    assert.equal(error.remote, true)
+    return true
+  })
+  const bare = { board: boardFixture() }
+  assert.equal(pure.unwrapRemoteResult(bare), bare)
+})
+
+test('configuration normalization, cleaning and optional worker fields', () => {
+  const defaults = pure.normalizeConfig(null)
+  assert.equal(defaults.autoAssign, true)
+  assert.equal(defaults.quietMs, 30000)
+  assert.deepEqual(Array.from(defaults.rules), [])
+  const input = validConfig()
+  input.rules[0].name = '  Frontend experience  '
+  input.rules[0].keywords = [' UI ', 'ui', '前端', '']
+  input.rules[0].workers[0].reasoningEffort = '  '
+  input.rules[0].workers[0].cwd = ' D:\\pi '
+  const clean = pure.cleanConfig(input)
+  assert.equal(clean.rules[0].name, 'Frontend experience')
+  assert.deepEqual(Array.from(clean.rules[0].keywords), ['UI', '前端'])
+  assert.equal('reasoningEffort' in clean.rules[0].workers[0], false)
+  assert.equal(clean.rules[0].workers[0].cwd, 'D:\\pi')
+  assert.equal(pure.validateConfig(validConfig()).length, 0)
+})
+
+test('clean client payloads are accepted by the actual Host config normalizer', () => {
+  for (const value of [pure.normalizeConfig(), validConfig()]) {
+    const cleaned = JSON.parse(JSON.stringify(pure.cleanConfig(value)))
+    if (cleaned.rules.length) assert.equal('route' in cleaned.rules[0].workers[0], false)
+    const normalized = hostNormalizeConfig(cleaned)
+    assert.equal(normalized.rules.length, cleaned.rules.length)
+    if (cleaned.rules.length) assert.equal(normalized.rules[0].workers[0].name, cleaned.rules[0].workers[0].name)
+  }
+})
+
+test('Host task and role catalogs drive generated rules, custom keywords and deterministic aliases', () => {
+  const raw = { ...configurationOptions(), providers: [{ id: 'test', name: 'Test provider' }] }
+  const options = pure.prepareOptions(raw, 'zh')
+  assert.equal(options.taskTypes.length, 8)
+  assert.equal(options.roles.find(role => role.id === 'frontend').label, '前端工程师')
+  assert.equal(pure.prepareOptions(raw, 'en').teamTemplates.find(template => template.id === 'fullstack').label, 'Full-stack team')
+  const template = options.teamTemplates.find(item => item.id === 'fullstack')
+  const route = { provider: 'test', model: 'fast', reasoningEffort: 'max' }
+  const rule = pure.buildRule(['frontend', 'backend'], template, options, route)
+  assert.deepEqual(Array.from(rule.taskTypes), ['frontend', 'backend'])
+  assert.deepEqual(Array.from(rule.workers.map(worker => worker.name)), ['frontend', 'backend', 'tester', 'reviewer'])
+  assert.ok(rule.keywords.includes('前端') && rule.keywords.includes('API'))
+  assert.ok(rule.name.includes('前端') && rule.name.includes('后端') && rule.name.includes('前后端协同'))
+  assert.ok(rule.workers.every(worker => worker.provider === 'test' && worker.model === 'fast' && worker.reasoningEffort === 'max'))
+  assert.ok(rule.workers.every(worker => worker.brief && worker.role))
+  const config = { autoAssign: true, quietMs: 30000, rules: [rule] }
+  const repeated = pure.addTeamRule(config, ['backend', 'frontend'], template, options, { provider: 'test', model: 'another', reasoningEffort: '' })
+  assert.equal(repeated.added, false)
+  assert.equal(repeated.config, config)
+  assert.equal(repeated.rule, rule)
+  assert.equal(repeated.config.rules.length, 1, 'double click must not append another team')
+  const doubleClick = pure.addTeamRule(repeated.config, ['frontend', 'backend'], template, options, route)
+  assert.equal(doubleClick.added, false)
+  assert.equal(doubleClick.config.rules.length, 1)
+  const otherTemplate = options.teamTemplates.find(item => item.id === 'docs-research')
+  const changed = pure.addTeamRule(config, ['frontend', 'backend'], otherTemplate, options, route)
+  assert.equal(changed.added, true)
+  assert.equal(changed.config.rules.length, 2, 'a different task/template selection may add a team')
+  const changedTasks = pure.updateRuleTaskTypes({ ...rule, keywords: [...rule.keywords, 'my-custom-keyword'] }, ['testing'], options.taskTypes)
+  assert.deepEqual(Array.from(changedTasks.taskTypes), ['testing'])
+  assert.ok(changedTasks.keywords.includes('测试') && changedTasks.keywords.includes('my-custom-keyword'))
+  assert.equal(changedTasks.keywords.includes('前端'), false)
+  const duplicateRole = options.roles.find(role => role.id === 'reviewer')
+  const added = pure.withWorkerRole(rule.workers[0], duplicateRole, [...rule.workers.map(worker => worker.name), `reviewer-2`], true)
+  assert.equal(added.name, 'reviewer-3')
+  assert.equal(added.role, 'reviewer')
+  const custom = pure.withWorkerRole({ ...rule.workers[0], name: 'custom-agent', brief: 'My custom assignment' }, duplicateRole, ['custom-agent'])
+  assert.equal(custom.name, 'custom-agent')
+  assert.equal(custom.brief, 'My custom assignment')
+  const empty = pure.withWorkerRole({ ...rule.workers[0], name: '', brief: '' }, duplicateRole, [])
+  assert.equal(empty.name, 'reviewer')
+  assert.equal(empty.brief, duplicateRole.brief)
+  const mixedRoute = pure.commonWorkerRoute([rule.workers[0], { ...rule.workers[0], model: 'other' }])
+  assert.equal(mixedRoute.mixed, true)
+  assert.deepEqual(Object.values(mixedRoute.route), ['', '', ''])
+  const sharedRoute = pure.commonWorkerRoute([rule.workers[0], rule.workers[1]])
+  assert.equal(sharedRoute.mixed, false)
+  assert.deepEqual(Object.values(sharedRoute.route), ['test', 'fast', 'max'])
+  assert.equal(pure.uniqueAlias('!!!', []), 'worker')
+  assert.throws(() => pure.prepareOptions({ taskTypes: [], roles: [], teamTemplates: [{ id: 'bad', roles: ['missing'] }] }), /validation\.malformed/)
+})
+
+test('legacy configuration metadata is inferred for display while clean saves preserve explicit choices', () => {
+  const raw = { ...configurationOptions(), providers: [{ id: 'test', name: 'Test provider' }] }
+  const options = pure.prepareOptions(raw, 'zh')
+  const config = validConfig()
+  delete config.rules[0].taskTypes
+  delete config.rules[0].workers[0].role
+  config.rules[0].keywords = ['UI', 'my-custom-keyword']
+  const restored = pure.withConfigurationMetadata(config, options)
+  assert.deepEqual(Array.from(restored.rules[0].taskTypes), ['frontend'])
+  assert.equal(restored.rules[0].workers[0].role, 'frontend')
+  assert.deepEqual(Array.from(restored.rules[0].keywords), ['UI', 'my-custom-keyword'])
+  restored.rules[0].taskTypes = ['backend']
+  restored.rules[0].workers[0].role = 'custom-role'
+  const explicit = pure.withConfigurationMetadata(restored, options)
+  assert.deepEqual(Array.from(explicit.rules[0].taskTypes), ['backend'])
+  assert.equal(explicit.rules[0].workers[0].role, 'custom-role')
+  const cleaned = pure.cleanConfig(explicit)
+  const host = hostNormalizeConfig(JSON.parse(JSON.stringify(cleaned)))
+  assert.deepEqual(host.rules[0].taskTypes, ['backend'])
+  assert.equal(host.rules[0].workers[0].role, 'custom-role')
+  assert.deepEqual(host.rules[0].keywords, ['UI', 'my-custom-keyword'])
+})
+
+
+test('configuration validation catches Host constraints with field paths', () => {
+  for (const quietMs of [-1, 1.5, 3600001, Number.MAX_SAFE_INTEGER + 1, '']) {
+    const config = validConfig(); config.quietMs = quietMs
+    assert.ok(pure.validateConfig(config).some(issue => issue.path === 'quietMs' && issue.code === 'quietMs'))
+  }
+  for (const alias of ['Frontend', 'lead', 'verifier-test', 'bad_name', 'a'.repeat(33)]) {
+    const config = validConfig(); config.rules[0].workers[0].name = alias
+    assert.ok(pure.validateConfig(config).some(issue => issue.path === 'rules.0.workers.0.name' && issue.code === 'alias'), alias)
+  }
+  const duplicate = validConfig()
+  duplicate.rules.push({ ...validConfig().rules[0], id: 'second', name: 'frontend experience' })
+  const issues = pure.validateConfig(duplicate)
+  assert.ok(issues.some(issue => issue.code === 'duplicateRule'))
+  assert.ok(issues.some(issue => issue.code === 'duplicateWorkerGlobal'))
+  const duplicateId = validConfig()
+  duplicateId.rules.push({ ...validConfig().rules[0], name: 'Another rule', workers: [{ ...validConfig().rules[0].workers[0], name: 'another' }] })
+  assert.ok(pure.validateConfig(duplicateId).some(issue => issue.code === 'duplicateRuleId' && issue.path === 'rules.1.id'))
+  const collision = validConfig()
+  collision.rules[0].workers[0].group = 'frontend'
+  assert.ok(pure.validateConfig(collision).some(issue => issue.code === 'groupCollision'))
+  const missing = validConfig(); missing.rules[0].keywords = []
+  assert.ok(pure.validateConfig(missing).some(issue => issue.code === 'keywords'))
+})
+
+test('configuration validation enforces Host length, count and UTF-8 byte limits', () => {
+  assert.equal(pure.utf8Length('a中🙂'), 8)
+  const longFields = [
+    ['rules.0.id', 64], ['rules.0.name', 80],
+    ['rules.0.workers.0.brief', 10000], ['rules.0.workers.0.provider', 128],
+    ['rules.0.workers.0.model', 256], ['rules.0.workers.0.reasoningEffort', 64],
+    ['rules.0.workers.0.cwd', 1024],
+  ]
+  for (const [path, limit] of longFields) {
+    const config = validConfig()
+    const parts = path.split('.')
+    let target = config
+    while (parts.length > 1) target = target[parts.shift()]
+    target[parts[0]] = 'x'.repeat(limit + 1)
+    assert.ok(pure.validateConfig(config).some(issue => issue.path === path && issue.code === 'tooLong' && issue.value === limit), path)
+  }
+  const longKeyword = validConfig(); longKeyword.rules[0].keywords = ['x'.repeat(121)]
+  assert.ok(pure.validateConfig(longKeyword).some(issue => issue.path === 'rules.0.keywords.0' && issue.code === 'tooLong'))
+  const keywords = validConfig(); keywords.rules[0].keywords = Array.from({ length: 33 }, (_, i) => `k${i}`)
+  assert.ok(pure.validateConfig(keywords).some(issue => issue.path === 'rules.0.keywords' && issue.code === 'tooMany'))
+  const makeRule = index => ({
+    id: `rule-${index}`, name: `Rule ${index}`, enabled: true, match: 'any', keywords: [`key-${index}`],
+    workers: [{ name: `worker-${index}`, brief: 'Work', provider: 'p', model: 'm' }],
+  })
+  const rules = validConfig(); rules.rules = Array.from({ length: 51 }, (_, i) => makeRule(i))
+  assert.ok(pure.validateConfig(rules).some(issue => issue.path === 'rules' && issue.code === 'tooMany' && issue.value === 50))
+  const workers = validConfig()
+  workers.rules[0].workers = Array.from({ length: 33 }, (_, i) => ({ name: `worker-${i}`, brief: 'Work', provider: 'p', model: 'm' }))
+  assert.ok(pure.validateConfig(workers).some(issue => issue.path === 'rules.0.workers' && issue.code === 'tooMany' && issue.value === 32))
+  const total = validConfig()
+  total.rules = Array.from({ length: 5 }, (_, rule) => ({
+    ...makeRule(rule), workers: Array.from({ length: 32 }, (_, worker) => ({ name: `w-${rule}-${worker}`, brief: 'Work', provider: 'p', model: 'm' })),
+  }))
+  assert.ok(pure.validateConfig(total).some(issue => issue.code === 'tooManyWorkers' && issue.value === 128))
+  const bytes = validConfig()
+  bytes.rules[0].workers = Array.from({ length: 28 }, (_, i) => ({ name: `worker-${i}`, brief: '中'.repeat(9500), provider: 'p', model: 'm' }))
+  assert.ok(pure.validateConfig(bytes).some(issue => issue.path === 'config' && issue.code === 'tooManyBytes' && issue.value === 262144))
+})
+
+test('keyword parsing supports Chinese punctuation, case folding and stable dedupe', () => {
+  assert.deepEqual(Array.from(pure.parseKeywords(' Frontend, ui，前端\nUI;client,,CLIENT ')), ['Frontend', 'ui', '前端', 'UI;client', 'CLIENT'])
+  assert.deepEqual(Array.from(pure.parseKeywords('A， a, b\r\nc')), ['A', 'b', 'c'])
+})
+
+test('rule reorder and command board id helpers are immutable and scoped', () => {
+  const original = ['a', 'b', 'c']
+  assert.deepEqual(Array.from(pure.moveItem(original, 0, 2)), ['b', 'c', 'a'])
+  assert.deepEqual(original, ['a', 'b', 'c'])
+  const copy = pure.moveItem(original, -1, 2)
+  assert.notEqual(copy, original)
+  assert.deepEqual(Array.from(copy), original)
+  assert.equal(pure.commandBoardId('/swarm board 12345678-abcd @frontend\nreport'), '12345678-abcd')
+  assert.equal(pure.commandBoardId('  /swarm board nope'), null)
+  assert.equal(pure.commandBoardId('/swarm implement this'), null)
+  const board = { id: '12345678-abcd', title: 'Improve UI' }
+  assert.equal(pure.commandMatchesBoard('Swarm [12345678-abcd]\nold output', board), true)
+  assert.equal(pure.commandMatchesBoard('Improve UI [active] · 2 posts\n@coordinator', board), true)
+  assert.equal(pure.commandMatchesBoard('/swarm board 12345678-abcd @frontend', board), true)
+  assert.equal(pure.commandMatchesBoard('Another objective [active] · 2 posts', board), false)
+})
+
+test('board statistics and timeline filtering use live board data', () => {
+  const board = boardFixture()
+  assert.deepEqual({ ...pure.boardStats(board) }, { members: 4, workers: 1, working: 2, pending: 1, passed: 0, posts: 4 })
+  assert.deepEqual(Array.from(pure.filterPosts(board, 'frontend'), post => post.no), [2, 3, 4])
+  assert.deepEqual(Array.from(pure.filterPosts(board, '#3'), post => post.no), [3])
+  assert.deepEqual(Array.from(pure.filterPosts(board, 'RESPONSIVE'), post => post.no), [4])
+  assert.deepEqual(Array.from(pure.filterPosts(board, '', 'coordinator'), post => post.no), [1, 2, 3])
+  assert.deepEqual(Array.from(pure.filterPosts(board, 'not-present'), post => post.no), [])
+})
+
+test('relationship graph contains real member nodes and aggregated directed edges', () => {
+  const graph = pure.buildGraph(boardFixture())
+  assert.equal(graph.nodes.length, 5)
+  assert.equal(graph.nodes.filter(node => node.id === 'coordinator').length, 1)
+  const review = graph.edges.find(edge => edge.from === 'frontend' && edge.to === 'verifier-frontend')
+  assert.ok(review)
+  assert.equal(review.kind, 'review')
+  assert.ok(graph.edges.every(edge => edge.source && edge.target))
+  assert.ok(graph.edges.some(edge => edge.from === 'verifier-frontend' && edge.to === 'frontend'))
+  const empty = pure.buildGraph(null)
+  assert.equal(empty.width, 960)
+  assert.equal(empty.height, 420)
+  assert.deepEqual(Array.from(empty.nodes), [])
+  assert.deepEqual(Array.from(empty.edges), [])
+})
+
+test('module registers settings, session conversation tab and legacy slots without a DOM', () => {
+  let client
+  const sandbox = {
+    window: { __ModuleLoader__: { load({ factory }) { client = factory(() => ({})) } } },
+  }
+  vm.runInNewContext(source, sandbox, { filename: clientPath })
+  assert.deepEqual(Array.from(client.inject), ['slots', 'locale', 'remote'])
+  const registrations = []
+  const dictionaries = []
+  const ctx = {
+    effect(callback) { callback() },
+    locale: { register(...args) { dictionaries.push(args) }, bind() { return key => key } },
+    slots: {
+      inject(name, register) { registrations.push({ injected: name, registration: register() }) },
+      register(descriptor, component) { return { descriptor, component } },
+    },
+    remote: {},
+    get() { return null },
+  }
+  client.apply(ctx)
+  assert.equal(dictionaries.length, 1)
+  assert.equal(dictionaries[0][0], 'dsh-agy-swarm')
+  assert.equal(registrations.length, 6)
+  const bySlot = new Map(registrations.map(item => [item.injected, item.registration.descriptor]))
+  assert.equal(bySlot.get('settings.section').id, 'agy-swarm')
+  assert.equal(bySlot.get('settings.section').order, 22)
+  assert.equal(bySlot.get('settings.section').label(), 'settings.tab')
+  assert.equal(bySlot.get('settings.section').locale, 'dsh-agy-swarm')
+  assert.equal(bySlot.get('settings.section.icon').id, 'agy-swarm')
+  assert.equal(bySlot.has('settings.plugins.tab'), false)
+  assert.equal(bySlot.get('conversation.view').id, 'agy-swarm')
+  assert.equal(bySlot.get('conversation.view').order, 20)
+  assert.equal(bySlot.get('conversation.view').label(), 'tab')
+  assert.equal(bySlot.get('conversation.chat.commandview').key, 'swarm')
+  assert.equal(bySlot.get('conversation.session.header.actions.subagent.footer').id, 'agy-swarm-live')
+  assert.equal(bySlot.get('conversation.session.panel.section').id, 'agy-swarm-panel')
+  assert.ok(registrations.every(item => typeof item.registration.component === 'function'))
+})
+
+test('zh/en dictionaries have parity and cover literal and dynamic UI keys', () => {
+  let client
+  const instrumented = source.replace('exports.apply = apply', 'exports.__testDictionaries = { zh, en }\nexports.apply = apply')
+  const sandbox = { window: { __ModuleLoader__: { load({ factory }) { client = factory(() => ({})) } } } }
+  vm.runInNewContext(instrumented, sandbox, { filename: clientPath })
+  const { zh, en } = client.__testDictionaries
+  assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
+  const literalKeys = [...source.matchAll(/\bt\(`([^`$]+)`/g)].map(match => match[1])
+  const dynamicKeys = []
+  const groups = {
+    role: ['coordinator', 'worker', 'verifier', 'monitor'],
+    member: ['waiting', 'working', 'paused', 'killed'],
+    verdict: ['pending', 'changes', 'pass'],
+    kind: ['goal', 'brief', 'post', 'report', 'review', 'monitor', 'notice', 'finish'],
+    phase: ['active', 'complete', 'stopped'],
+    stats: ['members', 'workers', 'working', 'pending', 'passed', 'posts'],
+    'composer.placeholder': ['public', 'direct'],
+    validation: ['required', 'quietMs', 'duplicateRule', 'duplicateRuleId', 'alias', 'tooLong', 'tooMany',
+      'tooManyWorkers', 'tooManyBytes', 'keywords', 'workers', 'duplicateWorker', 'duplicateWorkerGlobal', 'groupCollision', 'malformed'],
+  }
+  for (const [prefix, values] of Object.entries(groups)) for (const value of values) dynamicKeys.push(`${prefix}.${value}`)
+  for (const key of new Set([...literalKeys, ...dynamicKeys])) {
+    assert.equal(typeof zh[key], 'string', `missing zh translation: ${key}`)
+    assert.ok(zh[key].length > 0, `empty zh translation: ${key}`)
+  }
+})
+
+test('session and board scopes remount and clear sensitive unsent drafts', async () => {
+  const componentStart = source.indexOf('function createComponents(')
+  const componentEnd = source.indexOf('\nfunction apply(', componentStart)
+  assert.ok(componentStart >= 0 && componentEnd > componentStart)
+  const snippet = source.slice(componentStart, componentEnd).replace(
+    'return { SettingsPage, SessionPage, LivePanel, CommandView }',
+    'return { SettingsPage, SessionPage, LivePanel, CommandView, StartBoard, Composer, MemberCard }',
+  )
+  let hooks = [], cursor = 0, pendingEffects = []
+  const depsChanged = (a, b) => !a || !b || a.length !== b.length || a.some((value, index) => !Object.is(value, b[index]))
+  const React = {
+    useState(initial) {
+      const index = cursor++
+      if (!hooks[index]) hooks[index] = { value: typeof initial === 'function' ? initial() : initial }
+      const cell = hooks[index]
+      return [cell.value, next => { cell.value = typeof next === 'function' ? next(cell.value) : next }]
+    },
+    useRef(initial) { const index = cursor++; if (!hooks[index]) hooks[index] = { value: { current: initial } }; return hooks[index].value },
+    useEffect(create, deps) {
+      const index = cursor++, previous = hooks[index]
+      if (!previous || depsChanged(previous.deps, deps)) pendingEffects.push({ index, create, deps })
+    },
+    useMemo(create, deps) {
+      const index = cursor++, previous = hooks[index]
+      if (!previous || depsChanged(previous.deps, deps)) hooks[index] = { deps, value: create() }
+      return hooks[index].value
+    },
+    useCallback(callback, deps) { return React.useMemo(() => callback, deps) },
+    useId() { const index = cursor++; if (!hooks[index]) hooks[index] = { value: 'test' }; return hooks[index].value },
+    createElement: (type, props, ...children) => ({ type, props: { ...(props ?? {}), children: children.flat(Infinity) } }),
+  }
+  const factory = vm.runInNewContext(`(function(){${snippet}\nreturn createComponents})()`, { console, ...pure })
+  const components = factory(React, key => key, async () => { throw new Error('unused') })
+  const render = (component, props, reset = false) => {
+    if (reset) hooks = []
+    cursor = 0; pendingEffects = []
+    const tree = component(props)
+    for (const effect of pendingEffects) {
+      hooks[effect.index]?.cleanup?.()
+      hooks[effect.index] = { deps: effect.deps, cleanup: effect.create() }
+    }
+    return tree
+  }
+  const findAll = (node, predicate, found = []) => {
+    if (node === null || node === undefined || typeof node !== 'object') return found
+    if (Array.isArray(node)) { for (const child of node) findAll(child, predicate, found); return found }
+    if (predicate(node)) found.push(node)
+    findAll(node.props?.children, predicate, found)
+    return found
+  }
+  const textarea = tree => findAll(tree, node => node.type === 'textarea')[0]
+
+  let sessionId = 'session-A'
+  const startCalls = []
+  const startRun = async (key, endpoint, args) => { startCalls.push({ sessionId, key, endpoint, args }); return { ok: true } }
+  const startProps = () => ({ sessionId, run: startRun, busyKey: '', error: null })
+  let tree = render(components.StartBoard, startProps(), true)
+  textarea(tree).props.onChange({ target: { value: 'private draft for A' } })
+  tree = render(components.StartBoard, startProps())
+  assert.equal(textarea(tree).props.value, 'private draft for A')
+  sessionId = 'session-B'
+  tree = render(components.StartBoard, startProps())
+  assert.equal(textarea(tree).props.value, '', 'start draft must clear on the first render for another session')
+  sessionId = 'session-A'
+  tree = render(components.StartBoard, startProps())
+  assert.equal(textarea(tree).props.value, '', 'switching back must not resurrect a previous session draft')
+  sessionId = 'session-B'
+  tree = render(components.StartBoard, startProps())
+  textarea(tree).props.onChange({ target: { value: 'objective for B' } })
+  tree = render(components.StartBoard, startProps())
+  await findAll(tree, node => node.props?.icon === `network` && typeof node.props?.onClick === `function`)[0].props.onClick()
+  assert.equal(startCalls.length, 1)
+  assert.equal(startCalls[0].sessionId, 'session-B')
+  assert.equal(startCalls[0].args.objective, 'objective for B')
+
+  let boardId = 'board-A'
+  const postCalls = []
+  const postRun = async (key, endpoint, args) => { postCalls.push({ boardId, key, endpoint, args }); return { ok: true } }
+  const composerProps = () => ({ board: { id: boardId, members: [] }, run: postRun, busyKey: '', mode: 'public', setMode() {}, target: '', setTarget() {}, focusSignal: 0 })
+  tree = render(components.Composer, composerProps(), true)
+  textarea(tree).props.onChange({ target: { value: 'unsent private message for A' } })
+  tree = render(components.Composer, composerProps())
+  assert.equal(textarea(tree).props.value, 'unsent private message for A')
+  boardId = 'board-B'
+  tree = render(components.Composer, composerProps())
+  assert.equal(textarea(tree).props.value, '', 'composer must clear on the first render for another board')
+  boardId = 'board-A'
+  tree = render(components.Composer, composerProps())
+  assert.equal(textarea(tree).props.value, '', 'switching back must not resurrect a previous board draft')
+  boardId = 'board-B'
+  tree = render(components.Composer, composerProps())
+  textarea(tree).props.onChange({ target: { value: 'message for B' } })
+  tree = render(components.Composer, composerProps())
+  await findAll(tree, node => node.props?.className === `agy-composer-send`)[0].props.onClick()
+  assert.equal(postCalls.length, 1)
+  assert.equal(postCalls[0].boardId, 'board-B')
+  assert.equal(postCalls[0].args.text, 'message for B')
+
+  let projected = null
+  tree = render(components.SessionPage, { sessionId: 'session-A', useProjection: () => projected }, true)
+  assert.equal(tree.type, components.StartBoard)
+  assert.equal(tree.props.key, 'start-session-A')
+  projected = boardFixture()
+  tree = render(components.SessionPage, { sessionId: 'session-A', useProjection: () => projected })
+  let composer = findAll(tree, node => node.type === components.Composer)[0]
+  assert.equal(composer.props.key, `composer-session-A-${projected.id}`)
+  assert.ok(findAll(tree, node => node.type === components.MemberCard).every(node => node.props.key.startsWith(`member-session-A-${projected.id}-`)))
+  composer.props.setMode('tell'); composer.props.setTarget('frontend')
+  tree = render(components.SessionPage, { sessionId: 'session-B', useProjection: () => projected })
+  tree = render(components.SessionPage, { sessionId: 'session-B', useProjection: () => projected })
+  composer = findAll(tree, node => node.type === components.Composer)[0]
+  assert.equal(composer.props.key, `composer-session-B-${projected.id}`)
+  assert.equal(composer.props.mode, 'public')
+  assert.equal(composer.props.target, '')
+  assert.ok(findAll(tree, node => node.type === components.MemberCard).every(node => node.props.key.startsWith(`member-session-B-${projected.id}-`)))
+})
+
+function createSettingsHarness(remoteCall) {
+  const componentStart = source.indexOf('function createComponents(')
+  const componentEnd = source.indexOf('\nfunction apply(', componentStart)
+  const snippet = source.slice(componentStart, componentEnd).replace(
+    'return { SettingsPage, SessionPage, LivePanel, CommandView }',
+    'return { SettingsPage, SessionPage, LivePanel, CommandView, TaskTypePicker, TemplatePicker, Field, RouteSelect }',
+  )
+  let hooks = [], cursor = 0, pendingEffects = [], tree, language = 'zh'
+  const depsChanged = (a, b) => !a || !b || a.length !== b.length || a.some((value, index) => !Object.is(value, b[index]))
+  const React = {
+    useState(initial) {
+      const index = cursor++
+      if (!hooks[index]) hooks[index] = { value: typeof initial === 'function' ? initial() : initial }
+      const cell = hooks[index]
+      return [cell.value, next => { cell.value = typeof next === 'function' ? next(cell.value) : next }]
+    },
+    useRef(initial) { const index = cursor++; if (!hooks[index]) hooks[index] = { value: { current: initial } }; return hooks[index].value },
+    useEffect(create, deps) {
+      const index = cursor++, previous = hooks[index]
+      if (!previous || depsChanged(previous.deps, deps)) pendingEffects.push({ index, create, deps })
+    },
+    useMemo(create, deps) {
+      const index = cursor++, previous = hooks[index]
+      if (!previous || depsChanged(previous.deps, deps)) hooks[index] = { deps, value: create() }
+      return hooks[index].value
+    },
+    useCallback(callback, deps) { return React.useMemo(() => callback, deps) },
+    useId() { const index = cursor++; return `test-${index}` },
+    createElement: (type, props, ...children) => ({ type, props: { ...(props ?? {}), children: children.flat(Infinity) } }),
+    cloneElement(element, props, ...children) {
+      return { ...element, props: { ...element.props, ...props, ...(children.length ? { children: children.flat(Infinity) } : {}) } }
+    },
+  }
+  const factory = vm.runInNewContext(`(function(){${snippet}\nreturn createComponents})()`, { console, ...pure })
+  const components = factory(React, key => key === 'settings.locale' ? language : key, remoteCall)
+  const findAll = (node, predicate, found = []) => {
+    if (node === null || node === undefined || typeof node !== 'object') return found
+    if (Array.isArray(node)) { for (const child of node) findAll(child, predicate, found); return found }
+    if (predicate(node)) found.push(node)
+    findAll(node.props?.children, predicate, found)
+    return found
+  }
+  const text = node => {
+    if (node === null || node === undefined || typeof node === 'boolean') return ''
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.map(text).join(' ')
+    return text(node.props?.children)
+  }
+  const render = () => {
+    cursor = 0; pendingEffects = []
+    tree = components.SettingsPage({})
+    for (const effect of pendingEffects) {
+      hooks[effect.index]?.cleanup?.()
+      hooks[effect.index] = { deps: effect.deps, cleanup: effect.create() }
+    }
+    return tree
+  }
+  const flush = async () => {
+    for (let index = 0; index < 8; index += 1) await Promise.resolve()
+    return render()
+  }
+  const unmount = () => {
+    for (const hook of hooks) hook?.cleanup?.()
+    hooks = []; cursor = 0; pendingEffects = []; tree = undefined
+  }
+  return {
+    render, flush, findAll, text, unmount,
+    renderControl(name, props) {
+      hooks = []; cursor = 0; pendingEffects = []
+      tree = components[name](props)
+      return tree
+    },
+    get tree() { return tree },
+    setLanguage(value) { language = value; return render() },
+    autoSwitch() { return findAll(tree, node => node.props?.label === 'settings.autoAssign')[0] },
+    button(label) { return findAll(tree, node => typeof node.props?.onClick === 'function' && text(node) === label)[0] },
+    rules() { return findAll(tree, node => node.type?.name === 'RuleEditor') },
+    component(name) { return findAll(tree, node => node.type?.name === name)[0] },
+  }
+}
+
+test('settings team CTA is idempotent across repeated clicks and double clicks', async () => {
+  const remote = async key => {
+    if (key === 'config') return { config: { quietMs: 30000, autoAssign: false, rules: [] } }
+    if (key === 'options') return configurationOptions()
+    throw new Error(`unused ${key}`)
+  }
+  const ui = createSettingsHarness(remote)
+  ui.render(); await ui.flush()
+  ui.component('TaskTypePicker').props.onChange(['frontend'])
+  ui.component('TemplatePicker').props.onChange('fullstack')
+  ui.render()
+  ui.component('RouteFields').props.onChange({ provider: 'test', model: 'fast', reasoningEffort: '' })
+  ui.render()
+  ui.button('settings.createRule').props.onClick()
+  ui.render()
+  assert.equal(ui.rules().length, 1)
+  assert.equal(ui.rules()[0].props.rule.name, '前端 · 前后端协同')
+  assert.ok(ui.button('settings.viewRule'), 'the primary CTA must locate the existing team')
+  ui.button('settings.viewRule').props.onClick()
+  ui.button('settings.viewRule').props.onClick()
+  ui.render()
+  assert.equal(ui.rules().length, 1, 'repeated and double clicks must not append duplicate rules')
+  assert.ok(ui.text(ui.tree).includes('settings.teamExists'))
+})
+
+test('language switching localizes options without reloading or overwriting a dirty draft', async () => {
+  const calls = []
+  const remote = async key => {
+    calls.push(key)
+    if (key === 'config') return { config: { quietMs: 30000, autoAssign: false, rules: [] } }
+    if (key === 'options') return configurationOptions()
+    throw new Error(`unused ${key}`)
+  }
+  const ui = createSettingsHarness(remote)
+  ui.render(); await ui.flush()
+  ui.autoSwitch().props.onChange(true)
+  ui.component('TaskTypePicker').props.onChange(['frontend'])
+  ui.render()
+  assert.equal(ui.autoSwitch().props.checked, true)
+  ui.setLanguage('en')
+  assert.equal(ui.autoSwitch().props.checked, true, 'language switching must preserve the dirty autoAssign value')
+  assert.deepEqual(Array.from(ui.component('TaskTypePicker').props.selected), ['frontend'])
+  assert.equal(ui.component('TaskTypePicker').props.options.find(item => item.id === 'frontend').label, 'Frontend')
+  assert.deepEqual(calls, ['config', 'options'], 'language switching must not issue another config/options request')
+})
+
+test('a delayed save updates baseline without replacing edits made while saving', async () => {
+  let resolveSave, savedPayload
+  const remote = async (key, args) => {
+    if (key === 'config') return { config: { quietMs: 30000, autoAssign: false, rules: [] } }
+    if (key === 'options') return configurationOptions()
+    if (key === 'saveConfig') {
+      savedPayload = args.config
+      return new Promise(resolve => { resolveSave = () => resolve({ config: savedPayload }) })
+    }
+    throw new Error(`unused ${key}`)
+  }
+  const ui = createSettingsHarness(remote)
+  ui.render(); await ui.flush()
+  ui.autoSwitch().props.onChange(true)
+  ui.render()
+  const saving = ui.button('action.save').props.onClick()
+  ui.render()
+  assert.equal(savedPayload.autoAssign, true)
+  ui.autoSwitch().props.onChange(false)
+  ui.render()
+  resolveSave(); await saving; ui.render()
+  assert.equal(ui.autoSwitch().props.checked, false, 'the save response must not overwrite the newer draft')
+  assert.ok(ui.text(ui.tree).includes('state.savedNewer'))
+  assert.ok(ui.text(ui.tree).includes('state.dirty'))
+})
+
+test('settings navigation restores dirty drafts and async config cannot overwrite them', async () => {
+  let servedAutoAssign = false
+  const remote = async (key, args) => {
+    if (key === 'config') return { config: { quietMs: 30000, autoAssign: servedAutoAssign, rules: [] } }
+    if (key === 'options') return configurationOptions()
+    if (key === 'saveConfig') {
+      servedAutoAssign = args.config.autoAssign
+      return { config: args.config }
+    }
+    throw new Error(`unused ${key}`)
+  }
+  const ui = createSettingsHarness(remote)
+  ui.render(); await ui.flush()
+  ui.autoSwitch().props.onChange(true)
+  ui.render()
+  ui.unmount()
+
+  // Simulate another editor changing the Host while this section is closed.
+  servedAutoAssign = true
+  ui.render()
+  assert.ok(ui.text(ui.tree).includes('state.restored'), 'the recovery notice is visible before asynchronous loading finishes')
+  await ui.flush()
+  assert.equal(ui.autoSwitch().props.checked, true, 'the latest dirty draft survives settings navigation')
+  assert.ok(ui.text(ui.tree).includes('state.dirty'), 'the asynchronous config response must not replace the stored baseline')
+  assert.ok(ui.text(ui.tree).includes('state.restored'))
+
+  // Closing the whole settings shell and reopening uses the same module-level store.
+  ui.unmount(); ui.render(); await ui.flush()
+  assert.equal(ui.autoSwitch().props.checked, true)
+  assert.ok(ui.text(ui.tree).includes('state.restored'))
+
+  ui.button('action.reset').props.onClick(); ui.render()
+  assert.equal(ui.autoSwitch().props.checked, false)
+  assert.ok(ui.text(ui.tree).includes('state.clean'))
+  ui.unmount(); ui.render(); await ui.flush()
+  assert.equal(ui.autoSwitch().props.checked, true, 'a confirmed reset clears the store, so the next open uses Host config')
+  assert.ok(!ui.text(ui.tree).includes('state.restored'))
+
+  ui.autoSwitch().props.onChange(false); ui.render()
+  await ui.button('action.save').props.onClick(); ui.render()
+  assert.ok(ui.text(ui.tree).includes('state.clean'))
+  ui.unmount(); servedAutoAssign = true; ui.render(); await ui.flush()
+  assert.equal(ui.autoSwitch().props.checked, true)
+  assert.ok(!ui.text(ui.tree).includes('state.restored'), 'a fully successful save leaves no dirty draft to restore')
+  ui.unmount()
+})
+
+test('choice cards support roving keyboard focus and template radio semantics', () => {
+  const ui = createSettingsHarness(async () => { throw new Error('unused') })
+  const options = pure.prepareOptions({ ...configurationOptions(), providers: [] }, 'zh')
+  let taskChanges = 0, focused = -1
+  let tree = ui.renderControl('TaskTypePicker', {
+    options: options.taskTypes, selected: ['frontend'], labelledBy: 'tasks-heading',
+    onChange: () => { taskChanges += 1 },
+  })
+  let buttons = ui.findAll(tree, node => node.type === 'button' && node.props?.className === 'agy-choice-card')
+  assert.equal(buttons.length, options.taskTypes.length)
+  assert.equal(buttons.filter(button => button.props.tabIndex === 0).length, 1)
+  assert.equal(buttons[0].props['aria-pressed'], true)
+  buttons.forEach((button, index) => button.props.ref({ focus() { focused = index } }))
+  let prevented = false
+  buttons[0].props.onKeyDown({ key: 'ArrowRight', preventDefault() { prevented = true } })
+  assert.equal(focused, 1)
+  assert.equal(prevented, true)
+  assert.equal(taskChanges, 0, 'arrow navigation must not unexpectedly toggle a task')
+  buttons[1].props.onKeyDown({ key: 'End', preventDefault() {} })
+  assert.equal(focused, buttons.length - 1)
+  buttons.at(-1).props.onKeyDown({ key: 'ArrowRight', preventDefault() {} })
+  assert.equal(focused, 0, 'arrow navigation wraps within the choice group')
+
+  let templateChanges = []
+  tree = ui.renderControl('TemplatePicker', {
+    options: options.teamTemplates, roles: options.roles, selected: options.teamTemplates[0].id,
+    taskTypes: [], labelledBy: 'template-heading', onChange: value => { templateChanges.push(value) },
+  })
+  assert.ok(ui.findAll(tree, node => node.props?.role === 'radiogroup').length)
+  buttons = ui.findAll(tree, node => node.type === 'button' && node.props?.role === 'radio')
+  assert.equal(buttons.length, options.teamTemplates.length)
+  assert.equal(buttons.filter(button => button.props.tabIndex === 0).length, 1)
+  assert.equal(buttons[0].props['aria-checked'], true)
+  assert.equal(buttons[1].props['aria-checked'], false)
+  buttons.forEach((button, index) => button.props.ref({ focus() { focused = index } }))
+  buttons[0].props.onKeyDown({ key: 'ArrowDown', preventDefault() {} })
+  assert.deepEqual(templateChanges, [options.teamTemplates[1].id])
+  assert.equal(focused, 1)
+  buttons[1].props.onKeyDown({ key: 'Home', preventDefault() {} })
+  assert.deepEqual(templateChanges, [options.teamTemplates[1].id, options.teamTemplates[0].id])
+  assert.equal(focused, 0)
+  ui.unmount()
+})
+
+test('form controls connect labels, hints and error messages to the actual input', () => {
+  const ui = createSettingsHarness(async () => { throw new Error('unused') })
+  let tree = ui.renderControl('Field', {
+    label: 'Alias', hint: 'Lowercase only', error: 'Invalid alias',
+    children: { type: 'input', props: { id: 'external-input', 'aria-describedby': 'external-hint' } },
+  })
+  const label = ui.findAll(tree, node => node.type === 'label')[0]
+  const input = ui.findAll(tree, node => node.type === 'input')[0]
+  let error = ui.findAll(tree, node => node.props?.className === 'agy-field-error')[0]
+  assert.equal(label.props.htmlFor, 'external-input')
+  assert.equal(input.props.id, 'external-input')
+  assert.ok(input.props['aria-describedby'].split(' ').includes('external-hint'))
+  assert.equal(input.props['aria-errormessage'], error.props.id)
+
+  tree = ui.renderControl('RouteSelect', {
+    label: 'Model', value: '', onChange() {}, error: 'Required', path: 'rules.0.workers.0.model', children: [],
+  })
+  const select = ui.findAll(tree, node => node.type === 'select')[0]
+  error = ui.findAll(tree, node => node.props?.className === 'agy-field-error')[0]
+  assert.equal(select.props['aria-invalid'], true)
+  assert.equal(select.props['aria-errormessage'], error.props.id)
+  assert.ok(select.props['aria-describedby'].split(' ').includes(error.props.id))
+  ui.unmount()
+})
+
+test('settings CSS covers intrinsic grids, narrow rule and worker layouts, and visible focus', () => {
+  const css = source.match(/const CSS = `([\s\S]*?)`/)?.[1] ?? ''
+  assert.ok(css)
+  assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b/i, 'colors must come from DSH theme tokens')
+  assert.match(css, /\.agy-swarm summary:focus-visible/)
+  assert.match(css, /\.agy-switch\{[^}]*min-height:36px/)
+  assert.match(css, /\.agy-choice-grid\{grid-template-columns:repeat\(auto-fit,minmax\(210px,1fr\)\)/)
+  assert.match(css, /\.agy-choice-card\[aria-checked=true\]/)
+  assert.match(css, /\.agy-rule-controls\{/)
+  assert.match(css, /\.agy-worker-head\{display:grid;grid-template-columns:28px minmax\(0,1fr\)/)
+  const mediaStart = source.indexOf('@media(max-width:680px)')
+  const mediaEnd = source.indexOf('@media(', mediaStart + 1)
+  const mobileCss = source.slice(mediaStart, mediaEnd)
+  assert.match(mobileCss, /grid-template-areas:"avatar identity action" "role role role"/)
+  assert.match(mobileCss, /\.agy-rule-controls\{width:100%;justify-content:space-between\}/)
+  assert.match(mobileCss, /\.agy-generated-match\{flex-direction:column\}/)
+  assert.match(mobileCss, /\.agy-savebar>\.agy-settings-actions\{display:grid/)
+})
+
+test('narrow settings routes use one column and pending saves expose aria-busy', async () => {
+  const mediaStart = source.indexOf('@media(max-width:680px)')
+  const mediaEnd = source.indexOf('@media(', mediaStart + 1)
+  const mobileCss = source.slice(mediaStart, mediaEnd)
+  assert.match(mobileCss, /\.agy-route-fields[^{}]*\{[^}]*grid-template-columns:1fr/)
+
+  let resolveSave
+  const remote = async (key, args) => {
+    if (key === 'config') return { config: { quietMs: 30000, autoAssign: false, rules: [] } }
+    if (key === 'options') return configurationOptions()
+    if (key === 'saveConfig') return new Promise(resolve => { resolveSave = () => resolve({ config: args.config }) })
+    throw new Error(`unused ${key}`)
+  }
+  const ui = createSettingsHarness(remote)
+  ui.render(); await ui.flush()
+  ui.autoSwitch().props.onChange(true); ui.render()
+  const saving = ui.button('action.save').props.onClick(); ui.render()
+  const busyButtons = ui.findAll(ui.tree, node => node.type?.name === 'Button' && node.props.busy === true)
+  assert.ok(busyButtons.length > 0)
+  for (const button of busyButtons) {
+    assert.equal(ui.text(button), 'action.saving')
+    assert.equal(button.type(button.props).props['aria-busy'], true)
+  }
+  resolveSave(); await saving; ui.render()
+  const idleButtons = ui.findAll(ui.tree, node => node.type?.name === 'Button' && ui.text(node) === 'action.save')
+  assert.ok(idleButtons.length > 0)
+  for (const button of idleButtons) assert.equal(button.type(button.props).props['aria-busy'], undefined)
+  ui.unmount()
+})
+
+test('Provider catalog degradation preserves legacy routes and permits unrelated saves and retry', async () => {
+  const existing = validConfig()
+  let available = false, savedPayload
+  const remote = async (key, args) => {
+    if (key === 'config') return { config: existing }
+    if (key === 'options') return available ? { ...configurationOptions(), providers: [{ id: 'test', name: 'Test provider' }] } :
+      { ...configurationOptions(), providers: [], providerError: 'catalog offline' }
+    if (key === 'saveConfig') { savedPayload = args.config; return { config: args.config } }
+    throw new Error(`unused ${key}`)
+  }
+  const ui = createSettingsHarness(remote)
+  ui.render(); await ui.flush()
+  assert.ok(ui.findAll(ui.tree, node => node.props?.title === 'catalog.providersError').length)
+  assert.equal(ui.rules().length, 1)
+  assert.equal(ui.rules()[0].props.rule.workers[0].provider, existing.rules[0].workers[0].provider)
+  assert.equal(ui.rules()[0].props.rule.workers[0].model, existing.rules[0].workers[0].model)
+  assert.equal(ui.rules()[0].props.rule.workers[0].reasoningEffort, existing.rules[0].workers[0].reasoningEffort)
+  ui.autoSwitch().props.onChange(false)
+  ui.render()
+  await ui.button('action.save').props.onClick(); ui.render()
+  assert.equal(savedPayload.autoAssign, false)
+  assert.equal(savedPayload.rules[0].workers[0].provider, existing.rules[0].workers[0].provider)
+  assert.equal(savedPayload.rules[0].workers[0].model, existing.rules[0].workers[0].model)
+  assert.equal(savedPayload.rules[0].workers[0].reasoningEffort, existing.rules[0].workers[0].reasoningEffort)
+  available = true
+  const alert = ui.findAll(ui.tree, node => node.props?.title === 'catalog.providersError')[0]
+  await alert.props.onRetry(); ui.render()
+  assert.equal(ui.rules()[0].props.providers.length, 1)
+  assert.equal(ui.findAll(ui.tree, node => node.props?.title === 'catalog.providersError').length, 0)
+})

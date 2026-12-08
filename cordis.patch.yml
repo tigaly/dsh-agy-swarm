@@ -1,0 +1,7 @@
+- insert:
+    - id: agy-swarm
+      name: dsh-agy-swarm
+      config:
+        quietMs: 30000
+        autoAssign: true
+        rules: []

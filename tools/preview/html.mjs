@@ -1,0 +1,246 @@
+import { createHash } from 'node:crypto';
+
+export function instrumentClient(source) {
+  const marker = /return module\.exports;\r?\n\}\}\);/;
+  if (!marker.test(source)) {
+    throw new Error('Cannot instrument lib/client.js: factory return marker not found.');
+  }
+  const instrumented = source.replace(
+    marker,
+    'window.__swarmPreview = { createComponents, zh, en };\n    return module.exports;\n}});',
+  );
+  return {
+    source: instrumented,
+    sha256: createHash('sha256').update(source).digest('hex'),
+  };
+}
+
+const themeCss = String.raw`
+:root {
+  color-scheme: light;
+  --dsw-alias-font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+  --dsw-alias-font-size: 14px;
+  --dsw-alias-line-height: 22px;
+  --dsw-alias-label-primary: #1f2329;
+  --dsw-alias-label-secondary: #51565e;
+  --dsw-alias-label-tertiary: #7b8088;
+  --dsw-alias-label-on-color: #fff;
+  --dsw-alias-label-primary-bluish: #1769e0;
+  --dsw-alias-border-l1: #d7dbe2;
+  --dsw-alias-border-l2: #c3c9d2;
+  --dsw-alias-border-l3: #aeb5c0;
+  --dsw-alias-bg-base: #f5f7fa;
+  --dsw-alias-bg-module-platform: #fff;
+  --dsw-alias-state-business-primary: #3478f6;
+  --dsw-alias-state-error-primary: #d93843;
+  --dsw-alias-interactive-bg-hover: #edf3fc;
+  --dsw-alias-interactive-hover-solid: #e5ebf3;
+  --dsw-radius-md: 8px;
+  --dsw-radius-lg: 12px;
+  --dsw-alias-border-radius-lg: 12px;
+  --dsw-alias-border-radius-md: 8px;
+  --dsw-alias-border-radius-sm: 6px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-width: 0; background: var(--dsw-alias-bg-base); }
+body { font-family: var(--dsw-alias-font-family); font-size: var(--dsw-alias-font-size); line-height: var(--dsw-alias-line-height); }
+button, input, textarea, select { font: inherit; }
+#app { min-height: 100vh; }
+`;
+
+function serialize(value) {
+  return JSON.stringify(value).replaceAll('<', '\\u003c');
+}
+
+export function buildPreviewHtml({ clientSource, reactSource, reactDomSource, data, page, locale, mode, timeoutMs }) {
+  return `<!doctype html>
+<html lang="${locale === 'en' ? 'en' : 'zh-CN'}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Whale Pod preview: ${page} / ${mode}</title>
+<style>${themeCss}</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+window.__previewError = '';
+window.__remoteEvents = [];
+function recordPreviewError(error) {
+  window.__previewError = String(error && (error.stack || error.message) || error);
+  document.body.dataset.previewError = 'true';
+}
+window.addEventListener('error', (event) => recordPreviewError(event.error || event.message));
+window.addEventListener('unhandledrejection', (event) => recordPreviewError(event.reason));
+window.__ModuleLoader__ = {
+  load(definition) {
+    if (definition && definition.id === 'dsh-agy-swarm') definition.factory(() => window.React);
+    else throw new Error('Unexpected preview module: ' + (definition && definition.id));
+  },
+};
+</script>
+<script>${reactSource}</script>
+<script>${reactDomSource}</script>
+<script>${clientSource}</script>
+<script>
+(() => {
+  'use strict';
+  const data = ${serialize(data)};
+  const page = ${serialize(page)};
+  const locale = ${serialize(locale)};
+  const mode = ${serialize(mode)};
+  const timeoutMs = ${serialize(timeoutMs)};
+  const React = window.React;
+  const copy = (value) => JSON.parse(JSON.stringify(value));
+  const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  async function remoteCall(name, payload) {
+    window.__remoteEvents.push({ name, type: 'call', at: Date.now() });
+    if (name === 'config' || name === 'options') {
+      if (mode === 'unsupported') {
+        const error = new Error('404 Method not found: ' + name);
+        error.code = 'METHOD_NOT_FOUND';
+        window.__remoteEvents.push({ name, type: 'unsupported', at: Date.now() });
+        throw error;
+      }
+      if (mode === 'timeout' && name === 'options') return new Promise(() => {});
+      await delay(40);
+    }
+    let result;
+    if (name === 'config') result = { config: copy(data.config) };
+    else if (name === 'options') result = copy(data.options);
+    else if (name === 'models') result = copy(data.options.providerModels[payload.provider] || { provider: payload.provider, models: [] });
+    else if (name === 'modelInfo') result = { efforts: (data.options.reasoningEfforts || []).map((id) => ({ id, name: id, description: id })), defaultEffort: data.options.currentSettings.reasoningEffort };
+    else if (name === 'saveConfig') result = { config: copy(payload.config) };
+    else if (name === 'getBoard' || name === 'post') result = copy(data.board);
+    else if (name === 'comment' || name === 'startBoard' || name === 'assign') result = copy(data.board);
+    else throw new Error('Unknown fake remote method: ' + name);
+    window.__remoteEvents.push({ name, type: 'resolved', at: Date.now() });
+    return result;
+  }
+
+  const dictionary = window.__swarmPreview[locale] || window.__swarmPreview.zh;
+  const t = (key, params = {}) => String(dictionary[key] || key).replace(/\\{([a-zA-Z]+)\\}/g, (_, name) => String(params[name] ?? ''));
+  const components = window.__swarmPreview.createComponents(React, t, remoteCall);
+  const slots = { current: { sessionId: 'session-preview' } };
+  const useProjection = () => {
+    const [board] = React.useState(() => copy(data.board));
+    return board;
+  };
+  const App = page === 'settings' ? components.SettingsPage : components.SessionPage;
+  const rootClass = page === 'settings' ? 'dsw-plugin-shell agy-settings-shell' : 'dsw-plugin-shell';
+  const props = page === 'settings' ? {} : { sessionId: slots.current.sessionId, useProjection };
+  const root = window.ReactDOM.createRoot(document.getElementById('app'));
+  const renderedAt = Date.now();
+  root.render(React.createElement('div', { className: rootClass }, React.createElement(App, props)));
+
+  function ready() {
+    if (page === 'settings') {
+      if (mode === 'timeout') {
+        return Date.now() - renderedAt >= timeoutMs + 30 && Boolean(document.querySelector('.agy-settings-loading'));
+      }
+      return Boolean(document.querySelector('.agy-settings-stack, .agy-alert'));
+    }
+    return Boolean(document.querySelector('.agy-swarm'));
+  }
+
+  function pollUntilReady() {
+    if (window.__previewError) return;
+    if (!ready()) return setTimeout(pollUntilReady, 25);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      document.body.dataset.previewReady = 'true';
+    }));
+  }
+  pollUntilReady();
+})();
+</script>
+</body>
+</html>`;
+}
+
+export const metricsExpression = String.raw`(() => {
+  const rect = (element) => {
+    if (!element) return null;
+    const box = element.getBoundingClientRect();
+    return { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) };
+  };
+  const all = [...document.querySelectorAll('*')];
+  const visible = (element) => {
+    const style = getComputedStyle(element);
+    const box = element.getBoundingClientRect();
+    return style.display !== 'none' && style.visibility !== 'hidden' && box.width > 0 && box.height > 0;
+  };
+  const active = document.activeElement;
+  const activeStyle = active ? getComputedStyle(active) : null;
+  const remoteEvents = window.__remoteEvents;
+  const remoteNames = [...new Set(remoteEvents.map((event) => event.name))];
+  const pendingRemoteCalls = remoteNames.filter((name) => {
+    const events = remoteEvents.filter((event) => event.name === name);
+    return events.filter((event) => event.type === 'call').length > events.filter((event) => event.type === 'resolved' || event.type === 'unsupported').length;
+  });
+  const firstRemoteCall = remoteEvents.find((event) => event.type === 'call');
+  const graph = document.querySelector('.agy-graph-scroll');
+  const settings = document.querySelector('.agy-settings');
+  const form = document.querySelector('.agy-settings-stack');
+  const savebar = document.querySelector('.agy-savebar');
+  const builder = document.querySelector('.agy-builder');
+  const firstRule = document.querySelector('.agy-rule');
+  return {
+    viewport: { width: innerWidth, height: innerHeight },
+    document: {
+      clientWidth: document.documentElement.clientWidth,
+      scrollWidth: document.documentElement.scrollWidth,
+      clientHeight: document.documentElement.clientHeight,
+      scrollHeight: document.documentElement.scrollHeight,
+      horizontalOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+    },
+    bodyText: document.body.innerText.slice(0, 1600),
+    settings: {
+      form: rect(form),
+      settingsPaddingBottom: settings ? getComputedStyle(settings).paddingBottom : null,
+      formPaddingRight: form ? getComputedStyle(form).paddingRight : null,
+      formPaddingBottom: form ? getComputedStyle(form).paddingBottom : null,
+      savebar: rect(savebar),
+      savebarPosition: savebar ? getComputedStyle(savebar).position : null,
+      savebarBottom: savebar ? getComputedStyle(savebar).bottom : null,
+      builder: rect(builder),
+      firstRule: rect(firstRule),
+      headerActions: document.querySelectorAll('.agy-settings-head .agy-settings-actions').length,
+      savebarActions: document.querySelectorAll('.agy-savebar .agy-settings-actions').length,
+      saveButtons: [...document.querySelectorAll('.agy-savebar .agy-settings-actions .agy-btn')].map((button) => ({ text: button.textContent, disabled: button.disabled, rect: rect(button) })),
+      choices: [...document.querySelectorAll('.agy-choice-card')].map((element) => ({ text: element.textContent.trim(), rect: rect(element) })),
+      alerts: [...document.querySelectorAll('.agy-alert')].map((element) => element.textContent.trim()),
+    },
+    session: {
+      tabs: [...document.querySelectorAll('.agy-session-toolbar .agy-tabs [role="tab"]')].map((element) => ({ text: element.textContent, selected: element.getAttribute('aria-selected'), tabIndex: element.tabIndex })),
+      memberCards: document.querySelectorAll('.agy-member-card').length,
+      posts: document.querySelectorAll('.agy-post').length,
+      graphNodes: document.querySelectorAll('.agy-graph-node').length,
+      graph: graph ? { rect: rect(graph), clientWidth: graph.clientWidth, scrollWidth: graph.scrollWidth, overflowX: getComputedStyle(graph).overflowX } : null,
+    },
+    focus: active ? {
+      tag: active.tagName,
+      className: String(active.className),
+      text: (active.textContent || '').trim().slice(0, 120),
+      focusVisible: active.matches(':focus-visible'),
+      outline: activeStyle.outline,
+      outlineWidth: activeStyle.outlineWidth,
+      outlineStyle: activeStyle.outlineStyle,
+      outlineColor: activeStyle.outlineColor,
+      rect: rect(active),
+    } : null,
+    overflowingElements: all.filter((element) => visible(element) && element.scrollWidth > element.clientWidth + 1).slice(0, 20).map((element) => ({
+      tag: element.tagName,
+      className: String(element.className),
+      clientWidth: element.clientWidth,
+      scrollWidth: element.scrollWidth,
+      overflowX: getComputedStyle(element).overflowX,
+      rect: rect(element),
+    })),
+    remoteEvents,
+    observedAt: Date.now(),
+    elapsedFromFirstRemoteCallMs: firstRemoteCall ? Date.now() - firstRemoteCall.at : 0,
+    pendingRemoteCalls,
+    previewError: window.__previewError,
+  };
+})()`;

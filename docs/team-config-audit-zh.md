@@ -27,7 +27,7 @@
 | 前端/调试等路由 | 通过 | 当前子 agent 目录包含 `moma-gateway/moma/kimi-k3.1-pro`，支持 `max` |
 | 后端路由 | 通过 | 当前目录包含 `moma-gateway/moma/deepseek-latest-flash`，支持 `max` |
 | 安全路由 | 通过 | 当前目录包含 `moma-gateway/moma/glm-5.3`，支持 `max` |
-| 基线测试 | 通过 | `npm test`：57/57，fail 0 |
+| 全量测试 | 通过 | `npm test`：58/58，fail 0（含独立 `runtime-route` 回归） |
 | 路由回归自检 | 通过 | 继承路由、同模型不同 effort、无命中回退三项均 PASS |
 | 空关键词回归自检 | 通过 | `any`、`all` 两种空关键词均在配置校验期拒绝，不进入匹配 |
 
@@ -60,7 +60,9 @@ TypeError: Cannot read properties of undefined (reading 'provider')
 
 现已在路由预校验前过滤无显式路由的 worker。后续 `plan` 会把协调者当前的完整 `{ provider, model, reasoningEffort }` 传给 worker 和 verifier。模拟器的内存 DSH fixture 实测该链路通过。用户当前 11 个 worker 都显式填写了路由，因此这个缺陷不是用户配置无法工作的直接原因。
 
-**修前 → 修后对照：** 将 `src/runtime.js` 临时恢复为 `HEAD` 基线后，同一条 `node tools/simulate-team.mjs` 以退出码 1 失败，报错为 `TypeError: Cannot read properties of undefined (reading 'provider')`，栈定位旧 `src/runtime.js:96:37` 与 `startConfigured`；恢复修复后，同一命令的三项运行时自检全部 PASS，`npm test` 为 57/57。回归断言放在 `tools/simulate-team.mjs` 的继承路由场景中，检查 worker/verifier 的完整继承路由及实际激活路由；没有修改 `test/runtime.test.js`，因为本任务授权只允许修改 `test/config.test.js` 中的既有失败用例。
+**修前 → 修后对照：** 将 `src/runtime.js` 临时恢复为 `HEAD` 基线后，同一条 `node tools/simulate-team.mjs` 以退出码 1 失败，报错为 `TypeError: Cannot read properties of undefined (reading 'provider')`，栈定位旧 `src/runtime.js:96:37` 与 `startConfigured`；恢复修复后，同一命令的三项运行时自检全部 PASS。回归断言放在 `tools/simulate-team.mjs` 的继承路由场景中，检查 worker/verifier 的完整继承路由及实际激活路由；没有修改 `test/runtime.test.js`，因为本任务授权只允许修改 `test/config.test.js` 中的既有失败用例。
+
+追加授权后，独立的 `test/runtime-route.test.js` 又将显式覆盖与隐式继承两条路径纳入 `npm test`：它同时检查显式路由只校验一次、继承 worker 和 verifier 的完整路由，以及两个实际 `startActivation.agentOptions`。该测试在旧 runtime 上按预期以同一 `undefined.provider` 失败，在修复后通过；全量测试为 58/58。
 
 ## 四、任务文本到子 agent 的真实判定链
 
@@ -128,6 +130,8 @@ node tools/simulate-team.mjs
 ### 6.2 一条过宽的 `any` 规则会放大团队规模
 
 当前“调试修复”含 20 个关键词和 7 个 worker。`文档` 或 `测试` 单独出现，也会同时派 debugger、refactorer、developer 等角色。这是配置语义问题，不应靠修改匹配引擎来掩盖。
+
+**实测并集规模：** 输入「设计新的设置页面并修复样式」同时命中前端与调试修复，产生 **8 个 worker = frontend + 调试大规则的 7 人**，以及 2 个 verifier；该结果已由独立 verifier 复核。这就是应拆分大规则、而不是继续堆关键词的直接理由。
 
 两种改法的取舍：
 
@@ -309,6 +313,6 @@ node tools/simulate-team.mjs
 git diff --check
 ```
 
-结果：57/57；5 条任务文案均输出规则、worker、路由和 verifier；空关键词与三项运行时自检全部 PASS；推荐 YAML 的解析、`normalizeConfig` 和 5 条推荐分派断言通过；diff 无空白错误。
+结果：58/58；5 条任务文案均输出规则、worker、路由和 verifier；空关键词与三项运行时自检全部 PASS；推荐 YAML 的解析、`normalizeConfig` 和 5 条推荐分派断言通过；diff 无空白错误。
 
-本次只改授权范围：`src/**`、失败用例所在的 `test/config.test.js`、新增 `tools/simulate-team.mjs`、新增本文档。未改 `lib/client.js`、`index.js`、README 或 `package.json`，也未改用户的 `cordis.patch.yml`。
+本次只改授权范围：`src/**`、失败用例所在的 `test/config.test.js`、追加授权的 `test/runtime-route.test.js`、新增 `tools/simulate-team.mjs`、新增本文档。未改 `lib/client.js`、`index.js`、README 或 `package.json`，也未改用户的 `cordis.patch.yml`。

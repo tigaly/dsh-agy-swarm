@@ -91,7 +91,7 @@ export class SwarmRuntime {
   async startConfigured(root, objective, attachments, config, signal = new AbortController().signal) {
     const assignment = resolveAutoAssignment(config, objective)
     if (assignment.mode === 'followup') return this.start(root, objective, attachments)
-    const routes = new Map(assignment.workers.map(worker => {
+    const routes = new Map(assignment.workers.filter(worker => worker.route).map(worker => {
       const route = worker.route
       return [JSON.stringify([route.provider, route.model, route.reasoningEffort]), route]
     }))

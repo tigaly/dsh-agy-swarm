@@ -70,18 +70,18 @@ async function command(rt, getConfig, { agent, rawInput, attachments, signal }) 
       const objective = nonblank(verb === 'start' ? tail : input, 'task')
       const result = await rt.startConfigured(agent, objective, attachments ?? [], getConfig(), signal)
       return { ...success(result.mode === 'auto'
-        ? 'Swarm 已按匹配规则自动建队。用 /swarm board 查看公开分工和进度。'
-        : 'Swarm 已启动。用 /swarm board 查看公开分工和进度。'), mode: result.mode }
+        ? 'Whale Pod 已按匹配规则自动建队。用 /swarm board 查看公开分工和进度。'
+        : 'Whale Pod 已启动。用 /swarm board 查看公开分工和进度。'), mode: result.mode }
     }
     if (attachments?.length) throw new Error('附件请随 /swarm <任务> 一起发送。')
     if (verb === 'help') return success(help)
     const found = rt.locate(agent)
     if (!found) {
-      if (!input || verb === 'board' || verb === 'status') return success('当前会话没有 Swarm。\n' + help)
+      if (!input || verb === 'board' || verb === 'status') return success('当前会话没有 Whale Pod。\n' + help)
       throw new Error('请先使用 /swarm <任务>。')
     }
     const { root, board } = found
-    if (verb === 'board') return success((tail ? '' : 'Swarm [' + board.id + ']\n') + selectPage(board, tail))
+    if (verb === 'board') return success((tail ? '' : 'Whale Pod [' + board.id + ']\n') + selectPage(board, tail))
     if (!input || (verb === 'status' && !tail)) return success(boardText(board, { after: board.posts.length }))
     if (verb === 'status') throw new Error('用法 /swarm status')
     if (root !== agent) throw new Error('请在协调者会话中操作。')
@@ -93,9 +93,9 @@ async function command(rt, getConfig, { agent, rawInput, attachments, signal }) 
     }
     if (verb === 'stop') {
       if (tail) throw new Error('用法 /swarm stop')
-      rt.close(root, board, { phase: 'stopped', posts: [note('user', [], 'finish', '用户停止了本轮 Swarm。')] })
+      rt.close(root, board, { phase: 'stopped', posts: [note('user', [], 'finish', '用户停止了本轮 Whale Pod。')] })
       if (root.status === 'running') root.cancel({ kind: 'user' })
-      return success('本轮 Swarm 已停止。')
+      return success('本轮 Whale Pod 已停止。')
     }
     const target = /^@([a-z][a-z0-9-]*)(?:\s+([\s\S]+))?$/.exec(tail)
     if (!target) throw new Error(help)

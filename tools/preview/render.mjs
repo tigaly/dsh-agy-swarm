@@ -22,7 +22,8 @@ Options:
   --timeout-ms N                  Timeout used by --mode timeout (default: 15000; lower values help tests)
   --tab overview|messages|members|graph  Session tab (default: overview)
   --focus none|task|save          Keyboard-focus evidence on normal settings (default: none)
-  --scroll top|bottom             Capture the top or bottom of the document (default: top)
+  --scroll auto|top|bottom|latest  Session auto keeps latest; latest exercises scroll-up and return (default: auto)
+  --layout internal|page          Fixed slot scrolling or unconstrained Host/page scrolling (default: internal)
   --locale zh|en                  UI locale (default: zh)
   --metrics FILE.json             Also save layout, overflow, focus and remote-call evidence
   --deps DIRECTORY                React dependency prefix or node_modules directory
@@ -36,9 +37,9 @@ No DSH host, server, puppeteer, or playwright is required. Temporary browser fil
 export function parseArgs(argv) {
   const options = {
     page: 'settings', viewport: { width: 800, height: 800 }, mode: 'normal', timeoutMs: 15000,
-    tab: 'overview', focus: 'none', locale: 'zh', scroll: 'top',
+    tab: 'overview', focus: 'none', locale: 'zh', scroll: 'auto', layout: 'internal',
   };
-  const valueFlags = new Set(['page', 'viewport', 'out', 'mode', 'timeout-ms', 'tab', 'focus', 'locale', 'scroll', 'metrics', 'deps', 'edge']);
+  const valueFlags = new Set(['page', 'viewport', 'out', 'mode', 'timeout-ms', 'tab', 'focus', 'locale', 'scroll', 'layout', 'metrics', 'deps', 'edge']);
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === '-h' || argument === '--help') return { help: true };
@@ -70,7 +71,10 @@ export function parseArgs(argv) {
   if (!['overview', 'messages', 'members', 'graph'].includes(options.tab)) throw new Error('--tab must be overview, messages, members, or graph.');
   if (options.page === 'settings' && options.tab !== 'overview') throw new Error('--tab is only applicable to session or graph.');
   if (!['none', 'task', 'save'].includes(options.focus)) throw new Error('--focus must be none, task, or save.');
-  if (!['top', 'bottom'].includes(options.scroll)) throw new Error('--scroll must be top or bottom.');
+  if (!['auto', 'top', 'bottom', 'latest'].includes(options.scroll)) throw new Error('--scroll must be auto, top, bottom, or latest.');
+  if (options.scroll === 'latest' && options.tab !== 'messages') throw new Error('--scroll latest is only applicable to the messages tab.');
+  if (!['internal', 'page'].includes(options.layout)) throw new Error('--layout must be internal or page.');
+  if (options.layout === 'page' && options.page !== 'session') throw new Error('--layout page is only applicable to the session page.');
   if (!['zh', 'en'].includes(options.locale)) throw new Error('--locale must be zh or en.');
   if (!options.help && !options.out) throw new Error('--out <file.png> is required.');
   if (options.out && extname(options.out).toLowerCase() !== '.png') throw new Error('--out must end in .png.');
@@ -94,7 +98,7 @@ export async function main(argv = process.argv.slice(2)) {
   const data = createPreviewData();
   const html = buildPreviewHtml({
     clientSource: instrumented.source, reactSource, reactDomSource, data,
-    page: options.page, locale: options.locale, mode: options.mode, timeoutMs: options.timeoutMs,
+    page: options.page, locale: options.locale, mode: options.mode, timeoutMs: options.timeoutMs, constrainSession: options.layout !== 'page',
   });
   const result = await capturePreview({
     html, viewport: options.viewport, page: options.page, tab: options.tab,
@@ -111,6 +115,7 @@ export async function main(argv = process.argv.slice(2)) {
     timeoutMs: options.timeoutMs,
     locale: options.locale,
     scroll: options.scroll,
+    layout: options.layout,
     viewport: options.viewport,
     out,
     screenshotBytes: result.png.length,

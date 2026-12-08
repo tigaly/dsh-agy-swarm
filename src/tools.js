@@ -8,7 +8,7 @@ const route = { type: 'object', additionalProperties: false, properties: {
 const output = { schema: { type: 'string' }, render: (_, text) => [{ type: 'text', text }] }
 const lead = ['coordinator'], allRoles = ['coordinator', 'worker', 'verifier']
 
-const coordinatorPolicy = `You coordinate this swarm in the current conversation. Use swarm_assign to name independent workers and publish one self-contained brief per worker. Each brief defines ownership, exclusions, deliverables and acceptance checks. Partition overlapping edits or sequence dependent work with board mentions. Use a shared directory by default. When isolation is requested, use an existing checkout as cwd, or have the worker use the host's enabled worktree tools and publish its branch and integration evidence. Ask for changes to land before verification and retirement.
+const coordinatorPolicy = `You coordinate this Whale Pod in the current conversation. Use swarm_assign to name independent workers and publish one self-contained brief per worker. Each brief defines ownership, exclusions, deliverables and acceptance checks. Partition overlapping edits or sequence dependent work with board mentions. Use a shared directory by default. When isolation is requested, use an existing checkout as cwd, or have the worker use the host's enabled worktree tools and publish its branch and integration evidence. Ask for changes to land before verification and retirement.
 The runtime assigns independent verifiers. Route questions through swarm_post; use the revise action of swarm_manage when acceptance criteria change. End your turn between reports so the user can steer. When idle, do not poll. Use swarm_finish only after every retained worker has a current pass. Tell the user what was verified, what was retired and what remains uncertain. The user can inspect /swarm board.`
 
 export function registerSwarmTools(ctx, rt) {
@@ -26,7 +26,7 @@ export function registerSwarmTools(ctx, rt) {
 
   register('swarm_assign', 'Publish a batch of named, disjoint assignments and start their workers in parallel. An independent verifier is assigned per group of up to four workers.',
     lead, {
-      title: string('Short public title of the swarm.'),
+      title: string('Short public title of the Whale Pod.'),
       workers: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
         name: string('Unique lowercase handle, e.g. docs or fix-1.', true),
         brief: string('Self-contained task, allowed scope, exclusions and acceptance criteria.', true),
@@ -44,7 +44,7 @@ export function registerSwarmTools(ctx, rt) {
       await Promise.all([...unique.values()].map(r => rt.validateRoute(root, r, signal)))
       signal.throwIfAborted()
       const current = rt.current(root, board.id)
-      if (!current) throw new Error('The swarm changed while preparing the assignments.')
+      if (!current) throw new Error('The Whale Pod changed while preparing the assignments.')
       const selection = root.model.current()
       const defaultRoute = selection && { provider: selection.provider, model: selection.model }
       const delta = plan(current, args, defaultRoute)
@@ -93,10 +93,10 @@ export function registerSwarmTools(ctx, rt) {
       return 'Updated @' + args.member
     })
 
-  register('swarm_finish', 'Close the swarm after independent verification of each current worker report. Then present the result to the user.',
+  register('swarm_finish', 'Close the Whale Pod after independent verification of each current worker report. Then present the result to the user.',
     lead, { summary: string('Verified outcome and any remaining limitations.', true) }, (args, { root, board }) => {
       rt.close(root, board, finish(board, args.summary))
-      return 'Swarm complete. Deliver the verified summary to the user.'
+      return 'Whale Pod complete. Deliver the verified summary to the user.'
     })
 
   ctx.systemPrompt.section({ name: 'agy-swarm:role', order: ctx.systemPrompt.getSectionOrder('TEAM_POLICY'),
@@ -109,7 +109,7 @@ export function registerSwarmTools(ctx, rt) {
         : 'Independently inspect each assigned report. Read actual artifacts, reproduce checks and send swarm_review with its exact post number. Use changes for defects and pass only for evidence you verified.'
       const setup = f.member.isolated && !f.member.checkout
         ? ' First call create_worktree to enter your isolated checkout. If unavailable, tell @coordinator on the board.' : ''
-      return `You are @${f.member.name}, a swarm ${f.member.role}.${setup} ${job} Use swarm_board to read public briefs and swarm_post for coordination. End the turn when waiting. A mention opens the next turn in this same conversation.`
+      return `You are @${f.member.name}, a Whale Pod ${f.member.role}.${setup} ${job} Use swarm_board to read public briefs and swarm_post for coordination. End the turn when waiting. A mention opens the next turn in this same conversation.`
     } })
 
   // Team members have one public communication channel. Host user messaging stays available.
@@ -121,7 +121,7 @@ export function registerSwarmTools(ctx, rt) {
     if (f.member.isolated && !f.member.checkout && !beforeCheckout.has(exec.name))
       return 'Create and enter your assigned worktree with create_worktree first.'
     if (bypass.has(exec.name))
-      return 'Use the swarm board for delegation and messages. End the turn when waiting for a mention.'
+      return 'Use the Whale Pod board for delegation and messages. End the turn when waiting for a mention.'
   })
 }
 
@@ -130,7 +130,7 @@ export async function switchModel(rt, root, board, name, route, signal, human) {
   await rt.validateRoute(root, route, signal, human)
   signal.throwIfAborted()
   const current = rt.current(root, board.id)
-  if (!current) throw new Error('Swarm is no longer active.')
+  if (!current) throw new Error('Whale Pod is no longer active.')
   const m = byName(current, name)
   if (!['worker', 'verifier'].includes(m.role) || !['waiting', 'paused'].includes(m.state)
     || rt.inflight.has(board.id + '/' + m.id)) throw new Error('Select a waiting or paused worker or verifier.')

@@ -1,4 +1,4 @@
-# 蜂群客户端离线预览与 UI 验收
+# 鲸群客户端离线预览与 UI 验收
 
 本目录提供真实 `lib/client.js` 的离线浏览器预览。预览只替换 ModuleLoader 注册表和 remote 出口，React 组件、状态与样式均来自当前工作区；不连接 DSH Host，不启动常驻服务，也不改写 `lib/client.js`。
 
@@ -65,7 +65,7 @@ SWARM_PREVIEW_BROWSER_TEST=1 node --test test/visual/*.test.mjs
 | 560px 文档底部 | `settings-bottom-560x720.png` / `.json` | 保存区为 `position:sticky; bottom:8px`、高 87px；底部内容与按钮均可见 |
 | Session 560×720 | `session-560x720.png` / `.json` | 活跃成员、统计、通信与工作台内容正常，无横溢出 |
 | Graph 560×720 | `session-graph-560x720.png` / `.json` | 3 个节点；document 宽 545/545；Graph 容器 `clientWidth=485`、`scrollWidth=680`、`overflow-x:auto` |
-| Host API 缺失 | `settings-unsupported-800x800.png` / `.json` | config 404 显示「无法读取蜂群配置」及重试按钮，不再误报为目录错误 |
+| Host API 缺失 | `settings-unsupported-800x800.png` / `.json` | config 404 显示「无法读取鲸群配置」及重试按钮，不再误报为目录错误 |
 | options 加载中 | `settings-loading-options-800x800.png` / `.json` | config 已渲染且控件未禁用；options 显示独立 loading；pending 仅 `['options']` |
 | options 真实超时 | `settings-timeout-options-800x800.png` / `.json` | 约 20.6 秒后出现「无法加载任务、角色或 Provider 目录」与重试；config 表单仍可编辑 |
 

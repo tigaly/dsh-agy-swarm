@@ -62,7 +62,7 @@ export function createOptions() {
     currentSettings: { provider: 'gateway', model: 'moma/kimi-k3.1-pro', reasoningEffort: 'max' },
     providerModels,
     reasoningEfforts: ['low', 'medium', 'high', 'max'],
-    pluginVersion: '0.2.0-preview',
+    pluginVersion: '0.3.0-preview',
   };
 }
 
@@ -87,38 +87,45 @@ export function createConfig() {
 }
 
 export function createBoard() {
+  // 五条真实形态的工作线，覆盖通过、待评审、进行中和已退出成员。
+  const activeWorkers = workers.slice(0, 5).map((worker, index) => ({
+    id: `agent-${worker.name}`, name: worker.name, role: 'worker',
+    state: index === 4 ? 'working' : 'waiting', started: `2026-12-08T08:0${index + 1}:00.000Z`,
+    brief: worker.brief, report: [7, 8, 9, 13, 0][index], verdict: ['pass', 'pass', 'pass', 'pending', null][index],
+    reviewer: 'coordinator', route: { provider: worker.provider, model: worker.model, reasoningEffort: worker.reasoningEffort },
+    group: worker.group, cwd: worker.cwd,
+  }));
+  const exited = ['former-designer', 'former-docs'].map((name, index) => ({
+    id: `agent-${name}`, name, role: 'worker', state: 'killed', report: 0, verdict: null,
+    brief: index ? '早期文档草稿已归档，由文档工作线接管。' : '早期视觉探索已完成并退出当前工作线。',
+    route: { provider: 'moma', model: 'moma/deepseek-latest-flash', reasoningEffort: 'high' },
+  }));
   return {
-    version: 3,
-    id: 'session-preview',
-    sessionId: 'session-preview',
-    title: '蜂群插件 UI 与配置可靠性验收',
-    objective: '以静态数据复核设置页、会话拓扑、成员状态和失败降级，不连接真实 DSH。',
+    version: 3, id: 'session-preview', sessionId: 'session-preview',
+    title: '鲸群插件 UI 与配置可靠性验收',
+    objective: '以静态数据复核概览、讨论板、成员目录、六边形回放和设置页；不连接真实 DSH，覆盖窄屏与宽屏布局。',
     phase: 'active',
-    members: [
-      {
-        id: 'agent-coordinator', name: 'coordinator', role: 'coordinator', state: 'working',
-        started: '2026-12-08T08:00:00.000Z', brief: '拆解目标、协调团队并整合最终交付。',
-        route: { provider: 'gateway', model: 'moma/kimi-k3.1-pro', reasoningEffort: 'max' },
-        group: 'product', cwd: 'D:\\pi\\wt-preview',
-      },
-      {
-        id: 'agent-monitor', name: 'monitor', role: 'monitor', state: 'waiting',
-        started: '2026-12-08T08:01:00.000Z', brief: '监听完成通知并提醒待验收事项。',
-        route: { provider: 'moma', model: 'moma/deepseek-latest-flash', reasoningEffort: 'high' },
-        group: 'engine', cwd: 'D:\\pi\\wt-audit',
-      },
-      {
-        id: 'agent-verifier', name: 'verifier', role: 'verifier', state: 'waiting',
-        started: '2026-12-08T08:02:00.000Z', brief: '独立检查截图、命令输出和缺陷定位证据。',
-        route: { provider: 'moma', model: 'moma/deepseek-latest-flash', reasoningEffort: 'max' },
-        report: '三档视口截图均可重复生成；等待最终复核。',
-        verdict: 'pending', group: 'product', cwd: 'D:\\pi\\wt-preview',
-      },
-    ],
+    members: [{
+      id: 'agent-coordinator', name: 'coordinator', role: 'coordinator', state: 'working',
+      started: '2026-12-08T08:00:00.000Z', brief: '拆解目标、协调团队并整合最终交付。',
+      route: { provider: 'gateway', model: 'moma/kimi-k3.1-pro', reasoningEffort: 'max' },
+      group: 'product', cwd: 'D:\\pi\\wt-preview',
+    }, ...activeWorkers, ...exited],
     posts: [
-      { no: 1, from: 'coordinator', to: ['monitor', 'verifier'], kind: 'brief', text: '请检查设置页主操作区、加载失败态和会话拓扑图。', at: '2026-12-08T08:10:00.000Z' },
-      { no: 2, from: 'monitor', to: ['coordinator'], kind: 'notice', text: '已收到 3 条 board 消息，成员状态和路由数据完整。', at: '2026-12-08T08:11:00.000Z' },
-      { no: 3, from: 'verifier', to: ['coordinator'], kind: 'report', text: '800×800、560×720、1200×760 三档截图已纳入验收清单。', at: '2026-12-08T08:12:00.000Z' },
+      { no: 1, from: 'user', to: ['coordinator'], kind: 'goal', text: '完成鲸群会话面板重构，并给出可复现的测试与截图。', at: '2026-12-08T08:10:00.000Z' },
+      { no: 2, from: 'coordinator', to: ['ui-designer'], kind: 'brief', text: '[task] 设计四页签信息架构\n验收：375/800/1200 宽度均无横向溢出。', at: '2026-12-08T08:11:00.000Z' },
+      { no: 3, from: 'coordinator', to: ['ui-implementer'], kind: 'brief', text: '[task] 实现像素头像与讨论板卡片\n验收：头像清晰，消息保留 #编号定位。', at: '2026-12-08T08:12:00.000Z' },
+      { no: 4, from: 'coordinator', to: ['api-builder'], kind: 'brief', text: '[task] 核对 Remote 契约与设置入口\n验收：不改端点，入口 order 为 12。', at: '2026-12-08T08:13:00.000Z' },
+      { no: 5, from: 'coordinator', to: ['quality-reviewer'], kind: 'brief', text: '[task] 独立运行测试与浏览器截图。', at: '2026-12-08T08:14:00.000Z' },
+      { no: 6, from: 'coordinator', to: ['docs-publisher'], kind: 'brief', text: '[task] 编写中文结构、头像和验证说明。', at: '2026-12-08T08:15:00.000Z' },
+      { no: 7, from: 'ui-designer', to: ['coordinator'], kind: 'report', text: '[done] 信息架构已交付\n> 白底卡片与浅米色页面底色\n页签使用 `aria-selected` 标识当前页。', at: '2026-12-08T08:16:00.000Z' },
+      { no: 8, from: 'ui-implementer', to: ['coordinator'], kind: 'report', text: '[done] 24×24 像素头像已接入\n• 协调者固定 0 号\n• 成员按名称稳定哈希', at: '2026-12-08T08:17:00.000Z' },
+      { no: 9, from: 'api-builder', to: ['coordinator'], kind: 'report', text: '[done] 十一个 Remote endpoint 描述符保持不变。', at: '2026-12-08T08:18:00.000Z' },
+      { no: 10, from: 'coordinator', to: ['ui-designer'], kind: 'review', text: '[pass] 三档宽度布局检查通过。', at: '2026-12-08T08:19:00.000Z' },
+      { no: 11, from: 'coordinator', to: ['ui-implementer'], kind: 'review', text: '[pass] 头像、消息卡片与定位检查通过。', at: '2026-12-08T08:20:00.000Z' },
+      { no: 12, from: 'coordinator', to: ['api-builder'], kind: 'review', text: '[pass] 契约与入口检查通过。', at: '2026-12-08T08:21:00.000Z' },
+      { no: 13, from: 'quality-reviewer', to: ['coordinator'], kind: 'report', text: '[done] 测试与截图已生成，等待最终独立复核。', at: '2026-12-08T08:22:00.000Z' },
+      { no: 14, from: 'docs-publisher', to: ['coordinator'], kind: 'message', text: '正在核对文档中的文件清单和验证命令。', at: '2026-12-08T08:23:00.000Z' },
     ],
   };
 }

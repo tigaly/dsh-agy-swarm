@@ -53,8 +53,13 @@ test('configuration rejects empty briefs, invalid aliases/routes and incomplete 
     assert.throws(() => normalizeConfig({ rules: [rule('a', { workers: [worker(name)] })] }), /Invalid swarm configuration/)
   }
   assert.throws(() => normalizeConfig({ rules: [rule('a', { workers: [worker('alice', { brief: '  ' })] })] }), /brief requires text/)
-  assert.throws(() => normalizeConfig({ rules: [rule('a', { workers: [worker('alice', { provider: '' })] })] }), /provider requires text/)
-  assert.throws(() => normalizeConfig({ rules: [rule('a', { workers: [worker('alice', { model: '' })] })] }), /model requires text/)
+  for (const route of [{ provider: '' }, { model: '' }]) {
+    assert.throws(() => normalizeConfig({ rules: [rule('a', { workers: [worker('alice', route)] })] }),
+      /provider and model must either both be set or both be empty to inherit the coordinator/)
+  }
+  assert.doesNotThrow(() => normalizeConfig({ rules: [rule('a', {
+    workers: [worker('alice', { provider: '', model: '' })],
+  })] }))
   assert.throws(() => normalizeConfig({ rules: [rule('a', { match: 'some' })] }), /match must be any or all/)
   assert.throws(() => normalizeConfig({ rules: [rule('a', { keywords: [] })] }), /at least one keyword/)
   assert.throws(() => normalizeConfig({ rules: [rule('a', { keywords: [' '] })] }), /keywords\[0\] requires text/)

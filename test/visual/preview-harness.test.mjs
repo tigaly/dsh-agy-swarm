@@ -79,16 +79,17 @@ test('real Edge renders populated settings without document overflow', {
   timeout: 30000,
 }, async () => {
   const result = await capturePreview({
-    html: await browserHtml(), viewport: { width: 560, height: 720 }, page: 'settings', edgePath: findEdge(),
+    html: await browserHtml(), viewport: { width: 800, height: 800 }, page: 'settings', edgePath: findEdge(),
   });
   assert.equal(result.png.subarray(1, 4).toString(), 'PNG');
   assert.ok(result.metrics.settings.form, JSON.stringify({ bodyText: result.metrics.bodyText, previewError: result.metrics.previewError, remoteEvents: result.metrics.remoteEvents }));
   assert.equal(result.metrics.document.horizontalOverflow, false);
-  assert.equal(result.metrics.settings.headerActions, 1);
+  assert.equal(result.metrics.settings.headerActions, 0);
   assert.equal(result.metrics.settings.savebarActions, 1);
+  assert.equal(result.metrics.settings.settingsPaddingBottom, '88px');
 });
 
-test('real Edge bottom capture keeps the sticky savebar in view', {
+test('real Edge bottom capture keeps the narrow sticky savebar in view', {
   skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
   timeout: 30000,
 }, async () => {
@@ -99,11 +100,12 @@ test('real Edge bottom capture keeps the sticky savebar in view', {
   const { savebar, savebarPosition, savebarBottom, settingsPaddingBottom } = result.metrics.settings;
   assert.equal(savebarPosition, 'sticky');
   assert.equal(savebarBottom, '8px');
-  assert.equal(settingsPaddingBottom, '28px');
+  assert.equal(settingsPaddingBottom, '140px');
+  assert.equal(result.metrics.document.horizontalOverflow, false);
   assert.ok(savebar.y >= 0 && savebar.y + savebar.height <= 720);
 });
 
-test('real Edge timeout mode leaves options pending while config resolves', {
+test('real Edge options loading does not block the resolved config form', {
   skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
   timeout: 30000,
 }, async () => {
@@ -113,7 +115,29 @@ test('real Edge timeout mode leaves options pending while config resolves', {
   });
   assert.deepEqual(result.metrics.pendingRemoteCalls, ['options']);
   assert.ok(result.metrics.elapsedFromFirstRemoteCallMs >= 100);
-  assert.match(result.metrics.bodyText, /正在读取蜂群配置/);
-  assert.equal(result.metrics.settings.form, null);
+  assert.ok(result.metrics.settings.form);
+  assert.equal(result.metrics.settings.optionsLoading, true);
+  assert.equal(result.metrics.settings.optionsRetry, false);
+  assert.ok(result.metrics.settings.configControls.length > 0);
+  assert.ok(result.metrics.settings.configControls.every((control) => !control.disabled));
+  assert.match(result.metrics.bodyText, /正在加载任务类型/);
   assert.ok(result.metrics.remoteEvents.some((event) => event.name === 'config' && event.type === 'resolved'));
+});
+
+test('real Edge options timeout exposes retry while config remains editable', {
+  skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
+  timeout: 35000,
+}, async () => {
+  const result = await capturePreview({
+    html: await browserHtml('timeout', 20500), viewport: { width: 800, height: 800 },
+    page: 'settings', mode: 'timeout', timeoutMs: 20500, edgePath: findEdge(),
+  });
+  assert.deepEqual(result.metrics.pendingRemoteCalls, ['options']);
+  assert.ok(result.metrics.elapsedFromFirstRemoteCallMs >= 20000);
+  assert.ok(result.metrics.settings.form);
+  assert.equal(result.metrics.settings.optionsLoading, false);
+  assert.equal(result.metrics.settings.optionsRetry, true);
+  assert.ok(result.metrics.settings.configControls.length > 0);
+  assert.ok(result.metrics.settings.configControls.every((control) => !control.disabled));
+  assert.match(result.metrics.bodyText, /无法加载任务、角色或 Provider 目录/);
 });

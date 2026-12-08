@@ -25,7 +25,7 @@ node --check index.js
 npm test --silent
 
 echo "== 2/5 打包到发布目录"
-RELEASE_DIR="${RELEASE_DIR:-/n/pi-tmp/swarm-release}"
+RELEASE_DIR="${RELEASE_DIR:-$REPO_DIR/dist}"
 mkdir -p "$RELEASE_DIR"
 PKG_NAME="$(npm pack --silent --pack-destination "$RELEASE_DIR" | tail -1)"
 PKG_PATH="$RELEASE_DIR/$PKG_NAME"

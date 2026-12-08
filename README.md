@@ -7,7 +7,7 @@
 使用已配置模型、可以正常对话的 DSH Web profile。将发布包复制到目标机器，在包所在目录执行下列命令，然后重新打开对应的 DSH 会话。插件和浏览器入口均随包提供，安装阶段无需编译。[DSH 插件打包与安装](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/docs/user/develop/basic/publish.zh.md)
 
 ```sh
-dsh plugin --profile web add ./dsh-agy-swarm-0.2.0.tgz
+dsh plugin --profile web add ./dsh-agy-swarm-0.2.1.tgz
 dsh --profile web --dump-config
 dsh --profile web
 ```
@@ -82,3 +82,12 @@ Web 端为 RC 注册子代理列表底部插槽，为 Alpha 注册会话面板�
 开发交付以两个发布标签的公开接口为基准。模型调用、宿主加载、界面和重启恢复由目标机器验收。自动化用例和需要真实提供商的验收步骤均随包提供。[异机验收说明](TESTING.md)
 
 消息板与 DSH 收件箱分别持久化。如果进程在收件箱接受消息之后、游标落盘之前异常退出，恢复时可能再次投递同一帖。重放保留原帖号，验证者签收的是该帖号对应的交付版本。DSH 在恢复的子会话结束时也可能发送原生结束通知，验收记录以消息板上的具名结论为准。
+
+## 0.2.1 变更
+
+- 配置页动作按钮去重：原先页面标题右侧与底部保存条各渲染一组「重置 / 保存配置」，现在只保留底部 sticky 保存条，并留出 88px 底部避让，避免遮挡最后一行设置。
+- 配置读取解耦：`config` 与 `options`（模型目录）改为各自独立的加载与错误状态，超时分别为 15s / 20s，保存 15s。目录取不到时只让「三步建队」与路由下拉降级并给出重试，不再整页停在「正在读取蜂群配置…」。
+- 修复继承路由崩溃：规则成员未单独指定 provider/model 时会读取 `undefined.provider` 导致启动失败；现在未指定路由的成员按协调者路由继承，并新增 `test/runtime-route.test.js` 守护。
+- 修正 `test/config.test.js` 中与校验逻辑不一致的旧断言（仓库基线原本 56/57）。
+- 新增离线预览与 UI 验收：`npm run preview`（真实 Edge + CDP，产物在 `.artifacts/preview/`），用法见 `docs/preview.md`。
+- 新增团队匹配模拟器 `tools/simulate-team.mjs` 与配置审计 `docs/team-config-audit-zh.md`（含可直接替换的推荐 YAML）。

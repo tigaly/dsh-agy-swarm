@@ -137,7 +137,9 @@ window.__ModuleLoader__ = {
   function ready() {
     if (page === 'settings') {
       if (mode === 'timeout') {
-        return Date.now() - renderedAt >= timeoutMs + 30 && Boolean(document.querySelector('.agy-settings-loading'));
+        const configReady = Boolean(document.querySelector('.agy-settings-stack'));
+        const optionsSettledOrLoading = Boolean(document.querySelector('.agy-settings-inline-status, .agy-alert'));
+        return configReady && optionsSettledOrLoading && Date.now() - renderedAt >= timeoutMs + 30;
       }
       return Boolean(document.querySelector('.agy-settings-stack, .agy-alert'));
     }
@@ -207,6 +209,9 @@ export const metricsExpression = String.raw`(() => {
       firstRule: rect(firstRule),
       headerActions: document.querySelectorAll('.agy-settings-head .agy-settings-actions').length,
       savebarActions: document.querySelectorAll('.agy-savebar .agy-settings-actions').length,
+      optionsLoading: Boolean(document.querySelector('.agy-settings-inline-status')),
+      optionsRetry: [...document.querySelectorAll('.agy-alert button')].some((button) => /重试|Retry/.test(button.textContent)),
+      configControls: [...document.querySelectorAll('.agy-general button, .agy-general input, .agy-general select, .agy-general textarea')].map((control) => ({ tag: control.tagName, disabled: Boolean(control.disabled) })),
       saveButtons: [...document.querySelectorAll('.agy-savebar .agy-settings-actions .agy-btn')].map((button) => ({ text: button.textContent, disabled: button.disabled, rect: rect(button) })),
       choices: [...document.querySelectorAll('.agy-choice-card')].map((element) => ({ text: element.textContent.trim(), rect: rect(element) })),
       alerts: [...document.querySelectorAll('.agy-alert')].map((element) => element.textContent.trim()),

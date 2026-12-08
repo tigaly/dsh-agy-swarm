@@ -65,7 +65,7 @@
     "zod": "^4.6.6"
   },
   "scripts": {
-    "test": "node --loader ./tools/test-loader.mjs --test test/*.test.js test/*.test.mjs",
+    "test": "node --loader ./tools/test-loader.mjs --test test/*.test.js test/*.test.mjs test/visual/*.test.mjs",
     "check": "node --check index.js && node --check lib/client.js && node --check lib/typert.host.js",
     "preview": "node tools/preview/render.mjs"
   },

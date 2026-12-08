@@ -10,7 +10,8 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DSH_HOME="${DSH_HOME:-$HOME/.dsh}"
 PROFILE="${PROFILE:-desktop}"
-TARGET="$(cygpath -u "$DSH_HOME" 2>/dev/null || echo "$DSH_HOME")/profiles/$PROFILE/node_modules/dsh-agy-swarm"
+PROFILE_DIR="$(cygpath -u "$DSH_HOME" 2>/dev/null || echo "$DSH_HOME")/profiles/$PROFILE"
+TARGET="$PROFILE_DIR/node_modules/dsh-agy-swarm"
 BACKUP_ROOT="$(cygpath -u "$DSH_HOME" 2>/dev/null || echo "$DSH_HOME")/backups"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 
@@ -23,10 +24,12 @@ node --check lib/typert.host.js
 node --check src/index.js
 npm test --silent
 
-echo "== 2/5 打包"
-PKG_NAME="$(npm pack --silent | tail -1)"
-PKG_PATH="$REPO_DIR/$PKG_NAME"
-echo "   $PKG_NAME"
+echo "== 2/5 打包到发布目录"
+RELEASE_DIR="${RELEASE_DIR:-/n/pi-tmp/swarm-release}"
+mkdir -p "$RELEASE_DIR"
+PKG_NAME="$(npm pack --silent --pack-destination "$RELEASE_DIR" | tail -1)"
+PKG_PATH="$RELEASE_DIR/$PKG_NAME"
+echo "   $PKG_PATH"
 
 if [[ -d "$TARGET" ]]; then
   echo "== 3/5 备份现有安装"
@@ -37,20 +40,23 @@ else
   echo "== 3/5 无现有安装，跳过备份"
 fi
 
-echo "== 4/5 解包到 profile"
+echo "== 4/5 解包到 profile 并固定 manifest"
 mkdir -p "$TARGET"
 tar -xzf "$PKG_PATH" --strip-components=1 -C "$TARGET"
-rm -f "$PKG_PATH"
 node -e "
   const fs = require('fs');
-  const dir = process.argv[1];
+  const [dir, manifestPath, spec] = process.argv.slice(1);
   const pkg = JSON.parse(fs.readFileSync(dir + '/package.json', 'utf8'));
-  const fs2 = fs;
   for (const rel of ['lib/client.js', 'lib/typert.host.js', 'src/index.js']) {
-    if (!fs2.existsSync(dir + '/' + rel)) throw new Error('缺文件: ' + rel);
+    if (!fs.existsSync(dir + '/' + rel)) throw new Error('缺文件: ' + rel);
   }
-  console.log('   已安装', pkg.name + '@' + pkg.version);
-" "$TARGET"
+  // DSH 每次启动都会按 profile manifest 重新 npm install；不钉住这里，重启后会被旧 tgz 覆盖。
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  manifest.dependencies = manifest.dependencies || {};
+  manifest.dependencies['dsh-agy-swarm'] = spec;
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+  console.log('   已安装', pkg.name + '@' + pkg.version, '→', spec);
+" "$TARGET" "$PROFILE_DIR/package.json" "file:$(cygpath -w "$PKG_PATH")"
 
 echo "== 5/5 完成"
 echo "下一步：重启 DSH（插件在进程启动时加载），重启后到 设置 → 鲸群 检查配置页，"

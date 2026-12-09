@@ -14,8 +14,8 @@
 | --- | --- | --- |
 | 版本 | `package.json` 为 0.6.3；0.6.3 修监控者节点空标题行。 | 若内容变化，先决定是修补文档重打包，还是 bump 新版本；不要发布“同版本不同字节”却不给 hash。 |
 | Git | 文档修改前工作树干净，HEAD 为 `8ded2f5`；远端 tag `v0.6.3` 已指向该提交。 | `git status --short --branch`，再核对 `git rev-parse HEAD` 与 `git ls-remote --tags origin v0.6.3`。 |
-| GitHub Release | 仓库与 tag 已确认；本文编写时没有执行 `gh release view/create/upload`，不能据此声称 Release 或资产已更新。 | 先 `gh release view v0.6.3 --repo tigaly/dsh-agy-swarm`，按实际结果继续。 |
-| 本地包 | `dist/dsh-agy-swarm-0.6.3.tgz` 存在，但 `dist/` 被 gitignore；既有包早于本次文档修改。 | 发布前重新打包并核对包内 README/TESTING 与源码，不要直接沿用旧 tgz。 |
+| GitHub Release | `v0.6.3` tag 与 Release 已创建，资产为 `dist/dsh-agy-swarm-0.6.3.tgz`（594,533 B）；创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 改动源码后不要复用同名 tag/资产：重新打包并 bump 版本，再 `gh release view v0.6.3` 复核现状。 |
+| 本地包 | `dist/dsh-agy-swarm-0.6.3.tgz`（SHA-256 `3efa0c54…f778d8`）已被 manifest 与 Confluence 引用；`dist/` 被 gitignore。**文档改动后需重新打包并重新发布**，否则包内 README 落后于仓库。 | 改完文档先 `tools/install-local.sh` 重打包，再同步 Confluence 附件，保证三处字节一致。 |
 | Confluence | 交接记录指定页面 **461473105**，基线 **v5**：`http://conf.cmss.com/pages/viewpage.action?pageId=461473105`。 | 发布前 `get` 回读当前版本和正文；v5 只是交接基线，后续 update 不要写死版本号。 |
 | Desktop profile | `tools/install-local.sh` 把 profile manifest 的 `dsh-agy-swarm` 依赖钉到 `file:<绝对路径>\dist\<tgz>`，防止重启后旧包覆盖新安装。 | 检查 `$DSH_HOME/profiles/<profile>/package.json` 的 spec 是否指向本次包，而不只看 `node_modules/`。 |
 | 用户验收 | 自动化通过不等于真机观感已经验收。 | 明天白天优先让用户看设置页、讨论板、成员页和关系图的实际效果。 |

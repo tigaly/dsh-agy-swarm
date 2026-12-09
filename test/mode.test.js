@@ -83,7 +83,7 @@ test('SwarmMode writes one idempotent record and reads the folded selection back
   assert.deepEqual(f.log[0].data, { enabled: true })
 })
 
-test('an enabled Session starts exactly one swarm from a user message and keeps /swarm guidance', async t => {
+test('an enabled Session starts exactly one swarm from a user message with non-command guidance', async t => {
   const f = fixture(t)
   f.enable(true)
   await f.auto.maybeStart(f.root, userMessage('Compare two independent files'))
@@ -93,7 +93,10 @@ test('an enabled Session starts exactly one swarm from a user message and keeps 
   assert.equal(board.phase, 'active')
   assert.equal(board.posts[0].kind, 'goal')
   assert.equal(f.inbox.length, 1)
-  assert.match(f.inbox[0].content[0].text, /^\/swarm Compare two independent files/)
+  // 注入的是协调者副本，不能以斜杠命令开头：宿主会把 user/message 当命令再解析一次，
+  // 那会让用户看到一条自己没写过的 /swarm 消息（历史上真实发生过）。
+  assert.match(f.inbox[0].content[0].text, /^Swarm objective: Compare two independent files/)
+  assert.doesNotMatch(f.inbox[0].content[0].text, /^\s*\//)
   assert.match(f.inbox[0].content[0].text, /Coordinate this objective using swarm_assign/)
   // The same conversation sends another message while the board is open.
   await f.auto.maybeStart(f.root, userMessage('and now the second question'))

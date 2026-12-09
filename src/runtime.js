@@ -1,6 +1,28 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+
 import { EVENT, LEAD, MONITOR, byName, line, note, openBoard, plan, retire } from './board.js'
 import { resolveAutoAssignment } from './config.js'
+
+/**
+ * Text of the coordinator copy injected as a user message.
+ *
+ * It must never start with a slash command: the Host parses user messages for
+ * commands, so a leading `/swarm` re-enters this plugin's own command handler
+ * and shows the user a message they never wrote (and, without the active-board
+ * guard, would recurse).
+ */
+/** Source stamped on the injected coordinator copy.
+ *
+ * It must not be `user`: the Host parses user messages for slash commands and
+ * renders them as the human's own words, which is how a plugin follow-up turned
+ * into a visible "/swarm ..." message the user never sent.
+ */
+export const GUIDANCE_SOURCE = Object.freeze({ kind: 'agy-swarm', form: 'notice', summary: 'Swarm guidance' })
+
+export function guidance(objective, instruction) {
+  const goal = String(objective ?? '').replace(/^\s*\/(?:swarm|鲸群)(?=\s|$)[ \t]*/i, '').trim()
+  return `Swarm objective: ${goal}\n${instruction} The board is the shared record; do not re-run /swarm as a command.\n`
+}
 
 const blocks = text => [{ type: 'text', text }]
 const isChild = member => member.role === 'worker' || member.role === 'verifier'
@@ -77,8 +99,8 @@ export class SwarmRuntime {
   start(root, objective, attachments) {
     const board = this.open(root, objective)
     try {
-      root.followup(createUserMessage({ source: { kind: 'user' },
-        content: [...attachments, ...blocks(`/swarm ${objective}\nCoordinate this objective using swarm_assign. Refer to /swarm board for the shared record.`)] }))
+      root.followup(createUserMessage({ source: GUIDANCE_SOURCE,
+        content: [...attachments, ...blocks(guidance(objective, 'Coordinate this objective using swarm_assign.'))] }))
     } catch (error) {
       this.change(root, board.id, { phase: 'stopped', posts: [note('system', [], 'notice', 'Coordinator input was rejected.')] })
       throw error
@@ -109,8 +131,8 @@ export class SwarmRuntime {
       await this.publish(root, board.id, delta)
       signal.throwIfAborted()
       const names = assignment.rules.map(rule => rule.name).join(', ')
-      root.followup(createUserMessage({ source: { kind: 'user' }, content: [...attachments,
-        ...blocks(`/swarm ${objective}\nAssignments were created automatically by rules: ${names}. Coordinate the existing team; do not create duplicate assignments. Refer to /swarm board for the shared record.`)] }))
+      root.followup(createUserMessage({ source: GUIDANCE_SOURCE, content: [...attachments,
+        ...blocks(guidance(objective, `Assignments were created automatically by rules: ${names}. Coordinate the existing team; do not create duplicate assignments.`))] }))
     } catch (error) {
       const current = this.current(root, board.id)
       if (current) this.close(root, current, { phase: 'stopped',

@@ -176,3 +176,22 @@ test('invalid configured routes and cancellation leave no active board behind', 
   await assert.rejects(f.rt.startConfigured(f.root, 'Fix API', [], current, controller.signal), { name: 'AbortError' })
   assert.equal(f.read(), null)
 })
+
+test('injected coordinator guidance never starts with a slash command', async () => {
+  const { guidance } = await import('../src/runtime.js')
+  for (const objective of ['修一下按钮', '/swarm 修一下按钮', '  /swarm   多空格  ', '/鲸群 中文前缀']) {
+    const text = guidance(objective, 'Coordinate this objective using swarm_assign.')
+    assert.ok(!/^\s*\//.test(text), `guidance starts with a slash command: ${text.slice(0, 40)}`)
+    assert.ok(text.startsWith('Swarm objective: '), text.slice(0, 40))
+    assert.ok(!text.includes('\n/swarm '))
+  }
+  // 前缀被剥掉，目标正文保留，避免/重复执行命令把用户自己的话吞掉
+  assert.match(guidance('/swarm 修一下按钮', 'X'), /Swarm objective: 修一下按钮/)
+  assert.match(guidance('/鲸群 多语言前缀', 'X'), /Swarm objective: 多语言前缀/)
+})
+
+test('injected coordinator copy is stamped as a plugin notice, not as user input', async () => {
+  const { GUIDANCE_SOURCE } = await import('../src/runtime.js')
+  assert.notEqual(GUIDANCE_SOURCE.kind, 'user', 'the Host parses user messages for slash commands')
+  assert.deepEqual(Object.keys(GUIDANCE_SOURCE).sort(), ['form', 'kind', 'summary'])
+})

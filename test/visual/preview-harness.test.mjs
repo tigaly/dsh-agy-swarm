@@ -525,7 +525,7 @@ test('real Edge circular node avatars are non-overlapping and inside the node', 
           const nodeRadius = Math.min(rx, ry);
           const ratio = node.block.height / (nodeRadius * 2);
           // 单人 70%；两人并排在圆内还要扣掉 3px 留白，实际约 0.46。
-          assert.ok(ratio >= 0.34 && ratio <= 0.8, `avatar block ratio ${ratio.toFixed(3)} outside 0.34-0.8: ${JSON.stringify(node)}`);
+          assert.ok(ratio >= 0.44 && ratio <= 0.75, `avatar block ratio ${ratio.toFixed(3)} outside 0.44-0.75: ${JSON.stringify(node)}`);
           // 圆形：不能用圆角方块直接压描边。
           for (const circle of node.circles) {
             assert.equal(circle.radius, '50%', `avatar is not circular: ${JSON.stringify(circle)}`);
@@ -550,7 +550,7 @@ test('real Edge circular node avatars are non-overlapping and inside the node', 
           }
           // 标题与进度文字必须离开节点边线（约 4px 视觉间距）。
           assert.ok(node.titleTop !== null && node.titleTop >= node.hex.bottom + 4, `title text touches the node edge: ${JSON.stringify({ titleTop: node.titleTop, hex: node.hex })}`);
-          assert.ok(node.circles.length >= 1 && node.circles[0].width >= 40, `avatar rendered only ${node.circles[0]?.width}px wide in a ${node.hex.width}px node`);
+          assert.ok(node.circles.length >= 1 && node.circles[0].width >= 55, `avatar rendered only ${node.circles[0]?.width}px wide in a ${node.hex.width}px node`);
         }
       },
     });

@@ -368,7 +368,7 @@ test('circular node avatar layout keeps avatars separate and inside the circle',
     assert.equal(pair.columns, 2)
     assert.equal(pair.rows, 1)
     // 圆形节点里并排两圆：2·(r) + gap ≤ 2·(R − 3)，实际落在短边的 0.46 左右。
-    assert.ok(pair.ratio >= 0.44 && pair.ratio <= 0.8, `pair ratio ${pair.ratio} outside 0.44-0.8`)
+    assert.ok(pair.ratio >= 0.45 && pair.ratio <= 0.55, `pair ratio ${pair.ratio} outside 0.45-0.55`)
     // 边距必须是「留白」而不是「刚好贴边」：每个头像离圆周至少 3px。
     for (const position of pair.positions) {
       const radius = pair.size / 2
@@ -388,7 +388,7 @@ test('circular node avatar layout keeps avatars separate and inside the circle',
   const small = { rx: 40, ry: 40 }
   const narrow = pure.hexAvatarLayout(small.rx, small.ry, 2)
   // 小节点（R=40）叠加 3px 留白后并排两圆只能更小；断言「尺寸可用 + 不越界 + 不重叠」。
-  assert.ok(narrow.size > 8 && narrow.ratio >= 0.3, `narrow ratio ${narrow.ratio}`)
+  assert.ok(narrow.size > 8 && narrow.ratio >= 0.4, `narrow ratio ${narrow.ratio}`)
   for (const position of narrow.positions) assert.ok(inside(small.rx, small.ry, position, narrow.size / 2), 'narrow avatar pokes out')
   assert.ok(Math.hypot(narrow.positions[0].x - narrow.positions[1].x, narrow.positions[0].y - narrow.positions[1].y) >= narrow.size - 0.5)
 })

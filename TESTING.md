@@ -106,7 +106,7 @@ SWARM_PREVIEW_BROWSER_TEST=1 node --test test/visual/preview-harness.test.mjs
 
 0.4.0/0.4.1 的 harness 只做了「固定视口 + 面板内部滚动容器」，而真机上滚动的从来不是面板：DSH 的会话视图是 `.root{display:flex;flex-direction:column;height:100%;overflow:hidden} → .body{flex:1;min-height:0} → .scrollBody{flex:1;min-height:0;overflow-y:auto} → div[data-slot=conversation.session]{display:contents} → .viewArea{flex:1 0 auto;min-height:auto}`（app.asar 内 `ConversationRoot.module.css`）。
 
-真机里 `.viewArea` 的高度由内容决定，面板 `height:100%` 等于内容高，内层 `.agy-session-scroll` 就成了「scroll container 但没有可滚内容」，再叠加 `overscroll-behavior:contain` 就被 Chromium 吞掉滚轮——离线 harness 里内层真的能滚，所以全绿。现在 `tools/preview/html.mjs` 的默认布局（`--layout internal`/`--layout host`）就是上面这条真实链路的复刻版，滚轮相关断言全部落在 `.scrollBody` 或 `window` 上。
+真机里 `.viewArea` 的高度由内容决定，面板 `height:100%` 等于内容高，内层 `.agy-session-scroll` 就成了「scroll container 但没有可滚内容」，再叠加 `overscroll-behavior:contain` 就被 Chromium 吞掉滚轮——离线 harness 里内层真的能滚，所以全绿。现在命令行 `--layout internal` 复刻上面这条真实链路，`--layout page` 覆盖非受限 document 流；`tools/preview/render.mjs` 只接受 `internal|page`，滚轮相关断言分别落在 `.scrollBody` 或 `window` 上。
 
 出图自检（写入 `.artifacts/ux/`，不进入版本库）：
 

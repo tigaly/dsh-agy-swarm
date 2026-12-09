@@ -204,6 +204,7 @@ node "$scripts\shot.mjs" --ids 461473105 --out-dir N:\conf-auth\shots
 | `TESTING.md` | 安装示例为 0.2.0；页签写“通信”。 | 改为 0.6.3 与当前「讨论板」。 |
 | `TESTING.md` | 暗示只拿发布 tgz 也能安装开发依赖后跑测试，且打包段称包内有测试。 | 明确必须 clone 源码；0.6.3 dry-run 证明包内无 `test/` / `tools/` / `docs/`。 |
 | `TESTING.md` | “18 项真实浏览器”口径含混，主套件没有当前计数。 | 记录主套件 121/107/0/14，以及 browser 文件 18 = 4 静态 + 14 Edge 的实跑结果。 |
+| `TESTING.md` | 离线 harness 段把布局参数写成 `internal/host`。 | 改为 `internal/page`；依据 `tools/preview/render.mjs` 的参数白名单，并实跑 `page` 布局确认可用。 |
 
 ## 10. 下一会话最短接续清单
 

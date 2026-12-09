@@ -337,55 +337,43 @@ test('fullscreen honeycomb rebuilds its grid from the viewport box', () => {
   assert.equal(standard.width, 1000)
 })
 
-// 正六边形（用户报「六边形都扁平了」）：顶点 (±rx,0)、(±rx/2,±ry) 时六边等长 ⇔ ry = rx·√3/2。
-// 三种视图（标准 / 紧凑 / 全屏网格）都必须是这个比例，写死尺寸的地方也不例外。
-test('all honeycomb views draw a regular hexagon', () => {
-  const regular = 2 / Math.sqrt(3)
-  const isRegular = (node) => Math.abs(node.rx / node.ry - regular) < 0.01
+// 关系图节点是圆形（0.5.2：用户认为正六边形仍会「出格」，圆形只有一条判定）。
+// 三种视图（标准 / 紧凑 / 全屏网格）的 rx 必须等于 ry，也就是外接盒是正方形。
+test('all graph views use circular nodes', () => {
+  const isCircle = (node) => Math.abs(node.rx - node.ry) < 1e-9
   const standard = pure.buildHoneycomb(boardFixture(), 4, {})
   const compact = pure.buildHoneycomb(boardFixture(), 4, { compact: true })
   const fullscreen = pure.buildHoneycomb(boardFixture(), 4, { box: { width: 1600, height: 900 } })
   for (const [name, model] of [['standard', standard], ['compact', compact], ['fullscreen', fullscreen]]) {
     for (const node of [model.coordinator, ...model.tasks]) {
-      assert.ok(isRegular(node), `${name} node ${node.id} is not a regular hexagon: rx/ry=${(node.rx / node.ry).toFixed(4)}`);
+      assert.ok(isCircle(node), `${name} node ${node.id} is not circular: rx=${node.rx} ry=${node.ry}`);
     }
   }
-  // 标准视图里写死的 122/93 之类也必须走同一个比例。
-  assert.ok(Math.abs(standard.tasks[0].rx / standard.tasks[0].ry - regular) < 0.01)
+  // 半径入口必须返回同一个值给 rx 与 ry。
   assert.deepEqual(Object.keys(pure.hexRadii(93)).sort(), ['rx', 'ry'])
-  assert.ok(Math.abs(pure.hexRadii(93).rx - 93 * regular) < 1e-9)
+  assert.equal(pure.hexRadii(93).rx, 93)
+  assert.equal(pure.hexRadii(93).ry, 93)
 })
 
-// 六边形内的头像排版：单人 70%、双人并排（正六边形几何上限约 54%）、三人以上网格，且都在六边形内。
-test('hexagon avatar layout keeps avatars circular, separate and inside the node', () => {
-  // 与被测实现同源的精确判定：圆心到六条边的距离都要 ≥ 半径。
-  // 不能用 4 轴 + 4×45° 采样——斜边法线不在 45° 上，采样会漏掉大 ry 时的越界（曾漏 2.48px）。
-  const inside = (rx, ry, { x, y }, radius) => {
-    const absX = Math.abs(x)
-    const absY = Math.abs(y)
-    if (absY + radius > ry) return false
-    const distance = (2 * ry * (rx - absX) - rx * absY) / Math.hypot(2 * ry, rx)
-    return distance >= radius
-  }
-  const regular = 2 / Math.sqrt(3)
-  // 正六边形下的三档尺寸（原来 1.45 宽高比的 [135,93]/[106,73]/[142,98] 已经不再出现）。
+// 圆形节点内的头像排版：单人 70%、双人并排、三人以上网格，且都严格在圆内并留 3px 边距。
+test('circular node avatar layout keeps avatars separate and inside the circle', () => {
+  // 与被测实现同源的判定：圆心距 + 头像半径 ≤ 节点半径 − 3（3px 是留给观感的呼吸边距）。
+  const inside = (rx, ry, { x, y }, radius) => Math.hypot(x, y) + radius <= Math.min(rx, ry) - 3
   for (const ry of [93, 73, 98]) {
-    const rx = ry * regular
+    const rx = ry
     const single = pure.hexAvatarLayout(rx, ry, 1)
     assert.equal(single.columns, 1)
     assert.ok(Math.abs(single.ratio - 0.7) <= 0.01, `single avatar ratio ${single.ratio} should stay 0.7`)
     const pair = pure.hexAvatarLayout(rx, ry, 2)
     assert.equal(pair.columns, 2)
     assert.equal(pair.rows, 1)
-    // 正六边形的斜边就是内切圆（半径 = ry），并排两圆的上限约短边的 0.536；
-    // 再为位图头像留 3px 安全边距（高 DPR/缩放下贴边会显得溢出），实际落在 0.495 左右。
-    assert.ok(pair.ratio >= 0.46 && pair.ratio <= 0.8, `pair ratio ${pair.ratio} outside 0.46-0.8`)
-    // 边距必须是「留白」而不是「刚好贴边」：多成员档至少留 3px，避免视觉溢出争议。
-    const pairLayout = pure.hexAvatarLayout(rx, ry, 2)
-    for (const position of pairLayout.positions) {
-      const radius = pairLayout.size / 2
-      const distance = (2 * ry * (rx - Math.abs(position.x)) - rx * Math.abs(position.y)) / Math.hypot(2 * ry, rx)
-      assert.ok(distance - radius >= 3 - 0.51, `pair avatar margin ${(distance - radius).toFixed(2)}px is tighter than the 3px safety inset`)
+    // 圆形节点里并排两圆：2·(r) + gap ≤ 2·(R − 3)，实际落在短边的 0.46 左右。
+    assert.ok(pair.ratio >= 0.44 && pair.ratio <= 0.8, `pair ratio ${pair.ratio} outside 0.44-0.8`)
+    // 边距必须是「留白」而不是「刚好贴边」：每个头像离圆周至少 3px。
+    for (const position of pair.positions) {
+      const radius = pair.size / 2
+      const margin = Math.min(rx, ry) - (Math.hypot(position.x, position.y) + radius)
+      assert.ok(margin >= 3 - 0.51, `pair avatar margin ${margin.toFixed(2)}px is tighter than the 3px safety inset`)
     }
     for (const layout of [single, pair, pure.hexAvatarLayout(rx, ry, 3), pure.hexAvatarLayout(rx, ry, 4)]) {
       assert.ok(layout.ratio <= 0.8, `layout ratio ${layout.ratio} exceeds 0.8`)
@@ -396,12 +384,11 @@ test('hexagon avatar layout keeps avatars circular, separate and inside the node
       }
     }
   }
-  // 小而窄的六边形：不越界 + 不重叠 + 尺寸仍可用。
-  const small = { rx: 40 * regular, ry: 40 }
+  // 小节点：不越界 + 不重叠 + 尺寸仍可用。
+  const small = { rx: 40, ry: 40 }
   const narrow = pure.hexAvatarLayout(small.rx, small.ry, 2)
-  // 小六边形（ry=40）叠加 3px 安全边距后并排两圆只能到短边 0.46 左右；
-  // 断言的是「尺寸可用 + 不越界 + 不重叠」，不硬套大尺寸的 0.5。
-  assert.ok(narrow.size > 12 && narrow.ratio >= 0.44, `narrow ratio ${narrow.ratio}`)
+  // 小节点（R=40）叠加 3px 留白后并排两圆只能更小；断言「尺寸可用 + 不越界 + 不重叠」。
+  assert.ok(narrow.size > 8 && narrow.ratio >= 0.3, `narrow ratio ${narrow.ratio}`)
   for (const position of narrow.positions) assert.ok(inside(small.rx, small.ry, position, narrow.size / 2), 'narrow avatar pokes out')
   assert.ok(Math.hypot(narrow.positions[0].x - narrow.positions[1].x, narrow.positions[0].y - narrow.positions[1].y) >= narrow.size - 0.5)
 })

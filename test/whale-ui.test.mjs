@@ -74,11 +74,12 @@ test('会话页改成宿主滚动 + 吸顶页签，面板自己不再是滚动�
   assert.match(source, /className: `agy-latest-button`.*scrollToLatest\(`smooth`\)/);
   // 全屏关系图铺满视口。
   assert.match(source, /\.agy-graph-card\.is-fullscreen,\.agy-graph-card:fullscreen\{[^}]*width:100vw;height:100vh/);
-  // 正六边形：所有半径都从 ry·2/√3 派生。
-  assert.match(source, /const HEX_WIDE = 2 \/ Math\.sqrt\(3\)/);
+  // 0.5.2 起节点是圆形：半径入口 rx === ry，节点用 <circle> 画（不再是 polygon）。
+  assert.match(source, /const HEX_WIDE = 1\b/);
   assert.match(source, /function hexRadii\(ry\)/);
   assert.match(source, /let radiusX = hexRadii\(radiusY\)\.rx/);
-  assert.match(source, /const rx = Math\.max\(26 \* HEX_WIDE,/);
+  assert.match(source, /h\(`circle`, \{ className: `agy-hex-shape`, cx: node\.x, cy: node\.y, r: Math\.min\(node\.rx, node\.ry\) \}\)/);
+  assert.doesNotMatch(source, /h\(`polygon`, \{ className: `agy-hex-shape`/);
   assert.doesNotMatch(source, /\* 1\.45|1\.45\)/);
   assert.match(source, /function hexAvatarLayout\(rx, ry, count\)/);
   // 1 人 70%、2 人并排约 54%（正六边形几何上限）、多人网格整体 78%，都不叠放。

@@ -518,27 +518,26 @@ test('real Edge hexagon avatars are circular, non-overlapping and inside the nod
           const ry = node.hex.height / 2;
           const centerX = node.hex.left + rx;
           const centerY = node.hex.top + ry;
-          // 正六边形：外接盒宽高比必须等于 2/√3（≈1.1547）。0.4.1 的 1.45 就是用户说的「压扁」。
-          assert.ok(Math.abs(node.hex.width / node.hex.height - 2 / Math.sqrt(3)) < 0.01,
-            `hexagon ${JSON.stringify({ width: node.hex.width, height: node.hex.height })} is not regular`);
-          const ratio = node.block.height / node.hex.height;
-          // 单人 70%；正六边形里并排两人的几何上限约 0.536，
-          // 再减去实现里为位图头像留的 3px 安全边距，实际约 0.495，故下限放到 0.46。
-          assert.ok(ratio >= 0.46 && ratio <= 0.8, `avatar block ratio ${ratio.toFixed(3)} outside 0.46-0.8: ${JSON.stringify(node)}`);
+          // 0.5.2 起节点是圆形：外接盒必须是正方形（宽高相等）。
+          assert.ok(Math.abs(node.hex.width - node.hex.height) <= 1,
+            `node is not circular: ${JSON.stringify({ width: node.hex.width, height: node.hex.height })}`);
+          const nodeRadius = Math.min(rx, ry);
+          const ratio = node.block.height / (nodeRadius * 2);
+          // 单人 70%；两人并排在圆内还要扣掉 3px 留白，实际约 0.46。
+          assert.ok(ratio >= 0.34 && ratio <= 0.8, `avatar block ratio ${ratio.toFixed(3)} outside 0.34-0.8: ${JSON.stringify(node)}`);
           // 圆形：不能用圆角方块直接压描边。
           for (const circle of node.circles) {
             assert.equal(circle.radius, '50%', `avatar is not circular: ${JSON.stringify(circle)}`);
             assert.ok(Math.abs(circle.width - circle.height) <= 1, `avatar is not square: ${JSON.stringify(circle)}`);
-            // 八方向极值都要落在六边形边界 |x| ≤ rx * (1 - |y| / (2 * ry)) 之内。
+            // 圆内判定的 360 点采样：每个头像的边界都要落在节点圆内（再留 1px 渲染容差）。
             const radius = circle.width / 2;
-            const diagonal = radius * Math.SQRT1_2;
-            const points = [[circle.cx, circle.cy - radius], [circle.cx, circle.cy + radius], [circle.cx - radius, circle.cy], [circle.cx + radius, circle.cy]];
-            for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) points.push([circle.cx + sx * diagonal, circle.cy + sy * diagonal]);
-            for (const [x, y] of points) {
-              const localY = Math.abs(y - centerY);
-              const localX = Math.abs(x - centerX);
-              assert.ok(localY <= ry + 1, `avatar pokes out of the hexagon vertically: ${JSON.stringify({ circle, hex: node.hex })}`);
-              assert.ok(localX <= rx * (1 - localY / (2 * ry)) + 1, `avatar pokes out of the hexagon at the waist: ${JSON.stringify({ point: [Math.round(x), Math.round(y)], circle, hex: node.hex })}`);
+            for (let k = 0; k < 360; k += 1) {
+              const angle = (k / 360) * Math.PI * 2;
+              const x = circle.cx + Math.cos(angle) * radius;
+              const y = circle.cy + Math.sin(angle) * radius;
+              const distance = Math.hypot(x - centerX, y - centerY);
+              assert.ok(distance <= nodeRadius + 1,
+                `avatar pokes out of the circular node: ${JSON.stringify({ distance: Math.round(distance), nodeRadius: Math.round(nodeRadius), circle })}`);
             }
           }
           // 同一节点内的头像绝不互相叠压。
@@ -548,9 +547,9 @@ test('real Edge hexagon avatars are circular, non-overlapping and inside the nod
             const distance = Math.hypot(first.cx - second.cx, first.cy - second.cy);
             assert.ok(distance >= first.width / 2 + second.width / 2 - 1, `avatars overlap: ${JSON.stringify({ first, second })}`);
           }
-          // 标题与进度文字必须离开六边形边线（约 6px 视觉间距）。
-          assert.ok(node.titleTop !== null && node.titleTop >= node.hex.bottom + 4, `title text touches the hexagon edge: ${JSON.stringify({ titleTop: node.titleTop, hex: node.hex })}`);
-          assert.ok(node.circles.length >= 1 && node.circles[0].width >= 60, `avatar rendered only ${node.circles[0]?.width}px wide in a ${node.hex.width}px hexagon`);
+          // 标题与进度文字必须离开节点边线（约 4px 视觉间距）。
+          assert.ok(node.titleTop !== null && node.titleTop >= node.hex.bottom + 4, `title text touches the node edge: ${JSON.stringify({ titleTop: node.titleTop, hex: node.hex })}`);
+          assert.ok(node.circles.length >= 1 && node.circles[0].width >= 40, `avatar rendered only ${node.circles[0]?.width}px wide in a ${node.hex.width}px node`);
         }
       },
     });

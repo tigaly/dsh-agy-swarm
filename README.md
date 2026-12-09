@@ -108,7 +108,14 @@ Web 端为 RC 注册子代理列表底部插槽，为 Alpha 注册会话面板�
 
 消息板与 DSH 收件箱分别持久化。如果进程在收件箱接受消息之后、游标落盘之前异常退出，恢复时可能再次投递同一帖。重放保留原帖号，验证者签收的是该帖号对应的交付版本。DSH 在恢复的子会话结束时也可能发送原生结束通知，验收记录以消息板上的具名结论为准。
 
-## 0.4.2 变更（修复「用户自己没发过的消息」）
+## 0.4.2 变更
+
+
+- **讨论板滚轮失效（真机）彻底修掉**：根因是 0.4.1 的 `.agy-session-scroll{overflow:auto; overscroll-behavior:contain}`。真机上宿主 `.viewArea` 的高度由内容决定，这个内层容器因此「是 scroll container 但没有可滚内容」，Chromium 会把滚轮整个吞掉，不再链式滚动宿主的 `.scrollBody`；离线固定视口 harness 里内层真的能滚，所以一直是绿的。
+- 面板改成「宿主滚动 + 吸顶页签」：`.agy-session` / `.agy-session-scroll` 全部 `height:auto; overflow:visible`，去掉 `min-height:0` 的 flex 限制；页签行 `position:sticky; top:0` 吸顶，滚轮直接驱动宿主容器。
+- 自动滚底兼容三种滚动器：面板自身、最近的 `overflow:auto/scroll` 祖先（真机 `.scrollBody`）、`window`（非受限文档流），由 `timelineScroller` / `timelineScrollTarget` 统一判定；「最新 ↓」改为 `position:fixed`，并按宿主发布的 `--dsh-composer-height` 抬到输入栏之上。
+- **关系图六边形改回正六边形**：`rx = ry·2/√3（≈1.1547·ry）`，标准/紧凑/全屏网格与 `hexRadii` 全部由这一个常量派生；0.4.1 的 1.45 宽高比会把六边形横向拉宽三成（用户说的「压扁」）。头像几何（单人 70%、双人零重叠、精确边距）继续保持。
+- 离线 harness 改成复刻真机 DOM 链（`.root → .body → .scrollBody{overflow-y:auto} → [data-slot] → .viewArea`），并新增「非受限文档滚动」「16ms 高频重投影不抢滚轮」两项回归；`npm test` 113 项、真实 Edge 18 项全绿。
 
 - 协调者副本不再以 `/swarm` 开头、且来源标记为插件通知（`agy-swarm/notice`），
   修复「插件注入的引导被宿主当成用户命令重新执行、并在界面上显示成用户自己发的一条消息」。

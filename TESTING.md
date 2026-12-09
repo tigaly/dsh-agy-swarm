@@ -74,14 +74,21 @@ npm test
 SWARM_PREVIEW_BROWSER_TEST=1 node --test test/visual/preview-harness.test.mjs
 ```
 
-当前 17 项全绿，其中与本次面板修复直接相关的是：
+当前 18 项全绿，其中与面板/关系图修复直接相关的是：
 
 | 用例 | 断言 |
 | --- | --- |
-| `real Edge mouse wheel scrolls the board, keeps tabs pinned and never snaps back` | 用 `Input.dispatchMouseEvent(mouseWheel)` 真发滚轮：`scrollTop` 必须变化；滚动后 `.agy-session-toolbar` 的 `getBoundingClientRect().top` 仍为 `0`；轮上滚后新消息到达，`scrollTop` 偏移 ≤8px（不被弹回底部）并出现未读徽标 |
+| `real Edge mouse wheel scrolls the board, keeps tabs pinned and never snaps back` | 在**真机 DOM 链**（`.root → .body → .scrollBody{overflow-y:auto} → [data-slot] → .viewArea`）里用 `Input.dispatchMouseEvent(mouseWheel)` 真发滚轮：解析出的滚动器必须是 `.scrollBody`、`.agy-session-scroll` 必须不可滚且 `overscroll-behavior:auto`；滚轮后宿主 `scrollTop` 必须真的变化；滚动前后 `.agy-session-header` 的 `getBoundingClientRect().top` 不变（吸顶）；`__previewChurnStart(16)` 高频重投影 + 新消息到达时，`scrollTop` 偏移 ≤8px 并出现未读徽标 |
+| `real Edge unconstrained document scrolling drives the wheel, keeps tabs pinned at the viewport top` | **非受限文档**（`--layout page`，`height:auto / overflow:visible`）：滚轮后 `document.scrollingElement.scrollTop` 必须变大；滚动后页签 `top` 仍在 0±1px；新消息到达时上滚位置不被抢（≤8px）且出现未读；点「最新 ↓」回到文档底部 |
 | `real Edge fullscreen graph fills the viewport and restores the card` | 全屏卡片尺寸与 `innerWidth/innerHeight` 差 ≤1px；画布与 `svg` 撑满画布；六边形网格横向 >=75% 画布且无节点越界；退出后按钮状态恢复；再用 CSS 覆盖层 + Esc 复验同一行为 |
-| `real Edge hexagon avatars cover about 70% of the node without covering labels` | 800px 与 375px 两档：头像块高度 / 六边形高度 ∈ [0.6, 0.8]；头像块不越出六边形；标题/进度文本位于六边形下方；单个头像宽度 >= 60px |
+| `real Edge hexagon avatars are circular, non-overlapping and inside the node` | 800px 与 375px 两档：六边形外接盒宽高比 = `2/√3`（±0.01，正六边形）；头像块高度 / 六边形高度 ∈ [0.5, 0.8]（正六边形并排两人的几何上限约 0.536）；头像为 `border-radius:50%` 的圆、互不重叠、四角与四向极值都在六边形内；标题离开六边形 >= 4px；单个头像 >= 60px |
 | `real Edge compact honeycomb has finite replay time and non-overlapping nodes` | 375px 下六边形之间不重叠、回放时间不为 `NaN` |
+
+### 离线 harness 为什么要复刻真机 DOM 链
+
+0.4.0/0.4.1 的 harness 只做了「固定视口 + 面板内部滚动容器」，而真机上滚动的从来不是面板：DSH 的会话视图是 `.root{display:flex;flex-direction:column;height:100%;overflow:hidden} → .body{flex:1;min-height:0} → .scrollBody{flex:1;min-height:0;overflow-y:auto} → div[data-slot=conversation.session]{display:contents} → .viewArea{flex:1 0 auto;min-height:auto}`（app.asar 内 `ConversationRoot.module.css`）。
+
+真机里 `.viewArea` 的高度由内容决定，面板 `height:100%` 等于内容高，内层 `.agy-session-scroll` 就成了「scroll container 但没有可滚内容」，再叠加 `overscroll-behavior:contain` 就被 Chromium 吞掉滚轮——离线 harness 里内层真的能滚，所以全绿。现在 `tools/preview/html.mjs` 的默认布局（`--layout internal`/`--layout host`）就是上面这条真实链路的复刻版，滚轮相关断言全部落在 `.scrollBody` 或 `window` 上。
 
 出图自检（写入 `.artifacts/ux/`，不进入版本库）：
 

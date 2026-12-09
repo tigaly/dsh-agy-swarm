@@ -288,3 +288,143 @@ test('real Edge compact honeycomb has finite replay time and non-overlapping nod
     assert.ok(separated, `hexagon ${a} overlaps ${b}: ${JSON.stringify({ first, second })}`);
   }
 });
+
+// 真实滚轮：用 CDP Input.dispatchMouseEvent(mouseWheel) 发事件，断言 scrollTop 真的变化、页签钉住、
+// 新消息到达后不会被自动弹回底部（用户反馈的「滚轮失效」就是这两个行为叠加出来的）。
+test('real Edge mouse wheel scrolls the board, keeps tabs pinned and never snaps back', {
+  skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
+  timeout: 40000,
+}, async () => {
+  let parkedAfterWheel = null;
+  const result = await capturePreview({
+    html: await browserHtml('normal', 15000, 'session'), viewport: { width: 800, height: 800 },
+    page: 'session', tab: 'messages', edgePath: findEdge(),
+    probe: async ({ evaluate, waitUntil, wheel }) => {
+      assert.equal(await evaluate(`(() => { const element = document.querySelector('.agy-session-scroll'); return element.scrollHeight > element.clientHeight + 1; })()`), true);
+      const anchor = await evaluate(`(() => { const box = document.querySelector('.agy-session-scroll').getBoundingClientRect(); return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), start: Math.round(document.querySelector('.agy-session-scroll').scrollTop) }; })()`);
+      assert.equal(await evaluate(`Math.round(document.querySelector('.agy-session-toolbar').getBoundingClientRect().top)`), 0);
+      assert.ok(anchor.start > 200, `expected the board to start scrolled to the latest post, got ${anchor.start}`);
+      for (let step = 0; step < 4; step += 1) await wheel({ x: anchor.x, y: anchor.y, deltaY: -320 });
+      await waitUntil(`document.querySelector('.agy-session-scroll').scrollTop < ${anchor.start - 120}`, 5000, 'wheel scroll up');
+      assert.equal(await evaluate(`Math.round(document.querySelector('.agy-session-toolbar').getBoundingClientRect().top)`), 0, 'tab strip must stay pinned while the wheel scrolls the board');
+      await waitUntil(`Boolean(document.querySelector('.agy-latest-button'))`, 3000, 'latest button after wheel up');
+      // 滚轮滚动是带惯性的动画：等 scrollTop 连续几帧不变再记录“用户停在这里”的位置。
+      parkedAfterWheel = await evaluate(`new Promise((resolve) => {
+        let last = -1; let stable = 0;
+        const tick = () => {
+          const top = Math.round(document.querySelector('.agy-session-scroll').scrollTop);
+          stable = top === last ? stable + 1 : 0; last = top;
+          if (stable >= 4) resolve(top); else requestAnimationFrame(tick);
+        };
+        tick();
+      })`, true);
+      await evaluate(`window.__previewAppendPost()`);
+      await waitUntil(`document.querySelector('.agy-unread-badge')?.textContent === '1'`, 5000, 'unread badge after a new post');
+      await evaluate('new Promise((resolve) => setTimeout(resolve, 260))', true);
+      const afterWheel = await evaluate(`Math.round(document.querySelector('.agy-session-scroll').scrollTop)`);
+      assert.ok(Math.abs(afterWheel - parkedAfterWheel) <= 8, `a new post must not move a wheel-scrolled board (${parkedAfterWheel} -> ${afterWheel})`);
+      assert.equal(await evaluate(`Math.round(document.querySelector('.agy-session-toolbar').getBoundingClientRect().top)`), 0);
+      for (let step = 0; step < 14; step += 1) await wheel({ x: anchor.x, y: anchor.y, deltaY: 640 });
+      await waitUntil(`(() => { const element = document.querySelector('.agy-session-scroll'); return element.scrollHeight - element.clientHeight - element.scrollTop < 24; })()`, 5000, 'wheel scroll back to latest');
+      await waitUntil(`!document.querySelector('.agy-latest-button')`, 3000, 'latest button cleared at the bottom');
+    },
+  });
+  assert.equal(result.metrics.session.posts, 15);
+  assert.equal(result.metrics.session.scroll.atBottom, true, JSON.stringify(result.metrics.session.scroll));
+  assert.equal(result.metrics.session.latestButton, false);
+  assert.ok(parkedAfterWheel !== null);
+});
+
+// 全屏关系图必须撑满视口：容器、画布与六边形网格都按视口重新计算，退出后恢复卡片尺寸。
+test('real Edge fullscreen graph fills the viewport and restores the card', {
+  skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
+  timeout: 40000,
+}, async () => {
+  let fill = null;
+  let overlay = null;
+  let card = null;
+  const result = await capturePreview({
+    html: await browserHtml('normal', 15000, 'session'), viewport: { width: 1200, height: 800 },
+    page: 'session', tab: 'graph', edgePath: findEdge(),
+    probe: async ({ evaluate, waitUntil, input }) => {
+      card = await evaluate(`(() => { const box = document.querySelector('.agy-graph-card').getBoundingClientRect(); return { width: Math.round(box.width), height: Math.round(box.height) }; })()`);
+      await evaluate(`document.querySelector('[aria-label="全屏"]').click()`);
+      await waitUntil(`document.querySelector('[aria-label="退出全屏"]')?.getClientRects().length > 0`, 5000, 'fullscreen graph');
+      await evaluate(`new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 120))))`, true);
+      fill = await evaluate(`(() => {
+        const box = (element) => { const value = element.getBoundingClientRect(); return { x: Math.round(value.x), y: Math.round(value.y), width: Math.round(value.width), height: Math.round(value.height) }; };
+        const card = document.querySelector('.agy-graph-card.is-fullscreen') || document.fullscreenElement;
+        const canvas = document.querySelector('.agy-graph-canvas');
+        const svg = document.querySelector('.agy-honeycomb');
+        const nodes = [...document.querySelectorAll('.agy-hex-shape')].map(box);
+        const union = nodes.reduce((total, node) => ({
+          left: Math.min(total.left, node.x), top: Math.min(total.top, node.y),
+          right: Math.max(total.right, node.x + node.width), bottom: Math.max(total.bottom, node.y + node.height),
+        }), { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
+        return { card: box(card), canvas: box(canvas), svg: box(svg), union, nodes, viewport: { width: innerWidth, height: innerHeight } };
+      })()`);
+      await evaluate(`document.querySelector('[aria-label="退出全屏"]').click()`);
+      await waitUntil(`!document.querySelector('.agy-graph-card.is-fullscreen') && !document.fullscreenElement && document.querySelector('[aria-label="全屏"]')?.getClientRects().length > 0`, 5000, 'fullscreen exit');
+      // 原生全屏被宿主禁用时的 CSS 覆盖层 + Esc 也必须同步按钮状态。
+      await evaluate(`document.querySelector('.agy-graph-card').requestFullscreen = undefined`);
+      await evaluate(`document.querySelector('[aria-label="全屏"]').click()`);
+      await waitUntil(`Boolean(document.querySelector('.agy-graph-card.is-fullscreen')) && document.querySelector('[aria-label="退出全屏"]')?.getClientRects().length > 0`, 5000, 'css fullscreen overlay');
+      await evaluate(`new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`, true);
+      overlay = await evaluate(`(() => { const box = document.querySelector('.agy-graph-card.is-fullscreen').getBoundingClientRect(); return { width: Math.round(box.width), height: Math.round(box.height), viewport: { width: innerWidth, height: innerHeight } }; })()`);
+      await input('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      await input('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      await waitUntil(`!document.querySelector('.agy-graph-card.is-fullscreen') && document.querySelector('[aria-label="全屏"]')?.getClientRects().length > 0`, 5000, 'escape closes the css overlay');
+    },
+  });
+  assert.ok(fill, 'fullscreen measurement missing');
+  assert.ok(Math.abs(fill.card.width - fill.viewport.width) <= 1, `fullscreen width ${fill.card.width} vs viewport ${fill.viewport.width}`);
+  assert.ok(Math.abs(fill.card.height - fill.viewport.height) <= 1, `fullscreen height ${fill.card.height} vs viewport ${fill.viewport.height}`);
+  assert.ok(fill.canvas.width >= fill.viewport.width - 2, `canvas ${fill.canvas.width} narrower than the viewport`);
+  assert.ok(fill.canvas.height >= fill.viewport.height * 0.55, `canvas ${fill.canvas.height} too short for ${fill.viewport.height}`);
+  assert.ok(fill.svg.width >= fill.canvas.width - 2 && fill.svg.height >= fill.canvas.height - 2, `svg ${JSON.stringify(fill.svg)} does not fill ${JSON.stringify(fill.canvas)}`);
+  assert.ok((fill.union.right - fill.union.left) / fill.canvas.width >= 0.75, `hexagon grid spans ${fill.union.right - fill.union.left} of ${fill.canvas.width}`);
+  for (const node of fill.nodes) {
+    assert.ok(node.x >= fill.canvas.x - 1 && node.x + node.width <= fill.canvas.x + fill.canvas.width + 1, `hexagon ${JSON.stringify(node)} clipped horizontally by ${JSON.stringify(fill.canvas)}`);
+    assert.ok(node.y >= fill.canvas.y - 1 && node.y + node.height <= fill.canvas.y + fill.canvas.height + 1, `hexagon ${JSON.stringify(node)} clipped vertically by ${JSON.stringify(fill.canvas)}`);
+  }
+  assert.ok(overlay, 'css overlay measurement missing');
+  assert.ok(Math.abs(overlay.width - overlay.viewport.width) <= 1 && Math.abs(overlay.height - overlay.viewport.height) <= 1, `css overlay must cover the viewport: ${JSON.stringify(overlay)}`);
+  assert.equal(result.metrics.session.layout.find(region => region.selector === '.agy-session-toolbar').rect.y, 0);
+  assert.equal(result.metrics.document.horizontalOverflow, false);
+  const restored = result.metrics.session.graphNodeRects.length;
+  assert.equal(restored, 6);
+});
+
+// 六边形里的头像占短边约 70%，并且整块仍在六边形内、标题与进度文本位于六边形下方。
+test('real Edge hexagon avatars cover about 70% of the node without covering labels', {
+  skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
+  timeout: 40000,
+}, async () => {
+  for (const viewport of [{ width: 800, height: 800 }, { width: 375, height: 800 }]) {
+    const result = await capturePreview({
+      html: await browserHtml('normal', 15000, 'session'), viewport,
+      page: 'session', tab: 'graph', edgePath: findEdge(),
+      probe: async ({ evaluate }) => {
+        const nodes = await evaluate(`[...document.querySelectorAll('.agy-hex-node')].map((node) => {
+          const box = (element) => { const value = element.getBoundingClientRect(); return { left: Math.round(value.left), top: Math.round(value.top), right: Math.round(value.right), bottom: Math.round(value.bottom), width: Math.round(value.width), height: Math.round(value.height) }; };
+          const hex = box(node.querySelector('.agy-hex-shape'));
+          const avatars = box(node.querySelector('.agy-hex-avatars'));
+          const avatar = box(node.querySelector('.agy-avatar'));
+          const label = node.querySelector('.agy-hex-label');
+          return { hex, avatars, avatar, labelTop: label ? Math.round(label.getBoundingClientRect().top) : null };
+        })`);
+        assert.equal(nodes.length, 6);
+        for (const node of nodes) {
+          const ratio = node.avatars.height / node.hex.height;
+          assert.ok(ratio >= 0.6 && ratio <= 0.8, `avatar block ratio ${ratio.toFixed(3)} outside 0.6-0.8: ${JSON.stringify(node)}`);
+          assert.ok(node.avatars.left >= node.hex.left - 1 && node.avatars.right <= node.hex.right + 1, `avatar block overflows the hexagon horizontally: ${JSON.stringify(node)}`);
+          assert.ok(node.avatars.top >= node.hex.top - 1 && node.avatars.bottom <= node.hex.bottom + 1, `avatar block overflows the hexagon vertically: ${JSON.stringify(node)}`);
+          assert.ok(node.labelTop !== null && node.labelTop >= node.hex.bottom - 2, `title/progress text overlaps the hexagon: ${JSON.stringify(node)}`);
+          assert.ok(node.avatar.width >= 60, `avatar rendered only ${node.avatar.width}px wide in a ${node.hex.width}px hexagon`);
+        }
+      },
+    });
+    assert.equal(result.metrics.session.graphNodes, 6);
+    assert.equal(result.metrics.document.horizontalOverflow, false);
+  }
+});

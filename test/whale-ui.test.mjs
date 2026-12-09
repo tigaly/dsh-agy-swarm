@@ -39,6 +39,21 @@ test('讨论板正序滚底、上滚未读与回底清未读逻辑存在', async
   assert.match(source, /followRef\.current = atBottom; setShowLatest\(!atBottom\)/);
 });
 
+test('会话页页签常驻头部、内容区独立滚动且不再用 smooth 抢占滚轮', async () => {
+  const source = await readFile(clientUrl, 'utf8');
+  // 头部（页签行）不随内容滚动，只有 .agy-session-scroll 滚动；小屏同一套结构。
+  assert.match(source, /\.agy-session-header\{position:sticky;top:0/);
+  assert.match(source, /\.agy-session-body\{position:relative;display:flex;flex:1 1 auto;flex-direction:column;min-height:0;overflow:hidden\}/);
+  assert.match(source, /\.agy-session-scroll\{flex:1 1 auto;min-height:0;overflow:auto;[^}]*scroll-behavior:auto/);
+  // smooth 只能出现在显式的「最新 ↓」点击里，不能挂在滚动容器上。
+  assert.doesNotMatch(source, /\.agy-session-scroll\{[^}]*scroll-behavior:smooth/);
+  assert.match(source, /className: `agy-latest-button`.*scrollToLatest\(`smooth`\)/);
+  // 全屏关系图铺满视口，头像占六边形短边 70%。
+  assert.match(source, /\.agy-graph-card\.is-fullscreen,\.agy-graph-card:fullscreen\{[^}]*width:100vw;height:100vh/);
+  assert.match(source, /Math\.round\(hexHeight \* 0\.7\)/);
+  assert.match(source, /buildHoneycomb\(board, position, \{ compact, box: fullscreen \? canvasBox : null \}\)/);
+});
+
 test('所有跟踪文件无旧中文产品名残留，命令和工具标识未被文案替换破坏', async () => {
   const legacyName = ['蜂', '群'].join('');
   const result = spawnSync('git', ['grep', '-n', legacyName, '--', '.'], { encoding: 'utf8' });

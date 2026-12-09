@@ -315,6 +315,28 @@ test('relationship graph contains real member nodes and aggregated directed edge
   assert.deepEqual(Array.from(empty.edges), [])
 })
 
+// 全屏关系图按视口重建网格：viewBox 与传入盒子一致，节点（含标题区）不越界。
+test('fullscreen honeycomb rebuilds its grid from the viewport box', () => {
+  const model = pure.buildHoneycomb(boardFixture(), 4, { box: { width: 1600, height: 900 } })
+  assert.equal(model.width, 1600)
+  assert.equal(model.height, 900)
+  assert.equal(model.filled, true)
+  const nodes = [model.coordinator, ...model.tasks]
+  assert.ok(nodes.length >= 2)
+  for (const node of nodes) {
+    assert.ok(node.x - node.rx >= 0 && node.x + node.rx <= model.width, `node ${node.id} overflows horizontally: ${node.x}±${node.rx}`)
+    assert.ok(node.y - node.ry >= 0 && node.y + node.ry + node.labelHeight <= model.height, `node ${node.id} overflows vertically: ${node.y}±${node.ry}+${node.labelHeight}`)
+    assert.ok(node.rx / node.ry >= 1.2, `hexagon ${node.id} is taller than wide: ${node.rx}x${node.ry}`)
+    assert.equal(model.edges.find(edge => edge.id === node.id)?.path.includes('Q') || node.kind === 'coordinator', true)
+  }
+  const compact = pure.buildHoneycomb(boardFixture(), 4, { compact: true })
+  assert.equal(compact.filled, false)
+  assert.equal(compact.width, 360)
+  const standard = pure.buildHoneycomb(boardFixture(), 4, {})
+  assert.equal(standard.filled, false)
+  assert.equal(standard.width, 1000)
+})
+
 test('module registers settings, session conversation tab and legacy slots without a DOM', () => {
   let client
   const sandbox = {

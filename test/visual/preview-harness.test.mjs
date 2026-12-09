@@ -288,7 +288,7 @@ test('real Edge replay controls, live cursor, mentions, zoom and fullscreen work
   assert.match(result.metrics.session.replayStatus, /^5 of 15/);
   assert.equal(result.metrics.document.horizontalOverflow, false);
 });
-test('real Edge compact honeycomb has finite replay time and non-overlapping nodes', {
+test('real Edge compact graph has finite replay time and non-overlapping nodes', {
   skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
   timeout: 30000,
 }, async () => {
@@ -307,7 +307,7 @@ test('real Edge compact honeycomb has finite replay time and non-overlapping nod
     const first = rects[a]; const second = rects[b];
     const separated = first.x + first.width <= second.x || second.x + second.width <= first.x
       || first.y + first.height <= second.y || second.y + second.height <= first.y;
-    assert.ok(separated, `hexagon ${a} overlaps ${b}: ${JSON.stringify({ first, second })}`);
+    assert.ok(separated, `graph node ${a} overlaps ${b}: ${JSON.stringify({ first, second })}`);
   }
 });
 
@@ -429,7 +429,7 @@ test('real Edge unconstrained document scrolling drives the wheel, keeps tabs pi
   assert.ok(parkedAbove !== null);
 });
 
-// 全屏关系图必须撑满视口：容器、画布与六边形网格都按视口重新计算，退出后恢复卡片尺寸。
+// 全屏关系图必须撑满视口：容器、画布与圆形节点网格都按视口重新计算，退出后恢复卡片尺寸。
 test('real Edge fullscreen graph fills the viewport and restores the card', {
   skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
   timeout: 40000,
@@ -476,10 +476,10 @@ test('real Edge fullscreen graph fills the viewport and restores the card', {
   assert.ok(fill.canvas.width >= fill.viewport.width - 2, `canvas ${fill.canvas.width} narrower than the viewport`);
   assert.ok(fill.canvas.height >= fill.viewport.height * 0.55, `canvas ${fill.canvas.height} too short for ${fill.viewport.height}`);
   assert.ok(fill.svg.width >= fill.canvas.width - 2 && fill.svg.height >= fill.canvas.height - 2, `svg ${JSON.stringify(fill.svg)} does not fill ${JSON.stringify(fill.canvas)}`);
-  assert.ok((fill.union.right - fill.union.left) / fill.canvas.width >= 0.75, `hexagon grid spans ${fill.union.right - fill.union.left} of ${fill.canvas.width}`);
+  assert.ok((fill.union.right - fill.union.left) / fill.canvas.width >= 0.75, `node grid spans ${fill.union.right - fill.union.left} of ${fill.canvas.width}`);
   for (const node of fill.nodes) {
-    assert.ok(node.x >= fill.canvas.x - 1 && node.x + node.width <= fill.canvas.x + fill.canvas.width + 1, `hexagon ${JSON.stringify(node)} clipped horizontally by ${JSON.stringify(fill.canvas)}`);
-    assert.ok(node.y >= fill.canvas.y - 1 && node.y + node.height <= fill.canvas.y + fill.canvas.height + 1, `hexagon ${JSON.stringify(node)} clipped vertically by ${JSON.stringify(fill.canvas)}`);
+    assert.ok(node.x >= fill.canvas.x - 1 && node.x + node.width <= fill.canvas.x + fill.canvas.width + 1, `node ${JSON.stringify(node)} clipped horizontally by ${JSON.stringify(fill.canvas)}`);
+    assert.ok(node.y >= fill.canvas.y - 1 && node.y + node.height <= fill.canvas.y + fill.canvas.height + 1, `node ${JSON.stringify(node)} clipped vertically by ${JSON.stringify(fill.canvas)}`);
   }
   assert.ok(overlay, 'css overlay measurement missing');
   assert.ok(Math.abs(overlay.width - overlay.viewport.width) <= 1 && Math.abs(overlay.height - overlay.viewport.height) <= 1, `css overlay must cover the viewport: ${JSON.stringify(overlay)}`);
@@ -490,8 +490,8 @@ test('real Edge fullscreen graph fills the viewport and restores the card', {
   assert.equal(restored, 6);
 });
 
-// 六边形里的头像：圆形、互不遮挡、全部落在六边形内，整体约占短边 62–70%，文字与边线留 6px。
-test('real Edge hexagon avatars are circular, non-overlapping and inside the node', {
+// 圆形节点里的头像：头像本身是圆、互不遮挡、全部落在节点圆内（0.5.2 起节点几何为圆形），文字与边线留 4px。
+test('real Edge circular node avatars are non-overlapping and inside the node', {
   skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
   timeout: 40000,
 }, async () => {

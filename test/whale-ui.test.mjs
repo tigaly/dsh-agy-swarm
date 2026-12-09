@@ -82,7 +82,7 @@ test('会话页改成宿主滚动 + 吸顶页签，面板自己不再是滚动�
   assert.doesNotMatch(source, /h\(`polygon`, \{ className: `agy-hex-shape`/);
   assert.doesNotMatch(source, /\* 1\.45|1\.45\)/);
   assert.match(source, /function hexAvatarLayout\(rx, ry, count\)/);
-  // 1 人 70%、2 人并排约 54%（正六边形几何上限）、多人网格整体 78%，都不叠放。
+  // 1 人 70%、2 人并排约 46%（0.56 预算扣掉 3px 留白）、多人网格整体 78%，都不叠放。
   assert.match(source, /const budget = rows > 1 \? 0\.78 : columns > 1 \? 0\.56 : 0\.7;/);
   assert.match(source, /\.agy-hex-avatars \.agy-avatar\{[^}]*border-radius:50%/);
   assert.match(source, /\.agy-hex-label\{[^}]*padding-top:8px/);
@@ -108,4 +108,62 @@ test('所有跟踪文件无旧中文产品名残留，命令和工具标识未�
   for (const name of ['swarm_assign', 'swarm_post', 'swarm_report', 'swarm_review', 'swarm_manage', 'swarm_finish']) {
     assert.match(tools, new RegExp(`register\\('${name}'`));
   }
+});
+
+// ---- 文案与图形一致性（0.5.2 起节点是圆形，不是正六边形） ------------------------
+
+// 用户可见文案里不允许再出现「六边形 / 蜂巢 / hexagon」。
+// 白名单只有两类，且都必须自带出处：
+//   1. 代码注释（说明「为什么改名」的历史沿革，不等于现状描述）；
+//   2. 同一行明确写了 `0.5.2` 或 `历史` 的发布记录 / 测试边界说明。
+// 变量名与 CSS 类名（agy-hex-*、hexRadii、buildHoneycomb）是历史命名，保留不改。
+test('用户可见文案不再出现六边形/蜂巢/hexagon（历史注释与 0.5.2 记录除外）', async () => {
+  // 断言串拼出来，避免测试自身命中同一规则（同「旧产品名」用例的写法）。
+  const english = ['hexa', 'gon'].join('');
+  const termLabel = [['六', '边形'].join(''), ['蜂', '巢'].join(''), english].join(' / ');
+  const terms = new RegExp([['六', '边形'].join(''), ['蜂', '巢'].join(''), english].join('|'), 'i');
+  const files = spawnSync('git', ['ls-files'], { encoding: 'utf8' }).stdout
+    .split('\n')
+    .map(line => line.trim())
+    .filter(file => /\.(m?js|md)$/.test(file));
+  assert.ok(files.includes('lib/client.js'), 'git ls-files must run inside the repository');
+
+  const stripBlockComments = text => text.replace(/\/\*[\s\S]*?\*\//g, '');
+  const isCode = file => /\.m?js$/.test(file);
+  const violations = [];
+  for (const file of files) {
+    const source = stripBlockComments(await readFile(new URL(`../${file}`, import.meta.url), 'utf8'));
+    for (const [index, line] of source.split('\n').entries()) {
+      // 整行代码注释（// ...）是允许保留的历史说明，不进入扫描。
+      if (isCode(file) && line.trim().startsWith('//')) continue;
+      // 行尾注释按「// 前面是空白」剥离，避免误伤 http:// 这类字符串。
+      const code = isCode(file) ? line.replace(/(^|\s)\/\/.*$/, '$1') : line;
+      if (!terms.test(code)) continue;
+      if (/0\.5\.2|历史/.test(code)) continue;
+      violations.push(`${file}:${index + 1}: ${code.trim()}`);
+    }
+  }
+  assert.deepEqual(violations, [], `用户可见文案仍把节点说成 ${termLabel}，请改成「圆形 / 协作图」：\n${violations.join('\n')}`);
+});
+
+// 节点主标签（@name）与「验收 @name」只用主题 token 上色，不写死色值；
+// 圆内小字号文字靠 token 在深色/浅色主题下各自保证对比度，验收行不得退回 tertiary。
+test('节点主标签与验收行只用主题 token 上色，且不使用字面色值', async () => {
+  const source = await readFile(clientUrl, 'utf8');
+  const rule = (selector) => {
+    const match = new RegExp(`${selector.replace('.', '\\.')}\\{[^}]*\\}`).exec(source);
+    assert.ok(match, `${selector} rule missing`);
+    return match[0];
+  };
+  const alias = rule('.agy-hex-alias');
+  const reviewer = rule('.agy-hex-reviewer');
+  assert.match(alias, /color:var\(--dsw-alias-label-primary\)/, '节点主标签必须用 label-primary token');
+  assert.match(reviewer, /color:var\(--dsw-alias-label-secondary\)/, '验收行必须用正文级 label-secondary token');
+  assert.doesNotMatch(reviewer, /label-tertiary/, '验收行不能退回 tertiary（小字号对比度不足）');
+  for (const [name, block] of [['alias', alias], ['reviewer', reviewer]]) {
+    assert.doesNotMatch(block, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i, `${name} 不得写死色值`);
+    assert.match(block, /color:var\(--dsw-alias-label-[a-z-]+\)/, `${name} 必须用 label token`);
+  }
+  // 节点底色也是 token：标签/验收行与底色的对比度随主题整体切换，不能只给文字写死颜色。
+  assert.match(rule('.agy-hex-shape'), /fill:var\(--dsw-alias-bg-module-platform\)/, '节点底色必须是主题 token');
 });

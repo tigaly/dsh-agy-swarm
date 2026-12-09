@@ -50,7 +50,11 @@ test('会话页页签常驻头部、内容区独立滚动且不再用 smooth 抢
   assert.match(source, /className: `agy-latest-button`.*scrollToLatest\(`smooth`\)/);
   // 全屏关系图铺满视口，头像占六边形短边 70%。
   assert.match(source, /\.agy-graph-card\.is-fullscreen,\.agy-graph-card:fullscreen\{[^}]*width:100vw;height:100vh/);
-  assert.match(source, /Math\.round\(hexHeight \* 0\.7\)/);
+  assert.match(source, /function hexAvatarLayout\(rx, ry, count\)/);
+  // 1 人 70%、2 人并排各约 62%、多人网格整体 78%，都不叠放。
+  assert.match(source, /const budget = rows > 1 \? 0\.78 : columns > 1 \? 0\.62 : 0\.7;/);
+  assert.match(source, /\.agy-hex-avatars \.agy-avatar\{[^}]*border-radius:50%/);
+  assert.match(source, /\.agy-hex-label\{[^}]*padding-top:8px/);
   assert.match(source, /buildHoneycomb\(board, position, \{ compact, box: fullscreen \? canvasBox : null \}\)/);
 });
 

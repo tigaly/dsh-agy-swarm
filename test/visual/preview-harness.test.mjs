@@ -395,8 +395,8 @@ test('real Edge fullscreen graph fills the viewport and restores the card', {
   assert.equal(restored, 6);
 });
 
-// 六边形里的头像占短边约 70%，并且整块仍在六边形内、标题与进度文本位于六边形下方。
-test('real Edge hexagon avatars cover about 70% of the node without covering labels', {
+// 六边形里的头像：圆形、互不遮挡、全部落在六边形内，整体约占短边 62–70%，文字与边线留 6px。
+test('real Edge hexagon avatars are circular, non-overlapping and inside the node', {
   skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
   timeout: 40000,
 }, async () => {
@@ -406,21 +406,51 @@ test('real Edge hexagon avatars cover about 70% of the node without covering lab
       page: 'session', tab: 'graph', edgePath: findEdge(),
       probe: async ({ evaluate }) => {
         const nodes = await evaluate(`[...document.querySelectorAll('.agy-hex-node')].map((node) => {
-          const box = (element) => { const value = element.getBoundingClientRect(); return { left: Math.round(value.left), top: Math.round(value.top), right: Math.round(value.right), bottom: Math.round(value.bottom), width: Math.round(value.width), height: Math.round(value.height) }; };
+          const box = (element) => { const value = element.getBoundingClientRect(); return { left: value.left, top: value.top, right: value.right, bottom: value.bottom, width: value.width, height: value.height }; };
           const hex = box(node.querySelector('.agy-hex-shape'));
-          const avatars = box(node.querySelector('.agy-hex-avatars'));
-          const avatar = box(node.querySelector('.agy-avatar'));
-          const label = node.querySelector('.agy-hex-label');
-          return { hex, avatars, avatar, labelTop: label ? Math.round(label.getBoundingClientRect().top) : null };
+          const block = box(node.querySelector('.agy-hex-avatars'));
+          const circles = [...node.querySelectorAll('.agy-avatar')].map((element) => {
+            const value = element.getBoundingClientRect();
+            const style = getComputedStyle(element);
+            return { cx: value.left + value.width / 2, cy: value.top + value.height / 2, width: value.width, height: value.height, radius: style.borderRadius, overflow: style.overflow };
+          });
+          const title = node.querySelector('.agy-hex-title');
+          return { hex, block, circles, titleTop: title ? title.getBoundingClientRect().top : null };
         })`);
         assert.equal(nodes.length, 6);
         for (const node of nodes) {
-          const ratio = node.avatars.height / node.hex.height;
+          const rx = node.hex.width / 2;
+          const ry = node.hex.height / 2;
+          const centerX = node.hex.left + rx;
+          const centerY = node.hex.top + ry;
+          const ratio = node.block.height / node.hex.height;
           assert.ok(ratio >= 0.6 && ratio <= 0.8, `avatar block ratio ${ratio.toFixed(3)} outside 0.6-0.8: ${JSON.stringify(node)}`);
-          assert.ok(node.avatars.left >= node.hex.left - 1 && node.avatars.right <= node.hex.right + 1, `avatar block overflows the hexagon horizontally: ${JSON.stringify(node)}`);
-          assert.ok(node.avatars.top >= node.hex.top - 1 && node.avatars.bottom <= node.hex.bottom + 1, `avatar block overflows the hexagon vertically: ${JSON.stringify(node)}`);
-          assert.ok(node.labelTop !== null && node.labelTop >= node.hex.bottom - 2, `title/progress text overlaps the hexagon: ${JSON.stringify(node)}`);
-          assert.ok(node.avatar.width >= 60, `avatar rendered only ${node.avatar.width}px wide in a ${node.hex.width}px hexagon`);
+          // 圆形：不能用圆角方块直接压描边。
+          for (const circle of node.circles) {
+            assert.equal(circle.radius, '50%', `avatar is not circular: ${JSON.stringify(circle)}`);
+            assert.ok(Math.abs(circle.width - circle.height) <= 1, `avatar is not square: ${JSON.stringify(circle)}`);
+            // 八方向极值都要落在六边形边界 |x| ≤ rx * (1 - |y| / (2 * ry)) 之内。
+            const radius = circle.width / 2;
+            const diagonal = radius * Math.SQRT1_2;
+            const points = [[circle.cx, circle.cy - radius], [circle.cx, circle.cy + radius], [circle.cx - radius, circle.cy], [circle.cx + radius, circle.cy]];
+            for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) points.push([circle.cx + sx * diagonal, circle.cy + sy * diagonal]);
+            for (const [x, y] of points) {
+              const localY = Math.abs(y - centerY);
+              const localX = Math.abs(x - centerX);
+              assert.ok(localY <= ry + 1, `avatar pokes out of the hexagon vertically: ${JSON.stringify({ circle, hex: node.hex })}`);
+              assert.ok(localX <= rx * (1 - localY / (2 * ry)) + 1, `avatar pokes out of the hexagon at the waist: ${JSON.stringify({ point: [Math.round(x), Math.round(y)], circle, hex: node.hex })}`);
+            }
+          }
+          // 同一节点内的头像绝不互相叠压。
+          for (let a = 0; a < node.circles.length; a += 1) for (let b = a + 1; b < node.circles.length; b += 1) {
+            const first = node.circles[a];
+            const second = node.circles[b];
+            const distance = Math.hypot(first.cx - second.cx, first.cy - second.cy);
+            assert.ok(distance >= first.width / 2 + second.width / 2 - 1, `avatars overlap: ${JSON.stringify({ first, second })}`);
+          }
+          // 标题与进度文字必须离开六边形边线（约 6px 视觉间距）。
+          assert.ok(node.titleTop !== null && node.titleTop >= node.hex.bottom + 4, `title text touches the hexagon edge: ${JSON.stringify({ titleTop: node.titleTop, hex: node.hex })}`);
+          assert.ok(node.circles.length >= 1 && node.circles[0].width >= 60, `avatar rendered only ${node.circles[0]?.width}px wide in a ${node.hex.width}px hexagon`);
         }
       },
     });

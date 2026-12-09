@@ -21,10 +21,10 @@ test('角色头像同会话稳定、协调者固定且有六种成员变体', ()
   assert.deepEqual([...new Set(names.map(avatarSeedOf))].sort(), [1, 2, 3, 4, 5, 6]);
   const svg = avatarSvg('ui', { size: 32 });
   assert.equal(svg, avatarSvg('ui', { size: 32 }));
-  assert.match(svg, /viewBox="0 0 24 24"/);
-  assert.match(svg, /shape-rendering="crispEdges"/);
+  assert.match(svg, /viewBox="0 0 64 64"/);
+  assert.match(svg, /shape-rendering:geometricPrecision/);
   assert.match(svg, /--agy-avatar-hair:/);
-  assert.ok((svg.match(/<rect /g) || []).length > 20);
+  assert.ok((svg.match(/<path /g) || []).length > 8);
   assert.match(avatarSvg('ui', { exited: true }), /is-exited/);
   assert.equal(avatarSvg('ui', { coordinator: true }), avatarSvg(0));
 });

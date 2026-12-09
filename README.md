@@ -91,6 +91,17 @@ RC 的插件记录函数来自 `@deepseek-ai/dsh-session`，Alpha 已移至 `@de
 
 Web 端为 RC 注册子代理列表底部插槽，为 Alpha 注册会话面板分区；两版共用 `/swarm board` 的聊天命令视图。Web 的筛选和关系图回放都在浏览器内完成。[RC 官方面板示例](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/client/ui-agent-team/src/client/mount.ts) · [Alpha 官方面板示例](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.4/packages/client/ui-agent-team/src/client/mount.ts)
 
+## 头像与美术来源
+
+成员头像由 `lib/avatar.js` 用矢量 path 直接画出来（64×64 viewBox 的平涂 chibi），没有位图、没有外部引用，0 号固定协调者（白金发 + 金冠），1–6 号是蓝/青/粉/黄/绿/紫六种成员变体，退出成员走灰度 + 虚线。
+
+设计参考了用户指定的两个仓库，**只借鉴风格规则，没有复制或内嵌任何图像/模型文件**：
+
+- [chen-006/meow-ai-arena](https://github.com/chen-006/meow-ai-arena)：仓库是 MIT，但 `*/renderer/assets/avatars/` 里的角色图按目录内 `NOTICE.md` 明确**不在 MIT 范围**（形象版权归 B 站作者 ZipZipPipe 等，需原作者同意）。这里只借用了构图与配色规律（头部占比、低明度底 + 高亮主体、平涂单描边）。
+- [YJackie-Li/DeepSeek-chan](https://github.com/YJackie-Li/DeepSeek-chan)：**没有 LICENSE**，README 明确禁止重新分发模型文件，因此只借鉴了「鲸鳍耳双层结构、中央垂发、白蕾丝领、双高光大眼」这类风格特征。
+
+以后若要内嵌第三方素材，必须单文件 ≤64KB、在 `docs/avatars-zh.md` 与本文件注明出处与许可，并确认许可允许再分发。完整调研记录见 [头像设计说明](docs/avatars-zh.md)，对照图用 `node tools/preview/avatar-sheet.mjs` 生成。
+
 ## 交给测试代理
 
 开发交付以两个发布标签的公开接口为基准。模型调用、宿主加载、界面和重启恢复由目标机器验收。自动化用例和需要真实提供商的验收步骤均随包提供。[异机验收说明](TESTING.md)
@@ -102,7 +113,7 @@ Web 端为 RC 注册子代理列表底部插槽，为 Alpha 注册会话面板�
 
 ## 0.3.0 变更
 - 鲸群化：会话页改为「概览 / 讨论板 / 成员 / 关系图」四页签，概览整合目标、完成折叠条、工作线进度和团队卡。
-- 协调者与六种成员变体使用统一的 24×24 像素鲸鱼女仆头像；退出成员显示灰度和虚线边。
+- 协调者与六种成员变体使用统一的矢量平涂头像（64×64 viewBox，协调者白金发 + 金冠）；退出成员显示灰度和虚线边，头像内容铺满画布以便在六边形里按 70% 缩放。
 - 讨论板保持正序并自动滚底，上滚后显示「最新 ↓」和未读数；关系图支持六边形回放、步进、缩放和全屏。
 - 设置入口保留在配置父导航，`settings.section` 与 `settings.section.icon` 的 `order` 均为 12，位于「模型」与「内置插件」之间。
 - 用户可见名称统一为「鲸群 / Whale Pod」；`/swarm` 命令、`swarm_*` 工具和 Remote 契约不变。结构及截图复跑见 `docs/whale-pod-ui-zh.md`。

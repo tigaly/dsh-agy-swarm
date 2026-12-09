@@ -21,7 +21,7 @@ vm.runInContext(`${source.slice(start + startMarker.length, end)}\nglobalThis.pu
   normalizeConfig, cleanConfig, validateConfig, parseKeywords, utf8Length, moveItem,
   prepareOptions, buildRule, addTeamRule, findMatchingTeam, teamSelectionKey, commonWorkerRoute, updateRuleTaskTypes, withWorkerRole, uniqueAlias, withConfigurationMetadata,
   commandBoardId, commandMatchesBoard, boardStats, filterPosts, buildGraph,
-  scrollTimelineToLatest, timelineFollowsLatest, timelineOuterScroller, buildHoneycomb, buildMentionEdges,
+  scrollTimelineToLatest, timelineFollowsLatest, timelineOuterScroller, buildHoneycomb, buildMentionEdges, hexAvatarLayout,
 }`, context, { filename: 'client-pure.js' })
 const pure = context.pureApi
 
@@ -335,6 +335,36 @@ test('fullscreen honeycomb rebuilds its grid from the viewport box', () => {
   const standard = pure.buildHoneycomb(boardFixture(), 4, {})
   assert.equal(standard.filled, false)
   assert.equal(standard.width, 1000)
+})
+
+// 六边形内的头像排版：单人 70%、双人并排各 ~62%（不叠放）、三人以上网格，且都在六边形内。
+test('hexagon avatar layout keeps avatars circular, separate and inside the node', () => {
+  const inside = (rx, ry, { x, y }, radius) => {
+    const diagonal = radius * Math.SQRT1_2
+    const points = [[x, y - radius], [x, y + radius], [x - radius, y], [x + radius, y]]
+    for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) points.push([x + sx * diagonal, y + sy * diagonal])
+    return points.every(([px, py]) => Math.abs(py) <= ry + 0.5 && Math.abs(px) <= rx * (1 - Math.abs(py) / (2 * ry)) + 0.5)
+  }
+  for (const [rx, ry] of [[135, 93], [106, 73], [142, 98]]) {
+    const single = pure.hexAvatarLayout(rx, ry, 1)
+    assert.equal(single.columns, 1)
+    assert.ok(Math.abs(single.ratio - 0.7) <= 0.01, `single avatar ratio ${single.ratio} should stay 0.7`)
+    const pair = pure.hexAvatarLayout(rx, ry, 2)
+    assert.equal(pair.columns, 2)
+    assert.equal(pair.rows, 1)
+    assert.ok(pair.ratio >= 0.6 && pair.ratio <= 0.8, `pair ratio ${pair.ratio} outside 0.6-0.8`)
+    for (const layout of [single, pair, pure.hexAvatarLayout(rx, ry, 3), pure.hexAvatarLayout(rx, ry, 4)]) {
+      assert.ok(layout.ratio <= 0.8, `layout ratio ${layout.ratio} exceeds 0.8`)
+      for (const position of layout.positions) assert.ok(inside(rx, ry, position, layout.size / 2), `avatar at ${JSON.stringify(position)} pokes out of ${rx}x${ry}`)
+      for (let a = 0; a < layout.positions.length; a += 1) for (let b = a + 1; b < layout.positions.length; b += 1) {
+        const first = layout.positions[a]; const second = layout.positions[b]
+        assert.ok(Math.hypot(first.x - second.x, first.y - second.y) >= layout.size - 0.5, `avatars overlap at ${JSON.stringify([first, second])}`)
+      }
+    }
+  }
+  // 窄高六边形（全屏网格里 ry 较小）也要保证不越界。
+  const narrow = pure.hexAvatarLayout(80, 60, 2)
+  assert.ok(narrow.size > 12 && narrow.ratio >= 0.6)
 })
 
 test('module registers settings, session conversation tab and legacy slots without a DOM', () => {

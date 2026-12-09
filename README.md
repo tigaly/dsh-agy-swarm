@@ -58,6 +58,20 @@ dsh --profile web
 
 成员列表中的 `@date-tests` 是本轮别名。原生 DSH 子会话带有同名标签和唯一后缀，可以从 DSH 自带的子代理列表打开记录、处理审批或继续对话。实际调用的提供商、模型和权限来自当前 DSH 环境。[DSH 子代理界面](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.2.2-rc.5/packages/client/ui-subagent)
 
+## 不用 /swarm：鲸群自动协作
+
+根会话的**模型与推理等级**菜单里，紧跟 DSH 自带的「启用智能体团队协作」多了一行**启用鲸群协作**。开关按会话保存为 `plugin:dsh-agy-swarm/mode` 记录，重开同一个会话仍然有效；新会话默认关闭，fork 出来的会话也默认关闭。
+
+开启后不需要再输入 `/swarm`：在该会话里正常发一条消息，Host 就用这条消息的文本作为目标自动开一轮鲸群，走的仍是 `/swarm <任务>` 的同一条路径（规则匹配、路由校验、协调者引导语完全一致）。因此：
+
+- 已经有进行中的鲸群时不会重复建队；这一轮结束后，下一条消息才会开新一轮。
+- 手动 `/swarm <任务>` 仍然可用，也可以用来在自动建队之外显式指定目标。
+- 关闭开关只停用自动开班，正在进行的鲸群照常运行。
+- 子会话里的消息不会触发自动建队；`/swarm board`、`/swarm status` 等控制词也不会被当成目标。
+- 超过 5 万字符的消息只记一条宿主告警，不会开班；这与 Remote 端点的目标长度上限一致。
+
+自动建队失败（例如匹配到的模型不在该 Provider 目录里）只在宿主日志里告警，不改变会话本身的对话流程。
+
 ## 实现与官方接口
 
 截至 2026-12-07，`@deepseek-ai/dsh` 的 npm `latest` 与 `next` 都指向 `0.2.2-rc.5`，`alpha` 指向 `0.2.3-alpha.4`。清单中的 `engines.dsh` 精确列出这两版。RC 宿主要求 Node ≥24.9.0，Alpha 宿主要求 Node 24.x ≥24.22.3 或 ≥26.13.1。[npm 分发标签](https://registry.npmjs.org/-/package/@deepseek-ai/dsh/dist-tags) · [RC 发布](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5) · [Alpha 发布](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4)

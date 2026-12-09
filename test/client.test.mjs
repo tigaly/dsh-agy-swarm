@@ -64,8 +64,8 @@ test('shipped client parses as JavaScript', () => {
   assert.equal(result.status, 0, result.stderr || result.stdout)
 })
 
-test('Remote descriptors match the eleven Host endpoints and avoid Cordis lifecycle names', () => {
-  const endpoints = ['config', 'saveConfig', 'options', 'models', 'modelInfo', 'start', 'post', 'tell', 'revise', 'removeMember', 'stop']
+test('Remote descriptors match the twelve Host endpoints and avoid Cordis lifecycle names', () => {
+  const endpoints = ['config', 'saveConfig', 'options', 'models', 'modelInfo', 'start', 'post', 'tell', 'revise', 'removeMember', 'stop', 'setMode']
   assert.equal(endpoints.includes('remove'), false, 'remove is reserved by the Cordis Service lifecycle')
   const descriptors = pure.descriptorsFor('dsh-agy-swarm', endpoints)
   assert.deepEqual(Array.from(descriptors, item => item.method), endpoints)
@@ -337,7 +337,7 @@ test('module registers settings, session conversation tab and legacy slots witho
   client.apply(ctx)
   assert.equal(dictionaries.length, 1)
   assert.equal(dictionaries[0][0], 'dsh-agy-swarm')
-  assert.equal(registrations.length, 6)
+  assert.equal(registrations.length, 7)
   const bySlot = new Map(registrations.map(item => [item.injected, item.registration.descriptor]))
   assert.equal(bySlot.get('settings.section').id, 'agy-swarm')
   assert.equal(bySlot.get('settings.section').order, 12)
@@ -351,6 +351,11 @@ test('module registers settings, session conversation tab and legacy slots witho
   assert.equal(bySlot.get('conversation.chat.commandview').key, 'swarm')
   assert.equal(bySlot.get('conversation.session.header.actions.subagent.footer').id, 'agy-swarm-live')
   assert.equal(bySlot.get('conversation.session.panel.section').id, 'agy-swarm-panel')
+  const modeSlot = bySlot.get('conversation.input.model.options')
+  assert.equal(modeSlot.id, 'agy-swarm-mode')
+  assert.equal(modeSlot.locale, 'dsh-agy-swarm')
+  assert.equal(typeof modeSlot.inject, 'function')
+  assert.deepEqual(Object.keys(modeSlot.inject('session-1')), ['setAutoMode'])
   assert.ok(registrations.every(item => typeof item.registration.component === 'function'))
 })
 
@@ -386,8 +391,8 @@ test('session and board scopes remount and clear sensitive unsent drafts', async
   const componentEnd = source.indexOf('\nfunction apply(', componentStart)
   assert.ok(componentStart >= 0 && componentEnd > componentStart)
   const snippet = source.slice(componentStart, componentEnd).replace(
-    'return { SettingsPage, SessionPage, LivePanel, CommandView }',
-    'return { SettingsPage, SessionPage, LivePanel, CommandView, StartBoard, Composer, MemberCard, Tabs }',
+    'return { SettingsPage, SessionPage, LivePanel, CommandView, ModeRow }',
+    'return { SettingsPage, SessionPage, LivePanel, CommandView, ModeRow, StartBoard, Composer, MemberCard, Tabs }',
   )
   let hooks = [], cursor = 0, pendingEffects = []
   const depsChanged = (a, b) => !a || !b || a.length !== b.length || a.some((value, index) => !Object.is(value, b[index]))
@@ -506,8 +511,8 @@ function createSettingsHarness(remoteCall) {
   const componentStart = source.indexOf('function createComponents(')
   const componentEnd = source.indexOf('\nfunction apply(', componentStart)
   const snippet = source.slice(componentStart, componentEnd).replace(
-    'return { SettingsPage, SessionPage, LivePanel, CommandView }',
-    'return { SettingsPage, SessionPage, LivePanel, CommandView, TaskTypePicker, TemplatePicker, Field, RouteSelect }',
+    'return { SettingsPage, SessionPage, LivePanel, CommandView, ModeRow }',
+    'return { SettingsPage, SessionPage, LivePanel, CommandView, ModeRow, TaskTypePicker, TemplatePicker, Field, RouteSelect }',
   )
   let hooks = [], cursor = 0, pendingEffects = [], tree, language = 'zh'
   const depsChanged = (a, b) => !a || !b || a.length !== b.length || a.some((value, index) => !Object.is(value, b[index]))

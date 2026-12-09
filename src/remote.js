@@ -3,7 +3,7 @@ import { byName, message, nonblank, note, revise } from './board.js'
 import { LIMITS, copyConfig, normalizeConfig } from './config.js'
 import { configurationOptions } from './options.js'
 
-const endpoints = Object.freeze(['config', 'saveConfig', 'options', 'models', 'modelInfo', 'start', 'post', 'tell', 'revise', 'removeMember', 'stop'])
+const endpoints = Object.freeze(['config', 'saveConfig', 'options', 'models', 'modelInfo', 'start', 'post', 'tell', 'revise', 'removeMember', 'stop', 'setMode'])
 const isPlainObject = value => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
   const proto = Object.getPrototypeOf(value)
@@ -27,11 +27,12 @@ function text(value, field, max) {
 
 /** Cordis-independent endpoint implementation; the thin Service wrapper lives in service.js. */
 export class SwarmRemote {
-  constructor(ctx, rt, getConfig, setConfig) {
+  constructor(ctx, rt, getConfig, setConfig, mode) {
     this.ctx = ctx
     this.rt = rt
     this.getConfig = getConfig
     this.setConfig = setConfig
+    this.mode = mode
   }
 
   root(sessionId) {
@@ -155,6 +156,21 @@ export class SwarmRemote {
     this.rt.close(root, board, { phase: 'stopped', posts: [note('user', [], 'finish', '用户停止了本轮 Whale Pod。')] })
     if (root.status === 'running') root.cancel({ kind: 'user' })
     return snapshot(this.rt.board(root))
+  }
+
+  /**
+   * Save the Session's "swarm on every user message" selection.
+   * Stopping the automation never touches an open board, and a rejected save
+   * keeps the previous selection because nothing was appended.
+   */
+  async setMode(args) {
+    argsOf(args, ['sessionId', 'enabled'])
+    const root = this.root(args.sessionId)
+    if (!this.mode) throw new Error('Whale Pod automation is unavailable in this profile.')
+    if (typeof args.enabled !== 'boolean') throw new TypeError('enabled must be a boolean.')
+    this.mode.save(root.session, args.enabled)
+    await this.ctx.sessions.flush(root.session)
+    return { enabled: this.mode.enabled(root.session) }
   }
 }
 

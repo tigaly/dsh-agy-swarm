@@ -510,11 +510,14 @@ test('real Edge circular node avatars are non-overlapping and inside the node', 
             return { cx: value.left + value.width / 2, cy: value.top + value.height / 2, width: value.width, height: value.height, radius: style.borderRadius, overflow: style.overflow };
           });
           // 主标签现在是成员名（.agy-hex-alias），任务标题降为副行（.agy-hex-title）。
+          const labelElement = node.querySelector('.agy-hex-label');
           const title = node.querySelector('.agy-hex-alias');
-          return { hex, block, circles, titleTop: title ? title.getBoundingClientRect().top : null };
+          return { hex, block, circles, titleTop: title ? title.getBoundingClientRect().top : null,
+            label: labelElement ? { scroll: labelElement.scrollHeight, client: labelElement.clientHeight } : null };
         })`);
         assert.equal(nodes.length, 6);
         for (const node of nodes) {
+          node.__labelFit = node.label;
           const rx = node.hex.width / 2;
           const ry = node.hex.height / 2;
           const centerX = node.hex.left + rx;
@@ -548,6 +551,10 @@ test('real Edge circular node avatars are non-overlapping and inside the node', 
             const distance = Math.hypot(first.cx - second.cx, first.cy - second.cy);
             assert.ok(distance >= first.width / 2 + second.width / 2 - 1, `avatars overlap: ${JSON.stringify({ first, second })}`);
           }
+          // 标签区不得压扁内容：三行 + 进度行的自然高度必须被容器容纳（0.5.5 全屏曾被压到 0.666×）。
+          const fit = await node.__labelFit;
+          assert.ok(fit === null || fit.scroll <= fit.client + 1,
+            `label content is clipped: scrollHeight=${fit?.scroll} clientHeight=${fit?.client}`);
           // 标题与进度文字必须离开节点边线（约 4px 视觉间距）。
           assert.ok(node.titleTop !== null && node.titleTop >= node.hex.bottom + 4, `title text touches the node edge: ${JSON.stringify({ titleTop: node.titleTop, hex: node.hex })}`);
           assert.ok(node.circles.length >= 1 && node.circles[0].width >= 55, `avatar rendered only ${node.circles[0]?.width}px wide in a ${node.hex.width}px node`);

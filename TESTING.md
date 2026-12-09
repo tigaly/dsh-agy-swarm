@@ -66,4 +66,33 @@ npm ci --ignore-scripts
 npm test
 ```
 
+### 会话面板与关系图的真实浏览器回归
+
+下面这组用例启动真实 Edge（headless + CDP），直接对渲染后的会话面板发滚轮事件、测量页签位置、全屏容器尺寸和六边形头像比例，不使用任何 mock 浏览器。React UMD 从仓库 `node_modules`、DSH profile 或 `N:\pi-tmp\swarm-preview-deps` 自动探测。
+
+```sh
+SWARM_PREVIEW_BROWSER_TEST=1 node --test test/visual/preview-harness.test.mjs
+```
+
+当前 17 项全绿，其中与本次面板修复直接相关的是：
+
+| 用例 | 断言 |
+| --- | --- |
+| `real Edge mouse wheel scrolls the board, keeps tabs pinned and never snaps back` | 用 `Input.dispatchMouseEvent(mouseWheel)` 真发滚轮：`scrollTop` 必须变化；滚动后 `.agy-session-toolbar` 的 `getBoundingClientRect().top` 仍为 `0`；轮上滚后新消息到达，`scrollTop` 偏移 ≤8px（不被弹回底部）并出现未读徽标 |
+| `real Edge fullscreen graph fills the viewport and restores the card` | 全屏卡片尺寸与 `innerWidth/innerHeight` 差 ≤1px；画布与 `svg` 撑满画布；六边形网格横向 >=75% 画布且无节点越界；退出后按钮状态恢复；再用 CSS 覆盖层 + Esc 复验同一行为 |
+| `real Edge hexagon avatars cover about 70% of the node without covering labels` | 800px 与 375px 两档：头像块高度 / 六边形高度 ∈ [0.6, 0.8]；头像块不越出六边形；标题/进度文本位于六边形下方；单个头像宽度 >= 60px |
+| `real Edge compact honeycomb has finite replay time and non-overlapping nodes` | 375px 下六边形之间不重叠、回放时间不为 `NaN` |
+
+出图自检（写入 `.artifacts/ux/`，不进入版本库）：
+
+```sh
+node tools/preview/preview.mjs --page messages --width 375 --out .artifacts/ux/messages-375x800.png
+node tools/preview/preview.mjs --page messages --width 800  --out .artifacts/ux/messages-800x800.png
+node tools/preview/preview.mjs --page messages --width 1200 --out .artifacts/ux/messages-1200x800.png
+node tools/preview/preview.mjs --page graph    --width 1200 --out .artifacts/ux/graph-1200x800.png
+node tools/preview/preview.mjs --page messages --scroll top --width 800 --out .artifacts/ux/messages-800x800-top.png
+```
+
+`--scroll top` 的截图用于确认「滚到最上面后页签仍在视口顶部」，`--scroll bottom` 用于确认底部同样常驻。全屏前后各一张需要交互，用 `capturePreview` 的 `probe`（`evaluate` / `wheel` / `input`）在脚本里点击 `[aria-label="全屏"]` 之后截图。
+
 需要重新生成投递包时，在源码目录运行 `npm pack --ignore-scripts`。`package.json` 已列出宿主代码、Web 入口、测试和两份说明。

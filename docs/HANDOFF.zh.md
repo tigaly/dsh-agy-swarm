@@ -1,6 +1,6 @@
 # Whale Pod 交接与发布 SOP
 
-> 交接基线：`dsh-agy-swarm` **0.6.4**，`master@d75e31a`（0.6.4 与 0.6.3 运行时完全相同，仅文档变更）
+> 文档发布基线：`dsh-agy-swarm` **0.6.4**，`master@d75e31a`（0.6.4 与 0.6.3 运行时完全相同，仅文档变更）
 >
 > 源码：`D:\pi\dsh-agy-swarm`
 >
@@ -13,11 +13,11 @@
 | 项 | 当前事实 | 接手后先做什么 |
 | --- | --- | --- |
 | 版本 | `package.json` 为 0.6.4（运行时与 0.6.3 相同，仅文档变更）。 | 若内容变化，先决定是修补文档重打包，还是 bump 新版本；不要发布“同版本不同字节”却不给 hash。 |
-| Git | HEAD 与 `origin/master` 均为 `d75e31a`；`v0.6.3`=8ded2f5、`v0.6.4`=d75e31a 两个 tag 均存在。 | `git status --short --branch`，再核对 `git rev-parse HEAD` 与 `git ls-remote --tags origin v0.6.3`。 |
-| GitHub Release | `v0.6.3` tag 与 Release 已创建，资产为 `dist/dsh-agy-swarm-0.6.3.tgz`（594,533 B）；创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 改动源码后不要复用同名 tag/资产：重新打包并 bump 版本，再 `gh release view v0.6.3` 复核现状。 |
-| 本地包 | `dist/dsh-agy-swarm-0.6.3.tgz`（SHA-256 `3efa0c54…f778d8`）已被 manifest 与 Confluence 引用；`dist/` 被 gitignore。**文档改动后需重新打包并重新发布**，否则包内 README 落后于仓库。 | 改完文档先 `tools/install-local.sh` 重打包，再同步 Confluence 附件，保证三处字节一致。 |
-| Confluence | 交接记录指定页面 **461473105**，基线 **v5**：`http://conf.cmss.com/pages/viewpage.action?pageId=461473105`。 | 发布前 `get` 回读当前版本和正文；v5 只是交接基线，后续 update 不要写死版本号。 |
-| Desktop profile | `tools/install-local.sh` 把 profile manifest 的 `dsh-agy-swarm` 依赖钉到 `file:<绝对路径>\dist\<tgz>`，防止重启后旧包覆盖新安装。**每次安装后必须重跑 `pnpm install --lockfile-only`**，否则 `pnpm-lock.yaml` 会停在旧版本（本次就发生过：manifest 0.6.3 / lock 0.3.1）。 | 检查 `$DSH_HOME/profiles/<profile>/package.json` 的 spec 是否指向本次包，而不只看 `node_modules/`。 |
+| Git | 文档发布提交 `d75e31a` 已推到 `origin/master`，远端 tag `v0.6.4` 指向它；`v0.6.3`=8ded2f5。本地可能另有后续交接修正，不能仅凭本文判断工作树状态。 | `git status --short --branch`，再核对 `git rev-parse HEAD origin/master` 与 `git ls-remote --tags origin v0.6.3 v0.6.4`。 |
+| GitHub Release | 2026-12-10 通过 GitHub API 回读：`v0.6.4` Release 已发布，资产 `dsh-agy-swarm-0.6.4.tgz` 为 595,247 B，公布 SHA-256 与本地文件同为 `dc8145bb…a84273cd`。创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 改动后不要复用同名 tag/资产：重新打包并 bump 版本，再 `gh release view v0.6.4` 复核现状。 |
+| 本地包 | 当前 `dist/dsh-agy-swarm-0.6.4.tgz` 的 SHA-256 为 `dc8145bb…a84273cd`，desktop manifest 指向它；`dist/` 被 gitignore。**后续文档改动需重新打包并发布新版本**，否则包内 README 落后于仓库。 | 改完文档先 `tools/install-local.sh` 重打包，再同步 Release 与 Confluence 附件，保证各处字节一致。 |
+| Confluence | 交接记录指定页面 **461473105**，旧记录基线 **v5**：`http://conf.cmss.com/pages/viewpage.action?pageId=461473105`。本轮未回读该页当前版本或附件是否已升到 0.6.4。 | 发布前 `get` 回读当前版本、正文和附件；v5 只是旧交接基线，后续 update 不要写死版本号。 |
+| Desktop profile | 2026-12-10 06:51 复核：desktop `package.json` 与 `pnpm-lock.yaml` 均已指向 **0.6.4**；此前 manifest/lock 不一致已消失。`tools/install-local.sh` 会改写 manifest 的 `file:` spec，但不会自动同步 lockfile。 | 同时核对 `$DSH_HOME/profiles/<profile>/package.json`、lockfile 与 `node_modules/`；以后安装后在 profile 目录用包管理器同步 lockfile，不能只替换安装目录。 |
 | 用户验收 | 自动化通过不等于真机观感已经验收。 | 明天白天优先让用户看设置页、讨论板、成员页和关系图的实际效果。 |
 
 本仓库没有自动 `npm publish` 流程。当前发布路径是：源码检查 → 本地 tgz → profile 真机验收 → GitHub Release 资产 → Confluence 正文与附件 → 回读验收。
@@ -69,10 +69,11 @@ npm pack --dry-run --ignore-scripts --json
 脚本会备份旧 `node_modules/dsh-agy-swarm`，但**不会备份 profile `package.json`**，却会改写其中的依赖 spec。先自行备份 manifest，否则只恢复旧目录还不够，下一次 Host 启动仍可能按新 `file:` spec 再装回来。
 
 ```bash
-# 默认 desktop；web 用 PROFILE=web
+# 默认 desktop；web 用 PROFILE=web。版本仅是当前示例，发布后不要复用。
 PROFILE=desktop
+VERSION=0.6.4
 cp "$DSH_HOME/profiles/$PROFILE/package.json" \
-   "$DSH_HOME/profiles/$PROFILE/package.json.before-agy-swarm-0.6.3"
+   "$DSH_HOME/profiles/$PROFILE/package.json.before-agy-swarm-$VERSION"
 
 ./tools/install-local.sh
 # 或：PROFILE=web ./tools/install-local.sh
@@ -190,7 +191,26 @@ node "$scripts\shot.mjs" --ids 461473105 --out-dir N:\conf-auth\shots
 4. **恢复可能重投同帖号。** 对端接受与 cursor 提交之间存在崩溃窗口；按帖号去重并核查实际文件副作用。
 5. **关键词不是语义理解。** 多规则会并集派队，无排除词/优先级/命中即停；无命中时还要等协调者实际分派。
 6. **头像权利链需保管。** 当前记录是用户转述的私下授权，仓库没有独立授权文件；公开再分发前应确认授权证据。
-7. **清理尚未执行。** 废弃文档、旧 dist、`.artifacts/`、worktree 与 `N:` 临时产物必须等只读清单和用户确认后按项处理，本轮未删除任何文件。
+7. **清理尚未执行。** 废弃文档、旧 dist、`.artifacts/`、worktree 与 `N:` 临时产物必须等只读清单和用户确认后按项处理，本轮未删除任何文件。完整旧盘点在 `.artifacts/docs-inventory.md`；它自身是被忽略的待归档证据，且其中“lockfile 仍引用 0.3.1/0.6.3”的版本事实已过时，以第 1 节的实时复核为准。
+
+### 8.1 待用户逐项判断的清理清单（2026-12-10 刷新）
+
+以下都是**候选，不是已获授权的删除动作**。不要在仓库运行 `git clean -xdf`，也不要把整个 `docs/`、`dist/`、`.artifacts/` 或 `N:\pi-tmp` 当作垃圾目录。
+
+| 编号 | 对象 | 建议与用户需要决定的事 |
+| --- | --- | --- |
+| C1 | 历史文档：`docs/team-config-audit-zh.md`、`whale-pod-ui-zh.md`、`ui-parity-zh.md`，以及 `preview.md` 的旧实测段 | **归档而非直接删。** 选择留原位加历史横幅，或移到 `docs/history/` 并修链接；`avatars-zh.md` 的授权链和 `preview.md` 的现行操作说明必须保留。 |
+| C2 | `.artifacts/r4`、`r41`、`r50`、`r52`–`r58`、`r60`–`r73`：24 个旧截图目录、约 42 个文件 | 可优先批准删除，先保留仍需的回归对照；不要顺带删当前 `.artifacts/preview/`、debugger 三份日志和 `docs-inventory.md`。 |
+| C3 | 8 个 clean 且 HEAD 已入 master 的 D 盘 worktree：`wt-art`、`wt-art2`、`wt-polish`、`wt-team`、`wt-ui2`、`wt-ui5`、`wt-ux`、`wt-verify` | 确认无会话占用后用 `git worktree` 流程移除；已合并的本地分支是否另删是独立决定。 |
+| C4 | 4 个 dirty worktree：`wt-audit`（4 路径）、`wt-preview`（6）、`wt-team2`（5）、`wt-ui`（2） | **当前不删。** 先导出补丁并逐项评审未提交差异，再由用户决定合并、归档或放弃；分支已合并不代表未提交内容无价值。 |
+| C5 | 10 个 clean N 盘临时 worktree：`N:\pi-tmp\verify-053`、`verify-055b`、`verify-polish2`；`N:\tmp\verify-060/061/062`；`N:\verify-wt`、`verify-wt-055/056/057` | 先归档 `N:\verify-*.md` 与必要探针/截图，确认无活动验证，再按 worktree 流程移除。 |
+| C6 | 可再生浏览器/视觉临时产物：`agy-swarm-edge`（约 448 MiB）、`edge-agy-*`（约 193 MiB）、13 个随机 `swarm-preview-*`（约 87 MiB）、`agy-visual`（约 36 MiB）及旧 DOM/log/PNG | 删除当刻先查 Edge/CDP 进程，按明确路径分批处理；**`N:\pi-tmp\swarm-preview-deps`（约 5 MiB）是预览依赖自动探测来源，保留。** |
+| C7 | 16 个旧 tgz：根目录 0.1.0；N 盘 0.2.0/0.2.1；dist 的 0.3.1、0.4.1/0.4.2、0.5.0–0.5.7、0.6.0/0.6.1 | 先确认 GitHub/Confluence 是否有 durable archive、核对文件名/hash 及所有 profile 引用，再删本地副本。保留当前 0.6.4、外部附件核对前的 0.6.3，以及用户真机验收前的 0.6.2 回滚包。 |
+| C8 | 验证证据与备份：`N:\verify-probes`、关键 PNG/JSON/diff/patch、`.artifacts/docs-inventory.md`、`agy-swarm-backup`、choice-ui 备份、`installed-pre-020`、`agy-upstream-040` | 先选 durable 归档位置和回滚保留窗口，再清理本地过程副本；不能把“Git 有源码历史”当成 tgz/截图已有归档。 |
+| C9 | `N:\art-ref`、`N:\art2` 头像源素材与授权相关材料 | 由维护者选择**私有合规归档**；不作为普通垃圾，也不直接放进公开附件。公开再分发前仍需确认授权证据。 |
+| C10 | 临时 probe / ASAR / test 脚本和 merge-check 输出 | 若仍是唯一复现入口，先收编到正式工具或归档；确认已由正式工具与文档取代后才删除。 |
+
+清理范围只覆盖已点名且明确关联本项目的条目；其他项目、npm/pnpm 缓存、认证目录和系统目录均未获审计或删除授权。
 
 ## 9. README / TESTING 事实修正记录
 

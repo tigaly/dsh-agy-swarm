@@ -363,8 +363,12 @@ test('hexagon avatar layout keeps avatars circular, separate and inside the node
     }
   }
   // 窄高六边形（全屏网格里 ry 较小）也要保证不越界。
+  // 注意：rx/ry=1.33 这种偏窄的六边形里，两个圆并排受斜边限制，物理上限约短边的 0.59，
+  // 所以这里断言的是「不越界 + 不重叠 + 尺寸可用」，而不是硬套标准六边形的 0.6。
   const narrow = pure.hexAvatarLayout(80, 60, 2)
-  assert.ok(narrow.size > 12 && narrow.ratio >= 0.6)
+  assert.ok(narrow.size > 12 && narrow.ratio >= 0.5, `narrow ratio ${narrow.ratio}`)
+  for (const position of narrow.positions) assert.ok(inside(80, 60, position, narrow.size / 2), 'narrow avatar pokes out')
+  assert.ok(Math.hypot(narrow.positions[0].x - narrow.positions[1].x, narrow.positions[0].y - narrow.positions[1].y) >= narrow.size - 0.5)
 })
 
 test('module registers settings, session conversation tab and legacy slots without a DOM', () => {

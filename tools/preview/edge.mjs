@@ -231,6 +231,12 @@ export async function capturePreview({
       await probe({
         evaluate: (expression, awaitPromise = false) => evaluate(cdp, sessionId, expression, awaitPromise),
         waitUntil: (expression, timeout = 5000, description = 'preview probe') => waitUntil(cdp, sessionId, expression, timeout, description),
+        input: (method, params = {}) => cdp.send(method, params, sessionId),
+        wheel: async ({ x, y, deltaY = 0, deltaX = 0 }) => {
+          await cdp.send('Input.dispatchMouseEvent', {
+            type: 'mouseWheel', x, y, deltaX, deltaY, modifiers: 0, pointerType: 'mouse', button: 'none', clickCount: 0,
+          }, sessionId);
+        },
       });
     }
 

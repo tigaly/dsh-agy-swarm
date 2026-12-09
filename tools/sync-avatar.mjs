@@ -34,33 +34,48 @@ function parseArgs(argv) {
   return options;
 }
 
-/** 取 lib/avatar.js 里 export 之前的全部源码，就是需要内嵌的那份实现。 */
+/** 统一换行到 LF：区块以 LF 为规范形式，具体写回什么行尾由目标文件决定。 */
+function toLf(text) {
+  return text.replace(/\r\n/g, '\n');
+}
+
+/** 目标文件用的行尾。只要出现过 CRLF 就按 CRLF 写，避免把混合行尾写进仓库。 */
+export function detectEol(text) {
+  return text.includes('\r\n') ? '\r\n' : '\n';
+}
+
+/** 把以 LF 写成的文本套成目标行尾。 */
+function toEol(text, eol) {
+  return eol === '\n' ? text : text.replace(/\n/g, eol);
+}
+
+/** 取 lib/avatar.js 里 export 之前的全部源码，就是需要内嵌的那份实现（换行已归一为 LF）。 */
 export function pureBlockOf(source) {
   const exportIndex = source.lastIndexOf('export {');
   if (exportIndex < 0) throw new Error('lib/avatar.js 里找不到 `export {`，无法确定内嵌区块的结尾。');
-  const block = source.slice(0, exportIndex).replace(/\s+$/, '');
+  const block = toLf(source.slice(0, exportIndex)).replace(/\s+$/, '');
   for (const needle of ['const AVATAR_VARIANTS', 'function avatarSeedOf', 'function avatarSvg']) {
     if (!block.includes(needle)) throw new Error(`lib/avatar.js 的区块缺少 ${needle}，拒绝同步。`);
   }
   return block;
 }
 
+/**
+ * 把区块拼进 client.js 的两个标记之间。
+ *
+ * 行尾必须跟着目标文件走：干净检出（core.autocrlf=true）的 client.js 是整篇 CRLF，
+ * 如果这里用裸 \n 拼接，写出来的就是「CRLF 文件里夹一段 LF」，下一次逐字节比较必然判不一致
+ * （见 verifier #19：fresh worktree 上退出码永远是 1）。所以先探测目标 EOL，区块也换成同一套行尾。
+ */
 export function spliceBlock(clientSource, block) {
   const startIndex = clientSource.indexOf(START);
   const endIndex = clientSource.indexOf(END);
   if (startIndex < 0 || endIndex < 0) throw new Error(`client.js 里找不到 ${START} / ${END} 标记。`);
   if (endIndex < startIndex) throw new Error('client.js 的标记顺序反了。');
-  // 统一用 LF 写入：提交进 git 的 blob 就是 LF，这样在 CRLF 检出（core.autocrlf=true）上
-  // 写回也不会产生整块换行差异。比较时两侧都归一化，避免换行把门禁判红。
-  const normalized = block.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const eol = detectEol(clientSource);
   const head = clientSource.slice(0, startIndex + START.length);
   const tail = clientSource.slice(endIndex);
-  return `${head}\n${normalized}\n${tail}`;
-}
-
-/** 比较时忽略换行差异：CRLF 检出与 LF 提交内容应当视为一致。 */
-export function sameContent(left, right) {
-  return left.replace(/\r\n/g, '\n').replace(/\r/g, '\n') === right.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  return `${head}${eol}${toEol(toLf(block), eol)}${eol}${tail}`;
 }
 
 export async function syncAvatar({ write = false, file, source } = {}) {
@@ -72,7 +87,7 @@ export async function syncAvatar({ write = false, file, source } = {}) {
   ]);
   const block = pureBlockOf(sourceText);
   const next = spliceBlock(clientText, block);
-  const changed = !sameContent(next, clientText);
+  const changed = next !== clientText;
   if (changed && write) {
     await writeFile(clientPath, next, 'utf8');
   }

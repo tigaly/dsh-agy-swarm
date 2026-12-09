@@ -164,6 +164,8 @@ test('节点主标签与验收行只用主题 token 上色，且不使用字面�
     assert.doesNotMatch(block, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i, `${name} 不得写死色值`);
     assert.match(block, /color:var\(--dsw-alias-label-[a-z-]+\)/, `${name} 必须用 label token`);
   }
-  // 节点底色也是 token：标签/验收行与底色的对比度随主题整体切换，不能只给文字写死颜色。
-  assert.match(rule('.agy-hex-shape'), /fill:var\(--dsw-alias-bg-module-platform\)/, '节点底色必须是主题 token');
+  // 0.6.2 起节点不再画外框（头像本身就是圆的）：形状层必须透明，页面不能靠写死底色撑观感。
+  const shape = rule('.agy-hex-shape');
+  assert.match(shape, /fill:none/, '节点形状层必须透明（不再画外框）');
+  assert.doesNotMatch(shape, /stroke:(?!none)/, '节点形状层不得再画描边');
 });

@@ -509,7 +509,8 @@ test('real Edge hexagon avatars are circular, non-overlapping and inside the nod
             const style = getComputedStyle(element);
             return { cx: value.left + value.width / 2, cy: value.top + value.height / 2, width: value.width, height: value.height, radius: style.borderRadius, overflow: style.overflow };
           });
-          const title = node.querySelector('.agy-hex-title');
+          // 主标签现在是成员名（.agy-hex-alias），任务标题降为副行（.agy-hex-title）。
+          const title = node.querySelector('.agy-hex-alias');
           return { hex, block, circles, titleTop: title ? title.getBoundingClientRect().top : null };
         })`);
         assert.equal(nodes.length, 6);

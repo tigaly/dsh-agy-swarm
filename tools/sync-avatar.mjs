@@ -50,9 +50,17 @@ export function spliceBlock(clientSource, block) {
   const endIndex = clientSource.indexOf(END);
   if (startIndex < 0 || endIndex < 0) throw new Error(`client.js 里找不到 ${START} / ${END} 标记。`);
   if (endIndex < startIndex) throw new Error('client.js 的标记顺序反了。');
+  // 统一用 LF 写入：提交进 git 的 blob 就是 LF，这样在 CRLF 检出（core.autocrlf=true）上
+  // 写回也不会产生整块换行差异。比较时两侧都归一化，避免换行把门禁判红。
+  const normalized = block.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const head = clientSource.slice(0, startIndex + START.length);
   const tail = clientSource.slice(endIndex);
-  return `${head}\n${block}\n${tail}`;
+  return `${head}\n${normalized}\n${tail}`;
+}
+
+/** 比较时忽略换行差异：CRLF 检出与 LF 提交内容应当视为一致。 */
+export function sameContent(left, right) {
+  return left.replace(/\r\n/g, '\n').replace(/\r/g, '\n') === right.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 }
 
 export async function syncAvatar({ write = false, file, source } = {}) {
@@ -64,7 +72,7 @@ export async function syncAvatar({ write = false, file, source } = {}) {
   ]);
   const block = pureBlockOf(sourceText);
   const next = spliceBlock(clientText, block);
-  const changed = next !== clientText;
+  const changed = !sameContent(next, clientText);
   if (changed && write) {
     await writeFile(clientPath, next, 'utf8');
   }

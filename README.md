@@ -7,7 +7,7 @@
 使用已配置模型、可以正常对话的 DSH Web profile。将发布包复制到目标机器，在包所在目录执行下列命令，然后重新打开对应的 DSH 会话。插件和浏览器入口均随包提供，安装阶段无需编译。[DSH 插件打包与安装](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/docs/user/develop/basic/publish.zh.md)
 
 ```sh
-dsh plugin --profile web add ./dsh-agy-swarm-0.4.0.tgz
+dsh plugin --profile web add ./dsh-agy-swarm-0.4.1.tgz
 dsh --profile web --dump-config
 dsh --profile web
 ```
@@ -107,6 +107,12 @@ Web 端为 RC 注册子代理列表底部插槽，为 Alpha 注册会话面板�
 开发交付以两个发布标签的公开接口为基准。模型调用、宿主加载、界面和重启恢复由目标机器验收。自动化用例和需要真实提供商的验收步骤均随包提供。[异机验收说明](TESTING.md)
 
 消息板与 DSH 收件箱分别持久化。如果进程在收件箱接受消息之后、游标落盘之前异常退出，恢复时可能再次投递同一帖。重放保留原帖号，验证者签收的是该帖号对应的交付版本。DSH 在恢复的子会话结束时也可能发送原生结束通知，验收记录以消息板上的具名结论为准。
+
+## 0.4.1 变更
+
+- 关系图六边形改圆形头像：单人占内切空间 70%，两人横向并排零重叠，三人以上网格；文字与六边形底边留 8px。
+- 头像同步工具跟随目标文件行尾：干净 CRLF 检出上不再误报；`--write` 后 `git diff` 干净。
+- 新增 8 项头像同步回归测试（CRLF/LF 双检出）。
 
 ## 0.4.0 变更
 

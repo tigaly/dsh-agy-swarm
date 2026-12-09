@@ -8,7 +8,7 @@
 
 ```sh
 dsh --profile swarm-acceptance --from-default-profile web --dump-config
-dsh plugin --profile swarm-acceptance add ./dsh-agy-swarm-0.2.0.tgz
+dsh plugin --profile swarm-acceptance add ./dsh-agy-swarm-0.6.3.tgz
 dsh --profile swarm-acceptance --dump-config
 dsh --profile swarm-acceptance
 ```
@@ -24,7 +24,7 @@ dsh --profile swarm-acceptance
 5. 分别模拟 Provider 总目录、单 Provider 模型目录和 modelInfo 请求失败。Provider 总目录失败时仍应显示任务、模板、已有规则及高级字段，并提供局部重试；含已下线 Provider/模型或旧 reasoningEffort 的配置必须原样显示为不可用/未验证，保存其他无关修改不得删除旧值。目录恢复后重试应重新出现真实可选项，不显示假模型。
 6. 在有未保存修改时切换 zh/en，确认所有新文案和 Host 下发的任务/角色/模板 label、description 同步切换，但草稿不被重载或覆盖。仅用键盘完成类型多选、模板选择、角色添加、模型选择、详情展开和保存，检查 `aria-invalid` / `aria-describedby`、错误焦点和焦点可见性。分别在 320px、375px 和 ≤680px 宽度检查任务/模板单列、长英文换行及无横向溢出。
 7. 在一个新会话输入 `/swarm <专用关键词>`。对话里应显示命中规则并已自动建队；会话上方应出现「对话｜轨迹｜鲸群」，且「鲸群」显示该规则配置的 worker、独立验证者、目标、任务简报和初始通信。
-8. 等 worker 交付后，在「通信」「成员」「关系图」之间切换，按成员和关键词筛选并打开原帖。用页面发送一条公开消息和一条定向消息，确认它们进入正确的会话/消息板；修改简报或移除成员前先确认影响。
+8. 等 worker 交付后，在「讨论板」「成员」「关系图」之间切换，按成员和关键词筛选并打开原帖。用页面发送一条公开消息和一条定向消息，确认它们进入正确的会话/消息板；修改简报或移除成员前先确认影响。
 9. 打开另一个主会话，确认看不到第一条会话的 board 和未发送草稿。重新打开原主会话，确认历史通信与验收状态恢复。
 
 ### 旧数据兼容
@@ -59,22 +59,24 @@ dsh --profile swarm-acceptance
 
 ## 可单独运行的回归用例
 
-从源码目录运行以下命令。`npm ci` 使用源码中的锁文件；如果只拿到发布包，解包后使用 `npm install --ignore-scripts` 安装开发依赖。此组用例使用内存会话和受控的子代理接口，覆盖编号、过期复核、返工、重放、容量、提及、暂停和停滞监控。真实 DSH 对话和 Web 界面由上面的步骤覆盖。
+从**源码仓库**运行以下命令；0.6.3 发布 tgz 不含 `test/` 和 `tools/`，不能只解包发布包来跑源码回归。`npm ci` 使用源码中的锁文件。此组用例使用内存会话和受控的子代理接口，覆盖编号、过期复核、返工、重放、容量、提及、暂停和停滞监控。真实 DSH 对话和 Web 界面由上面的步骤覆盖。
 
 ```sh
 npm ci --ignore-scripts
 npm test
 ```
 
+2026-12-10 在 0.6.3 基线 `8ded2f5`、Node `v24.22.3` 实跑：`tests 121 / pass 107 / fail 0 / skipped 14`。这 14 项是未设置 `SWARM_PREVIEW_BROWSER_TEST=1` 时跳过的真实 Edge 场景，不应写成 121 项全部执行或通过。
+
 ### 会话面板与关系图的真实浏览器回归
 
-下面这组用例启动真实 Edge（headless + CDP），直接对渲染后的会话面板发滚轮事件、测量页签位置、全屏容器尺寸和圆形节点/圆内头像比例，不使用任何 mock 浏览器。React UMD 从仓库 `node_modules`、DSH profile 或 `N:\pi-tmp\swarm-preview-deps` 自动探测。
+下面这个测试文件含 4 项静态契约检查和 14 项真实 Edge（headless + CDP）场景。真实浏览器部分直接对渲染后的会话面板发滚轮事件、测量页签位置、全屏容器尺寸和圆形节点/圆内头像比例，不使用 mock 浏览器。React UMD 从仓库 `node_modules`、DSH profile 或 `N:\pi-tmp\swarm-preview-deps` 自动探测。
 
 ```sh
 SWARM_PREVIEW_BROWSER_TEST=1 node --test test/visual/preview-harness.test.mjs
 ```
 
-当前 18 项全绿，其中与面板/关系图修复直接相关的是：
+2026-12-10 在同一基线实跑上述命令：18/18 通过（4 项静态检查 + 14 项真实 Edge），失败 0、跳过 0。其中与面板/关系图修复直接相关的是：
 
 | 用例 | 断言 |
 | --- | --- |
@@ -118,7 +120,7 @@ node tools/preview/preview.mjs --page messages --scroll top --width 800 --out .a
 
 `--scroll top` 的截图用于确认「滚到最上面后页签仍在视口顶部」，`--scroll bottom` 用于确认底部同样常驻。全屏前后各一张需要交互，用 `capturePreview` 的 `probe`（`evaluate` / `wheel` / `input`）在脚本里点击 `[aria-label="全屏"]` 之后截图。
 
-需要重新生成投递包时，在源码目录运行 `npm pack --ignore-scripts`。`package.json` 已列出宿主代码、Web 入口、测试和两份说明。
+需要重新生成投递包时，在源码目录运行 `npm pack --ignore-scripts`。0.6.3 的 `package.json files[]` 包含宿主代码、Web 入口、头像资产、`README.md` 和 `TESTING.md`；不包含 `docs/`、`test/` 或 `tools/`。因此不要在发布包内的说明中引用只能在包外运行的测试命令，源码回归请先 clone 仓库。
 
 ## 已知测试边界
 

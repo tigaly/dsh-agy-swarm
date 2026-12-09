@@ -7,7 +7,7 @@
 使用已配置模型、可以正常对话的 DSH Web profile。将发布包复制到目标机器，在包所在目录执行下列命令，然后重新打开对应的 DSH 会话。插件和浏览器入口均随包提供，安装阶段无需编译。[DSH 插件打包与安装](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/docs/user/develop/basic/publish.zh.md)
 
 ```sh
-dsh plugin --profile web add ./dsh-agy-swarm-0.4.1.tgz
+dsh plugin --profile web add ./dsh-agy-swarm-0.6.3.tgz
 dsh --profile web --dump-config
 dsh --profile web
 ```
@@ -25,11 +25,13 @@ dsh --profile web
 - **真实模型目录**：Provider、模型、推理强度均来自 Host `llm` 服务，模型随 Provider 联动，推理强度随所选模型的 capability 更新，并保留「模型默认」。「应用到全部成员」是显式批量操作；成员路由不一致时显示多个值并等待重新选择，不会把首个成员的旧值静默套给全组。Provider 目录失败时仍显示任务、模板、已有规则和高级字段，可局部重试并保存无关修改；已保存但目录不存在的旧路由作为不可用当前值原样保留。
 - **高级自定义**：规则的名称、匹配方式、自定义关键词，以及成员别名、完整职责、通信组、工作目录都收纳在详情区域。模型与推理强度在真正建队前仍由 DSH 校验。
 - **保存与恢复**：保存前执行字段级校验，错误摘要可定位并自动展开对应详情。保存以请求时的快照为准；保存期间继续编辑的内容不会被旧响应覆盖。切换 zh/en 只重新本地化静态目录，不重新加载或覆盖脏草稿。切换设置栏目或关闭再打开时，模块级存储会恢复未保存的配置并显示提示，异步 config/options 响应不会覆盖它。脏草稿重置需要确认，页面卸载前会提示未保存修改；重置或完整成功保存会清除待恢复草稿。
-- **可访问性与窄屏**：任务、模板、角色和路由均可键盘操作，表单错误关联 `aria-invalid` / `aria-describedby`；任务和模板在 ≤680px 改为单列，长英文在 320/375px 下换行。每批最多四名 worker 共用一名独立验证者；验证者默认继承被验证 worker 的路由。
+- **可访问性与窄屏**：任务、模板、角色和路由均可键盘操作，表单错误关联 `aria-invalid` / `aria-describedby`；任务和模板在 ≤680px 改为单列，长英文在 320/375px 下换行。每批最多四名 worker 共用一名独立验证者；未显式指定验证者路由时，验证者继承协调者路由，而不是继承某个 worker 的路由。
 
 ### 旧配置迁移
 
 旧版 `rules[].keywords` 和 `rules[].workers[]` 可直接读取，自动匹配仍只依据关键词和 workers，不依赖 UI 元数据。新版会持久化可选的 `rules[].taskTypes: string[]` 与 `rules[].workers[].role: string`，用于恢复选择状态；旧配置缺少这些字段时，页面按关键词和别名只读推断显示。保存后保留显式选择及自定义关键词，不要求手工迁移。
+
+匹配是大小写不敏感的字面量子串匹配：`any` 命中任一词，`all` 要求全部词命中；多条规则命中时按顺序合并全部 worker，不支持排除词、正则、优先级或“命中后停止”。`taskTypes` 和 `role` 只恢复设置页选择，不参与运行时匹配。无命中或关闭自动组队时，只先建立协调者与监控者，再由协调者规划分工；“Whale Pod 已启动”本身不代表已经创建 worker。
 
 ## 会话里的鲸群详情
 
@@ -72,6 +74,12 @@ dsh --profile web
 
 自动建队失败（例如匹配到的模型不在该 Provider 目录里）只在宿主日志里告警，不改变会话本身的对话流程。
 
+## 开发文档
+
+- [架构设计](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/ARCHITECTURE.zh.md)：Host/Client 分层、Session 投影、投递与验收状态机、Remote 契约和图形不变量。
+- [交接与发布 SOP](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/HANDOFF.zh.md)：当前发布位、安装/回滚、GitHub/Confluence 发布、已知坑和未完成项。
+- [异机验收](TESTING.md) · [离线 UI 预览](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/preview.md) · [头像素材说明](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/avatars-zh.md)。
+
 ## 实现与官方接口
 
 截至 2026-12-07，`@deepseek-ai/dsh` 的 npm `latest` 与 `next` 都指向 `0.2.2-rc.5`，`alpha` 指向 `0.2.3-alpha.4`。清单中的 `engines.dsh` 精确列出这两版。RC 宿主要求 Node ≥24.9.0，Alpha 宿主要求 Node 24.x ≥24.22.3 或 ≥26.13.1。[npm 分发标签](https://registry.npmjs.org/-/package/@deepseek-ai/dsh/dist-tags) · [RC 发布](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5) · [Alpha 发布](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4)
@@ -81,7 +89,7 @@ dsh --profile web
 | 当前会话协调，具名成员独立工作 | `ctx.commands.register` 接入 `/swarm`。`ctx.tools.register` 按调用者角色开放工具。`subagents.startActivation` 选择 `spawn`，传递固定子会话 ID、简报、目录和宿主深度限制。 |
 | 公开通信，按提及唤醒 | 帖子先写入协调者的 Session，再由 `subagents.sendMessage` 投递。正在工作的成员在后续步骤接收，休眠成员沿原子会话恢复。各收件人有独立的已投递游标。 |
 | 验证、返工与收尾 | `swarm_report` 把交付帖发给指定验证者。`swarm_review` 要求提供准确帖号和独立检查证据。`changes` 唤醒原作者，`pass` 通知协调者。复核者不能替其他复核者签收，过期帖号会被拒绝。 |
-| 等待和停滞监控 | `@monitor` 是事件驱动的监控角色。全员空闲且目标仍开放 30 秒时，它向协调者发一次提醒。等待和计时本身不调用模型，同一次停滞不会反复提醒。模型故障会将成员标为暂停，定向新消息或换模可以继续。 |
+| 等待和停滞监控 | `@monitor` 是事件驱动的监控角色。全员空闲且目标仍开放时，它在 `quietMs`（默认 30 秒）后向协调者发一次提醒。等待和计时本身不调用模型，同一次停滞不会反复提醒。模型故障会将成员标为暂停，定向新消息或换模可以继续。 |
 | 共用或隔离工作区 | 默认沿用协调者目录；`swarm_assign` 的 `cwd` 可指定已经存在的工作副本。启用宿主的工作树工具后，`isolated: true` 要求执行者先调用原生 `create_worktree`，插件根据宿主记录公开路径、分支和基准提交。协调者应安排合入目标分支后再验收。工作树保留和归档沿用 DSH 规则。 |
 | 实时看板和历史 | 主会话保存 `plugin:dsh-agy-swarm/change` 记录。`sessionProjections` 将其投影为 `agySwarm`，浏览器订阅投影。重新打开原主会话可以继续工作；普通 fork 获得自己的消息板空间。 |
 
@@ -93,20 +101,21 @@ Web 端为 RC 注册子代理列表底部插槽，为 Alpha 注册会话面板�
 
 ## 头像与美术来源
 
-成员头像由 `lib/avatar.js` 用矢量 path 直接画出来（64×64 viewBox 的平涂 chibi），没有位图、没有外部引用，0 号固定协调者（白金发 + 金冠），1–6 号是蓝/青/粉/黄/绿/紫六种成员变体，退出成员走灰度 + 虚线。
+当前头像由 `lib/avatar.js` 生成自包含 SVG：正常路径使用 11 张 256×256 内联 WebP（DeepSeek 固定为协调者，其余 10 个角色按成员名经 FNV-1a 稳定分配），没有运行时网络请求；位图缺失或显式 `fallback` 时退回矢量 chibi。退出成员使用灰度和虚线。`assets/avatars/` 与内联 base64 由测试逐字节核对，修改 `lib/avatar.js` 后必须运行 `node tools/sync-avatar.mjs --write` 同步到 `lib/client.js`。
 
-设计参考了用户指定的两个仓库，**只借鉴风格规则，没有复制或内嵌任何图像/模型文件**：
+位图素材来自 [chen-006/meow-ai-arena](https://github.com/chen-006/meow-ai-arena) 的 `ctf/renderer/assets/avatars/`。这些图片不在该仓库 MIT 许可范围内；本仓库记录的是用户转述的私下授权，并未附带可独立核验的授权文件，因此素材不随插件代码再次许可。再分发、替换或新增第三方素材前应重新确认权利链，并更新 [头像素材与授权记录](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/avatars-zh.md)。[YJackie-Li/DeepSeek-chan](https://github.com/YJackie-Li/DeepSeek-chan) 的模型与立绘未内嵌到当前插件。
 
-- [chen-006/meow-ai-arena](https://github.com/chen-006/meow-ai-arena)：仓库是 MIT，但 `*/renderer/assets/avatars/` 里的角色图按目录内 `NOTICE.md` 明确**不在 MIT 范围**（形象版权归 B 站作者 ZipZipPipe 等，需原作者同意）。这里只借用了构图与配色规律（头部占比、低明度底 + 高亮主体、平涂单描边）。
-- [YJackie-Li/DeepSeek-chan](https://github.com/YJackie-Li/DeepSeek-chan)：**没有 LICENSE**，README 明确禁止重新分发模型文件，因此只借鉴了「鲸鳍耳双层结构、中央垂发、白蕾丝领、双高光大眼」这类风格特征。
-
-以后若要内嵌第三方素材，必须单文件 ≤64KB、在 `docs/avatars-zh.md` 与本文件注明出处与许可，并确认许可允许再分发。完整调研记录见 [头像设计说明](docs/avatars-zh.md)，对照图用 `node tools/preview/avatar-sheet.mjs` 生成。
+对照图用 `node tools/preview/avatar-sheet.mjs` 生成。头像只是展示资源，不参与模型路由或成员身份鉴权。
 
 ## 交给测试代理
 
 开发交付以两个发布标签的公开接口为基准。模型调用、宿主加载、界面和重启恢复由目标机器验收。自动化用例和需要真实提供商的验收步骤均随包提供。[异机验收说明](TESTING.md)
 
 消息板与 DSH 收件箱分别持久化。如果进程在收件箱接受消息之后、游标落盘之前异常退出，恢复时可能再次投递同一帖。重放保留原帖号，验证者签收的是该帖号对应的交付版本。DSH 在恢复的子会话结束时也可能发送原生结束通知，验收记录以消息板上的具名结论为准。
+
+## 0.6.3 变更
+
+- 修监控者节点预留空任务标题行：监控者只显示角色名与「Monitor」，不再多出一行空白。当前协作图仍保持一圈一人、圆形节点和圆内头像 3px 留白。
 
 ## 0.6.2 变更
 

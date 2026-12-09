@@ -1,0 +1,280 @@
+# Whale Pod 架构设计
+
+> 适用版本：`dsh-agy-swarm` 0.6.3
+>
+> 代码基线：`8ded2f5`（2026-12-10）
+>
+> 本文描述当前实现，不把 0.4.x / 0.5.x 的历史行为当作现状。用户入口见 [README](../README.md)，发布与运维见 [交接文档](HANDOFF.zh.md)。
+
+## 1. 目标与边界
+
+Whale Pod 是 DSH 的 Host + Web Client 插件：当前主会话担任协调者，worker 与 verifier 运行在独立的 DSH 子会话中；消息板写入主会话的 Session 记录，浏览器通过投影读取同一份状态。
+
+核心目标是：
+
+- 具名成员并行工作，公开简报、公开通信和按提及唤醒；
+- 每批最多四名 worker 配一名独立 verifier；
+- 每份交付按准确帖号验收，返工或改简报会使旧验收失效；
+- 主会话重开后恢复消息板、成员状态、路由和投递游标；
+- 支持关键词规则自动建队，也支持协调者用工具手动建队。
+
+本插件**不是**独立服务：没有额外数据库、消息队列或常驻 HTTP 服务。关键词匹配是大小写不敏感的字面量子串匹配，不是语义路由；实际模型调用、权限、并发上限、会话持久化与工作树均由 DSH Host 提供。
+
+## 2. 进程与模块分层
+
+```mermaid
+flowchart LR
+  U[用户 / 协调者模型] --> CMD[/swarm 命令]
+  U --> MODE[模型菜单：启用鲸群协作]
+  WEB[Web 设置页 / 会话页] --> RPC[Remote Client]
+  CMD --> RT[SwarmRuntime]
+  MODE --> AUTO[SwarmAutoStart]
+  AUTO --> RT
+  RPC --> SVC[dsh-agy-swarm Cordis Service]
+  SVC --> REMOTE[SwarmRemote]
+  REMOTE --> RT
+  RT --> BOARD[board.js：状态与协议不变量]
+  RT --> REC[appendPluginRecord]
+  REC --> PROJ[sessionProjections：agySwarm / agySwarmMode]
+  PROJ --> WEB
+  RT --> SPAWN[DSH subagents spawn]
+  SPAWN --> W[worker 子会话]
+  SPAWN --> V[verifier 子会话]
+  W --> TOOLS[swarm_* 工具]
+  V --> TOOLS
+  TOOLS --> RT
+```
+
+### 2.1 Host 模块
+
+| 文件 | 责任 |
+| --- | --- |
+| `index.js` | 组合根；声明 Host 依赖、Config schema、`/swarm` 命令，注册投影、工具、Remote Service 和 Session/Agent 事件观察器。 |
+| `src/board.js` | 纯状态协议：board/member/post schema、投影折叠、建队、提及、交付、验收、改简报、移除和收尾。 |
+| `src/runtime.js` | 有副作用的运行时：开班、路由校验、公开记录、投递、子会话激活、恢复、暂停、换模、工作树和空闲监控。 |
+| `src/config.js` | 配置规范化与限制；把目标文本解析为自动分派结果。 |
+| `src/options.js` | 设置页使用的八类任务、角色目录和六种团队模板。 |
+| `src/tools.js` | 七个 `swarm_*` 工具、角色权限、系统提示和工具 guard。 |
+| `src/auto.js` | 观察已提交的 `user/message`，在开启每消息自动协作的根会话中触发一次开班。 |
+| `src/mode.js` | 每会话自动协作开关及其 `agySwarmMode` 投影。 |
+| `src/remote.js` | 十二个 Remote 端点的参数白名单、根会话鉴权和业务委托。 |
+| `src/service.js` | 行本地 Cordis Service 薄封装；构造时冻结 `typertRemote`。 |
+| `src/typert.js` / `lib/typert.host.js` | Remote 描述符与 JSON codec；两处内容保持一致。 |
+
+### 2.2 Client 与资源
+
+| 文件 | 责任 |
+| --- | --- |
+| `lib/client.js` | 单文件浏览器 ModuleLoader bundle；包含 Remote descriptor、设置页、会话四页签、图表、i18n 和样式。不是独立 Web 应用。 |
+| `lib/avatar.js` | 11 个内联 WebP 头像、FNV-1a 稳定分配和矢量兜底；同一实现同步到 Client 标记区。 |
+| `assets/avatars/` | 与内联 base64 逐字节一致的 11 张头像素材。 |
+| `cordis.patch.yml` | 默认配置：`quietMs: 30000`、`autoAssign: true`、`rules: []`。 |
+| `tools/preview/` | 使用真实 `lib/client.js` 的离线 Edge 预览；只替换 ModuleLoader、Remote 和投影测试桩。 |
+
+Client 在 `apply()` 中注册以下 slot：
+
+- `settings.section` 与 `settings.section.icon`：独立「鲸群」设置页；
+- `conversation.view`：「概览 / 讨论板 / 成员 / 关系图」主视图；
+- RC 的 `conversation.session.header.actions.subagent.footer` 与 Alpha 的 `conversation.session.panel.section`：紧凑 LivePanel；
+- `conversation.chat.commandview`：`/swarm` 命令结果视图；
+- `conversation.input.model.options`：每会话「启用鲸群协作」开关。
+
+Client 只通过 `ctx.remote.$mount()` 调 Host，不直接 import Harness Client 组件包。
+
+## 3. 持久化与投影
+
+### 3.1 消息板记录
+
+| 项 | 当前契约 |
+| --- | --- |
+| Session record | `plugin:dsh-agy-swarm/change` |
+| projection key | `agySwarm` |
+| state / wire version | `stateVersion: 1`；delta `version: 1` |
+| 归属 | delta 同时带 `rootId` 与 `boardId`；只折叠到匹配的主会话和当前 board |
+| Client view | `state.board`，即 board 或 `null` |
+| fork | `inherited` 之前的记录被跳过，普通 fork 不接管原队伍 |
+
+一条 delta 可携带 `open`、`title`、`add`、`update`、`posts`、`phase`。帖号不依赖调用方传入：投影按当前 `posts.length` 顺序编号。`change()` 在同一 JavaScript turn 内完成读取、校验和 append，await 只发生在提交之后。
+
+board 阶段为 `active / complete / stopped`；成员角色为 `coordinator / worker / verifier / monitor`，运行状态为 `waiting / working / paused / killed`。worker 的 `report` 是当前交付帖号，`verdict` 为 `pending / changes / pass`。
+
+无法解析的本插件记录只会停止对应的活动 board 并追加 notice，不应让整个 Host Session 无法读取，也不能伪造 `pass`。
+
+### 3.2 每消息自动协作开关
+
+| 项 | 当前契约 |
+| --- | --- |
+| Session record | `plugin:dsh-agy-swarm/mode` |
+| projection key | `agySwarmMode` |
+| view | `{ enabled: boolean }` |
+| 默认值 | 新会话和普通 fork 均为 `false` |
+| 保存 | 值变化才 append；Remote `setMode` 随后 `sessions.flush()` |
+
+### 3.3 工作树记录
+
+Host 另观察 `plugin:worktree/created`。只有标记为 `isolated` 的当前成员会把实际 checkout（路径、分支、基准提交和仓库根）写回 board。worker 在 checkout 被记录前不能提交 report。
+
+## 4. 开班与自动分派
+
+### 4.1 统一入口
+
+手动 `/swarm <任务>`、Web `start` 和每消息自动协作最终都进入：
+
+```text
+SwarmRuntime.startConfigured
+  → resolveAutoAssignment(config, objective)
+  → 校验所有不同的显式 provider/model/reasoningEffort
+  → openBoard（ coordinator + monitor ）
+  → 有命中：plan() 一次性写入全部 worker / verifier 与公开 brief
+  → publish() / deliver()
+  → 给协调者注入插件 notice 引导副本
+```
+
+无规则命中或 `autoAssign:false` 时走 followup：先建立 coordinator + monitor，再由协调者调用 `swarm_assign`。因此“已启动”不等于“已自动创建 worker”，应查看成员目录确认。
+
+匹配规则按显示顺序筛选 `enabled` 项；`any` 要求任一词、`all` 要求全部词被目标文本包含。多条命中规则的 worker 取并集；`taskTypes` 和 `role` 只用于设置页选择恢复，不参与 Host 匹配。配置中的 worker 别名全局唯一，避免并集冲突。
+
+显式路由在创建 board 前校验授权、catalog 和 call config；校验或取消失败不得留下活动 board。未写 provider/model 的 worker 继承协调者当前路由，verifier 默认也继承协调者路由，而不是继承某个 worker。
+
+### 4.2 每消息自动触发链
+
+`index.js` 观察 `session/event` 中的 `user/message`，交给 `SwarmAutoStart.maybeStart()`。必须同时满足：
+
+1. 事件来自直接人类输入：`data.source.kind === 'user'`；
+2. 当前 Agent 是真实根会话，不是子会话；
+3. `agySwarmMode.enabled` 为真；
+4. 当前没有活动 board；
+5. 文本非空、不以 `/swarm` 开头且不超过 50,000 字符；
+6. 同一根会话没有另一个在途 start。
+
+自动开班失败只写 Host warning，不打断原会话。关闭开关只阻止后续自动开班，不停止已开始的 board。
+
+## 5. 投递、恢复与验收
+
+### 5.1 公开消息到子会话
+
+成员待收消息满足 `post.no > member.cursor` 且 `post.to` 包含成员名；`goal` 不直接投递。未启动 verifier 只有 brief 时不启动，第一次 report 或显式提及时才启动。
+
+每个 `boardId/memberId` 只有一个 in-flight drain：
+
+1. 先 `sessions.flush(root.session)`，保证公开 outbox 落盘；
+2. 协调者走 `root.steer()`；已启动子会话走 `subagents.sendMessage()`；
+3. 新子会话走 `subagents.startActivation({ provider: 'spawn', childId: member.id, ... })`；
+4. 请求被接受后才提交 `started` 和 `cursor`。
+
+Host 返回容量或关闭中的错误时，公开任务保留在 outbox，等下一次子会话结束释放容量后重试。进程在“对端接受”和“cursor 提交”之间退出时允许同帖号重投；消费者必须按帖号与交付版本去重，不能把恢复语义当作严格 exactly-once。
+
+模型或生命周期错误把成员置为 `paused`。新的定向 post/report/review 会让暂停收件人回到 `waiting`；换模只接受 waiting/paused 且当前无 in-flight 请求的 worker/verifier。
+
+### 5.2 交付状态机
+
+```text
+worker swarm_report(evidence)
+  → report=<新帖号>, verdict=pending
+  → 只有该 worker 的 assigned verifier 可 swarm_review
+
+verifier verdict=changes
+  → 唤醒原 worker，修改后生成新 report 帖号
+
+verifier verdict=pass
+  → 通知 coordinator
+
+coordinator revise / 用户 /swarm revise
+  → report=0, verdict=pending，旧通过立即失效
+
+coordinator swarm_finish
+  → 仅当所有未移除 worker 都有当前 pass，phase=complete
+```
+
+旧帖号、非当前 pending report、非指定 verifier 都不能签收。移除 verifier 时创建新身份并转移其 worker；待审 report 会重新发给接替者。
+
+## 6. 命令、工具与 Remote 契约
+
+### 6.1 七个 Agent 工具
+
+| 工具 | 可用角色 | 作用 |
+| --- | --- | --- |
+| `swarm_assign` | coordinator | 一次性发布一批分工；每最多四名 worker 自动配一名 verifier。 |
+| `swarm_board` | coordinator / worker / verifier | 按游标和成员读取公开 roster、验收状态与帖子。 |
+| `swarm_post` | 同上 | 公开发帖；`to` 显式指定唤醒对象，空数组只发布不唤醒。 |
+| `swarm_report` | worker | 提交或重交当前交付及证据。 |
+| `swarm_review` | verifier | 对准确 report 帖号记录 `changes` 或 `pass`。 |
+| `swarm_manage` | coordinator | `revise`、`remove` 或等待/暂停成员换模。 |
+| `swarm_finish` | coordinator | 全部当前 worker 通过后收尾。 |
+
+`/swarm` 另提供用户命令：`board [编号] [@成员]`、`status`、`post`、`tell`、`revise`、`model`、`remove`、`stop`、`help`。`tell` 走 DSH 子会话用户消息，不把正文复制到公开板。命令控制词开头有歧义时，用 `/swarm start <完整任务>` 强制按任务处理。
+
+### 6.2 十二个 Remote 端点
+
+| 端点 | 参数（除列出的字段外均拒绝） | 用途 |
+| --- | --- | --- |
+| `config` | 无 | 读取规范化配置副本。 |
+| `saveConfig` | `config` | 校验后经 configEditor 保存并更新当前 runtime config。 |
+| `options` | 无 | 任务/角色/模板与真实 Provider 目录；Provider 失败可降级。 |
+| `models` | `provider` | 读取指定 Provider 的真实模型目录。 |
+| `modelInfo` | `provider`, `model` | 读取推理强度及默认值。 |
+| `start` | `sessionId`, `objective` | 从 Web 开启一轮，目标最长 50,000 字符。 |
+| `post` | `sessionId`, `text` | 用户公开发帖，正文最长 50,000 字符。 |
+| `tell` | `sessionId`, `name`, `text` | 定向消息给已启动且未移除的 worker/verifier。 |
+| `revise` | `sessionId`, `name`, `brief` | 替换 worker 简报并作废旧验收。 |
+| `removeMember` | `sessionId`, `name` | 移除成员；不能命名为 `remove`，以免撞 Cordis 生命周期方法。 |
+| `stop` | `sessionId` | 停止本轮并中断相关执行。 |
+| `setMode` | `sessionId`, `enabled` | 保存并 flush 每消息自动协作开关。 |
+
+`root(sessionId)` 要求 ID 对应内存中的真实根 Agent，且 `session.header.id` 与 `subagents.rootOf()` 都匹配。`start` 和 `setMode` 只要求真实根会话；操作现有队伍的端点还要求活动 board 中的 coordinator 身份。
+
+## 7. Client 状态与图形不变量
+
+### 7.1 设置草稿
+
+设置页用模块级 `settingsDraftStore` 在栏目切换/设置 Shell 重开时恢复脏草稿。保存以请求时快照为准；响应只更新 baseline，不覆盖保存期间的新编辑。切换 zh/en 只本地化目录，不重载草稿。该存储不是跨浏览器进程重启的草稿持久化，真正配置只有 `saveConfig` 成功后才写入 profile。
+
+### 7.2 会话隔离与滚动
+
+board 投影按主会话隔离。讨论板草稿以 `board.id` 为 scope，启动目标草稿以 `sessionId` 为 scope，切换会话或新一轮不会串稿。会话面板依赖 Host `.scrollBody` 或 document 滚动，页签吸顶、讨论板发帖区吸底；不要再给 `.agy-session-scroll` 自建 `overflow:auto + overscroll-behavior:contain`。
+
+### 7.3 一圈一人、圆内 3px
+
+当前协作图的协调者、monitor 和每个 worker 都是独立圆形节点，`members` 只含本人；verifier 仅显示为「验收 @名字」文字。monitor 的 title 固定为空，不渲染空任务标题行。
+
+`hex*` / `honeycomb` 只是历史命名，当前几何必须是圆：`rx === ry`，节点使用 `<circle>`。头像位置满足：
+
+```text
+hypot(avatarCenter) + avatarRadius <= nodeRadius - 3px
+```
+
+布局逐步缩小头像，宁可少画也不越界。协作图连线按工作线组织，提及图只聚合当前回放游标内真实 `from → to`；切回实时才跟随新增帖子。
+
+## 8. 配置上限与安全边界
+
+Host 配置上限以 `src/config.js` 为准：50 条规则、每规则 32 个 worker、全部规则合计 128 个 worker；每规则最多 16 个 taskTypes 和 32 个关键词；简报 10,000 字符，序列化配置 262,144 UTF-8 字节，`quietMs` 为 0–3,600,000 毫秒整数。别名必须匹配 `[a-z][a-z0-9-]{0,31}`，保留角色、组名和 `verifier*` 不能占用。
+
+这些数字是**持久化自动分派配置**的限制，不是 DSH Host 的并发承诺。实际同时运行的子会话数由 Host 容量决定，超出容量会排队。
+
+所有 Remote 参数先经过 plain-object 与字段白名单检查；board 数据经 zod schema 折叠；工具注册和执行都检查调用者角色、活动 board、成员状态和真实子会话树。模型路由还经过 DSH 授权策略、Provider catalog 和 call config 校验。
+
+## 9. 扩展点与改动清单
+
+- **新增 Remote 端点**：同时修改 `src/remote.js`、`src/service.js`、`src/typert.js`、`lib/typert.host.js`、`lib/client.js` 的 ENDPOINTS，并跑 contract/client/remote 测试。`removeMember` 的命名约束不能忘。
+- **新增配置字段**：同时覆盖 `index.js` 的 Cordis schema、`src/config.js` 规范化、Client normalize/clean/validate 和必要的 UI；验证 Host 与 Client 限制一致。
+- **修改 board 协议**：先设计旧 Session 重放和 fork 行为，再调整 schema/stateVersion、delta 与投影；不能只改 TypeScript 式数据结构而忽略已有记录。
+- **新增角色/模板**：修改 `src/options.js`，确认中英文 label/brief、唯一别名和自动建队结果；不要改变 verifier 的独立分配语义。
+- **修改头像**：只改 `lib/avatar.js` / 素材后运行 `node tools/sync-avatar.mjs --write`，再用无 `--write` 命令做门禁；保持 CRLF/LF 和逐字节素材断言。
+- **修改 Client**：保留 `window.__ModuleLoader__.load(...)` 外壳和纯函数标记区；离线预览与真实 Edge 用例依赖这些桩。
+
+### 新同学最容易改错的三处
+
+1. **把引导副本当用户命令重新注入。** `GUIDANCE_SOURCE` 必须保持 `{ kind: 'agy-swarm', form: 'notice' }`，不能改成 `user` 或 `command`，文本也不能以 `/swarm` / `/鲸群` 开头，否则会重入命令并显示成用户自己发送。
+2. **只改协议镜像的一侧。** Remote 端点、typert descriptor、头像实现、Host/Client 配置校验都存在有意的镜像；漏改一侧会在加载或运行时才发现漂移。
+3. **把历史 `hex` 名称当成改回多边形的许可。** 当前是一圈一人的圆形节点、3px 圆内留白和 Host 滚动；改几何、空标题行或滚动容器时，必须同时跑纯函数、真实 Edge 和全屏/紧凑边界用例。
+
+## 10. 验证层级
+
+| 层级 | 命令 | 能证明什么 | 不能替代什么 |
+| --- | --- | --- | --- |
+| 语法 | `npm run check` | Host/Client 入口可解析 | 不执行行为 |
+| 主套件 | `npm test` | 协议、配置、运行内存模型、Client 纯函数和静态预览契约 | 未设环境变量时 14 个真实 Edge 场景会跳过 |
+| 真实 Edge | `SWARM_PREVIEW_BROWSER_TEST=1 node --test test/visual/preview-harness.test.mjs` | 真实渲染、滚动、回放、全屏、圆形节点与设置失败态 | fake Remote 不证明真实 Host、Provider 或持久化 |
+| 异机验收 | 按 `TESTING.md` | 真实 DSH RC/Alpha、模型、profile、重开恢复和 GUI 操作 | 必须由实际目标环境执行并记录版本与结果 |
+
+发布包只包含 `package.json files[]` 白名单中的运行时、头像、`README.md` 与 `TESTING.md`；`docs/`、`test/`、`tools/` 属于源码仓库，不在 0.6.3 tgz 内。发布 SOP 和当前未完成项见 [HANDOFF.zh.md](HANDOFF.zh.md)。

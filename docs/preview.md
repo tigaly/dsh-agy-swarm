@@ -35,6 +35,25 @@ npm run preview -- --page settings --mode timeout --timeout-ms 20500 --viewport 
 
 JSON 记录 client SHA-256、视口、document 横溢出、保存按钮组、sticky 定位与底距、焦点、Graph 内部滚动区域、options 加载/重试状态、config 控件可用性、remote 事件及 pending 调用。
 
+### 会话布局：`--layout internal|page`（默认 internal）
+
+`internal` 复刻真机 DSH 的会话链路，也是滚轮相关断言唯一可信的布局：
+
+```text
+.root{display:flex;flex-direction:column;height:100%;overflow:hidden}   # 宿主会话壳
+  .header{flex:none;min-height:76px}                                    # 宿主页头（页签行）
+  .body{display:flex;flex:1;flex-direction:column;min-height:0}
+    .scrollBody{display:flex;flex:1;flex-direction:column;min-height:0;overflow-y:auto}  # ← 真正吃滚轮的元素
+      div[data-slot=conversation.session]{display:contents}
+        .viewArea{display:flex;flex:1 0 auto;flex-direction:column;min-height:auto}       # ← 高度由内容决定
+          .agy-swarm.agy-session                                                          # 插件面板（不自建滚动器）
+      .composerSeat{position:sticky;bottom:0}                          # 宿主输入栏座位
+```
+
+`page` 是非受限宿主：没有 `overflow` 祖先，面板 `height:auto / overflow:visible`，滚轮驱动 `window`。
+
+指标里 `session.scroll.selector` 会写出当前解析出的滚动器（`.scrollBody` / `document`），`session.host` 给出 `scrollBody` / `viewArea` / `panel` / `.agy-session-scroll` 的尺寸、`overflowY`、`overscrollBehaviorY` 与 `scrolls`，`session.host.toolbar` 记录吸顶位置——这几项就是「滚轮到底滚了谁」的证据。
+
 ## 测试
 
 ```bash

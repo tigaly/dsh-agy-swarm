@@ -39,20 +39,45 @@ test('讨论板正序滚底、上滚未读与回底清未读逻辑存在', async
   assert.match(source, /followRef\.current = atBottom; setShowLatest\(!atBottom\)/);
 });
 
-test('会话页页签常驻头部、内容区独立滚动且不再用 smooth 抢占滚轮', async () => {
+test('会话页改成宿主滚动 + 吸顶页签，面板自己不再是滚动容器', async () => {
   const source = await readFile(clientUrl, 'utf8');
-  // 头部（页签行）不随内容滚动，只有 .agy-session-scroll 滚动；小屏同一套结构。
-  assert.match(source, /\.agy-session-header\{position:sticky;top:0/);
-  assert.match(source, /\.agy-session-body\{position:relative;display:flex;flex:1 1 auto;flex-direction:column;min-height:0;overflow:hidden\}/);
-  assert.match(source, /\.agy-session-scroll\{flex:1 1 auto;min-height:0;overflow:auto;[^}]*scroll-behavior:auto/);
+  // 0.4.2 起：面板 height:auto / overflow:visible，页签行 sticky 吸顶，滚轮直接驱动宿主容器。
+  assert.match(source, /\.agy-session\{[^}]*height:auto[^}]*overflow:visible\}/);
+  assert.match(source, /\.agy-session-scroll\{[^}]*overflow:visible[^}]*overscroll-behavior:auto/);
+  assert.match(source, /\.agy-session-header\{position:sticky;top:0;z-index:20/);
+  assert.match(source, /\.agy-session-content\{flex:0 0 auto;overflow:visible\}/);
+  // 吸顶祖先链上不能出现 transform/filter/will-change，否则 sticky 失效。
+  for (const rule of ['.agy-session', '.agy-session-body', '.agy-session-stage', '.agy-session-scroll', '.agy-session-inner', '.agy-session-content']) {
+    const block = new RegExp(`${rule.replace('.', '\\.')}\\{[^}]*\\}`).exec(source);
+    assert.ok(block, `${rule} rule missing`);
+    assert.doesNotMatch(block[0], /transform|filter|will-change|perspective|contain:/, `${rule} must stay free of transform/filter/will-change`);
+    assert.doesNotMatch(block[0], /overflow:(auto|scroll|hidden)/, `${rule} must not create its own scrollport or clip box`);
+  }
+  // 面板自己不能再出现「内层滚动容器」的写法：overflow:auto + overscroll-behavior:contain 的组合
+  // 在真机上会让滚轮被一个不可滚的 scroll container 吞掉。
+  assert.doesNotMatch(source, /\.agy-session-scroll\{[^}]*overscroll-behavior:contain/);
+  // 「最新 ↓」要固定在视口上（面板随宿主滚动，absolute 会滚出屏幕），并抬到宿主 composer 之上。
+  assert.match(source, /\.agy-latest-button\{position:fixed;right:24px;bottom:calc\(var\(--dsh-composer-height,0px\) \+ 16px\)/);
+  // 吸顶过滤条排在页签行下面：偏移量走 --agy-sticky-tabs，且窄屏覆写必须写在基础值之后
+  // （同优先级下源序靠后者才生效，写反了会在过滤条上方漏出一条 6px 的内容缝）。
+  assert.match(source, /top:var\(--agy-sticky-tabs,58px\)/);
+  const stickyBase = source.indexOf('--agy-sticky-tabs:58px');
+  const stickyNarrow = source.lastIndexOf('--agy-sticky-tabs:52px');
+  assert.ok(stickyBase > 0 && stickyNarrow > stickyBase, `narrow sticky offset must override the base one: ${stickyBase} / ${stickyNarrow}`);
   // smooth 只能出现在显式的「最新 ↓」点击里，不能挂在滚动容器上。
   assert.doesNotMatch(source, /\.agy-session-scroll\{[^}]*scroll-behavior:smooth/);
   assert.match(source, /className: `agy-latest-button`.*scrollToLatest\(`smooth`\)/);
-  // 全屏关系图铺满视口，头像占六边形短边 70%。
+  // 全屏关系图铺满视口。
   assert.match(source, /\.agy-graph-card\.is-fullscreen,\.agy-graph-card:fullscreen\{[^}]*width:100vw;height:100vh/);
+  // 正六边形：所有半径都从 ry·2/√3 派生。
+  assert.match(source, /const HEX_WIDE = 2 \/ Math\.sqrt\(3\)/);
+  assert.match(source, /function hexRadii\(ry\)/);
+  assert.match(source, /let radiusX = hexRadii\(radiusY\)\.rx/);
+  assert.match(source, /const rx = Math\.max\(26 \* HEX_WIDE,/);
+  assert.doesNotMatch(source, /\* 1\.45|1\.45\)/);
   assert.match(source, /function hexAvatarLayout\(rx, ry, count\)/);
-  // 1 人 70%、2 人并排各约 62%、多人网格整体 78%，都不叠放。
-  assert.match(source, /const budget = rows > 1 \? 0\.78 : columns > 1 \? 0\.62 : 0\.7;/);
+  // 1 人 70%、2 人并排约 54%（正六边形几何上限）、多人网格整体 78%，都不叠放。
+  assert.match(source, /const budget = rows > 1 \? 0\.78 : columns > 1 \? 0\.56 : 0\.7;/);
   assert.match(source, /\.agy-hex-avatars \.agy-avatar\{[^}]*border-radius:50%/);
   assert.match(source, /\.agy-hex-label\{[^}]*padding-top:8px/);
   assert.match(source, /buildHoneycomb\(board, position, \{ compact, box: fullscreen \? canvasBox : null \}\)/);

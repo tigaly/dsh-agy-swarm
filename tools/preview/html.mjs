@@ -51,10 +51,32 @@ button, input, textarea, select { font: inherit; }
 `;
 
 const constrainedSessionCss = `
-/* 会话 slot 在 DSH 中占固定高度；默认预览同样约束高度，page 布局则验证页面滚动回退。 */
+/* 会话 slot 在真机上的真实链路（抄自 app.asar 的
+   @deepseek-ai/dsh-client-ui-conversation/src/client/skeleton/ConversationRoot.module.css，
+   只保留影响布局的规则）：.root{display:flex;flex-direction:column;height:100%}
+   → .body{flex:1;min-height:0} → .scrollBody{flex:1;min-height:0;overflow-y:auto}
+   → div[data-slot=conversation.session]{display:contents} → .viewArea{flex:1 0 auto;min-height:auto}。
+   0.4.1 的 harness 只给了「固定视口 + 内层滚动容器」，真机的 .scrollBody 根本不在里面，
+   所以「滚轮被不可滚的 scroll container 吞掉」这类缺陷在离线永远测不出来。 */
 body.preview-session { height: 100vh; overflow: hidden; }
 body.preview-session #app { height: 100%; min-height: 0; }
 body.preview-session #app > .dsw-plugin-shell { height: 100%; min-height: 0; }
+body.preview-session .root { position: relative; display: flex; flex-direction: column; height: 100%; min-width: 0; background: var(--dsw-alias-bg-base); }
+body.preview-session .root[data-phase='active'] { overflow: hidden; }
+body.preview-session .hostHeader { display: grid; grid-template-columns: auto minmax(0, 1fr); flex: none; box-sizing: border-box; min-height: 76px; padding: 10px 28px 0 20px; border-bottom: .5px solid var(--dsw-alias-border-l3); }
+body.preview-session .hostHeaderTitle { color: var(--dsw-alias-label-primary); font-weight: 600; }
+body.preview-session .body { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
+body.preview-session .scrollBody { display: flex; flex: 1; flex-direction: column; min-height: 0; margin-right: 2px; overflow-y: auto; scrollbar-gutter: stable; }
+body.preview-session .viewArea { display: flex; flex: 1 0 auto; flex-direction: column; min-height: auto; }
+body.preview-session .composerSeat { position: sticky; bottom: 0; z-index: 9; display: flex; flex: none; flex-direction: column; margin-top: auto; will-change: transform; overflow-anchor: none; background: var(--dsw-alias-bg-base); }
+body.preview-session .composerCard { display: flex; align-items: center; min-height: 88px; margin: 8px 24px 12px; padding: 0 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 14px; background: var(--dsw-alias-bg-module-platform); color: var(--dsw-alias-label-tertiary); }
+`;
+
+// 非受限宿主：普通文档流（height:auto / overflow:visible），滚轮驱动 window。
+const pageSessionCss = `
+/* --layout page：宿主没有把视图放进固定高度容器，页面自己滚（height:auto / overflow:visible）。 */
+body.preview-session.preview-page { min-height: 100vh; overflow: visible; }
+body.preview-session.preview-page #app { min-height: 100vh; }
 `;
 
 function serialize(value) {
@@ -68,9 +90,9 @@ export function buildPreviewHtml({ clientSource, reactSource, reactDomSource, da
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Whale Pod preview: ${page} / ${mode}</title>
-<style>${themeCss}${constrainSession ? constrainedSessionCss : ''}</style>
+<style>${themeCss}${constrainSession ? constrainedSessionCss : pageSessionCss}</style>
 </head>
-<body class="${page === 'session' ? 'preview-session' : 'preview-settings'}">
+<body class="${page === 'session' ? 'preview-session' : 'preview-settings'}${page === 'session' && !constrainSession ? ' preview-page' : ''}">
 <div id="app"></div>
 <script>
 window.__previewError = '';
@@ -138,13 +160,36 @@ window.__ModuleLoader__ = {
     updatePreviewBoard = setBoard;
     return board;
   };
-  window.__previewAppendPost = (text = '预览新消息：自动跟随最新。') => {
+  const pushPost = (text = '预览新消息：自动跟随最新。') => {
     const last = data.board.posts.at(-1);
     const at = new Date(Date.parse(last.at) + 60000).toISOString();
     data.board = { ...data.board, posts: data.board.posts.concat({ no: last.no + 1, from: 'coordinator', to: ['ui-designer'], kind: 'message', text, at }) };
     window.ReactDOM.flushSync(() => updatePreviewBoard(copy(data.board)));
     return data.board.posts.length;
   };
+  window.__previewAppendPost = pushPost;
+  // 宿主投影在真机上会因为 live 游标/成员状态轮询反复重发同一个 board（新对象、内容不变）。
+  // __previewChurn 用高频重投影复现「滚轮被自动滚底弹回」的场景。
+  window.__previewChurnStart = (ms = 16) => {
+    window.__previewChurnStop();
+    window.__previewChurnTimer = setInterval(() => {
+      data.board = { ...data.board };
+      window.ReactDOM.flushSync(() => updatePreviewBoard(copy(data.board)));
+    }, ms);
+    return true;
+  };
+  window.__previewChurnStop = () => {
+    if (window.__previewChurnTimer) clearInterval(window.__previewChurnTimer);
+    window.__previewChurnTimer = undefined;
+  };
+  const hostFrame = (children) => React.createElement('div', { className: 'root', 'data-phase': 'active' },
+    React.createElement('div', { className: 'hostHeader' }, React.createElement('span', { className: 'hostHeaderTitle' }, '宿主会话页头')),
+    React.createElement('div', { className: 'body' },
+      React.createElement('div', { className: 'scrollBody', 'data-conversation-scroll': '' },
+        React.createElement('div', { 'data-slot': 'conversation.session', style: { display: 'contents' } },
+          React.createElement('div', { className: 'viewArea' }, children)),
+        React.createElement('div', { className: 'composerSeat', 'data-composer-seat': '' },
+          React.createElement('div', { className: 'composerCard' }, '宿主会话输入栏（composerSeat）')))));
   const App = page === 'settings' ? components.SettingsPage : components.SessionPage;
   const rootClass = page === 'settings' ? 'dsw-plugin-shell agy-settings-shell' : 'dsw-plugin-shell';
   const props = page === 'settings' ? {} : { sessionId: slots.current.sessionId, useProjection };
@@ -160,7 +205,19 @@ window.__ModuleLoader__ = {
     onUncaughtError: recordPreviewError,
   });
   const renderedAt = Date.now();
-  window.ReactDOM.flushSync(() => root.render(React.createElement('div', { className: rootClass }, React.createElement(PreviewBoundary, null, React.createElement(App, props)))));
+  const constrain = ${constrainSession ? 'true' : 'false'};
+  const app = React.createElement(PreviewBoundary, null, React.createElement(App, props));
+  const content = page === 'session' && constrain ? hostFrame(app) : app;
+  window.ReactDOM.flushSync(() => root.render(React.createElement('div', { className: rootClass }, content)));
+  // 宿主会把自己 composer 座位的高度发布成 --dsh-composer-height（ConversationContent 的
+  // seatResizeRef）。浮动的「最新 ↓」按它抬到输入栏之上，这里同样发布。
+  const seat = document.querySelector('[data-composer-seat]');
+  const scrollport = document.querySelector('[data-conversation-scroll]');
+  if (seat && scrollport) {
+    const publish = () => scrollport.style.setProperty('--dsh-composer-height', seat.offsetHeight + 'px');
+    publish();
+    if (typeof ResizeObserver === 'function') new ResizeObserver(publish).observe(seat);
+  }
 
   function ready() {
     if (page === 'settings') {
@@ -188,6 +245,23 @@ window.__ModuleLoader__ = {
 </html>`;
 }
 
+// 会话面板的滚动器解析（与 lib/client.js 的 timelineScroller 同一套判定）：
+// 面板自身可滚就滚自己，否则最近的可滚祖先，最后是文档滚动元素。供 preview 指标、
+// edge 的 --scroll 与浏览器测试共同使用，避免三处各写一份站不住的分支。
+export const resolveScrollerSource = String.raw`(() => {
+  const scrollsItself = (element) => Boolean(element) && element.scrollHeight > element.clientHeight + 1;
+  const anchor = document.querySelector('.agy-session-scroll');
+  if (!anchor) return null;
+  if (scrollsItself(anchor)) return anchor;
+  let current = anchor.parentElement;
+  while (current && current !== document.documentElement) {
+    const style = getComputedStyle(current);
+    if (['auto', 'scroll', 'overlay'].includes(style.overflowY) && scrollsItself(current)) return current;
+    current = current.parentElement;
+  }
+  return scrollsItself(document.scrollingElement) ? document.scrollingElement : null;
+})()`;
+
 export const metricsExpression = String.raw`(() => {
   const rect = (element) => {
     if (!element) return null;
@@ -210,7 +284,25 @@ export const metricsExpression = String.raw`(() => {
   });
   const firstRemoteCall = remoteEvents.find((event) => event.type === 'call');
   const graph = document.querySelector('.agy-graph-scroll');
-  const sessionScroll = document.querySelector('.agy-session-scroll');
+  const scrollsItself = (element) => Boolean(element) && element.scrollHeight > element.clientHeight + 1;
+  // 与 lib/client.js 的 timelineScroller 同源：面板自身 → 最近的可滚祖先 → 文档。
+  const resolveScroller = (element) => {
+    if (!element) return null;
+    if (scrollsItself(element)) return element;
+    let current = element.parentElement;
+    while (current && current !== document.documentElement) {
+      const style = getComputedStyle(current);
+      if (['auto', 'scroll', 'overlay'].includes(style.overflowY) && scrollsItself(current)) return current;
+      current = current.parentElement;
+    }
+    const page = document.scrollingElement;
+    return scrollsItself(page) ? page : null;
+  };
+  const scrollAnchor = document.querySelector('.agy-session-scroll');
+  const scroller = resolveScroller(scrollAnchor);
+  const scrollerName = !scroller ? null
+    : scroller === document.scrollingElement || scroller === document.documentElement ? 'document'
+      : '.' + (String(scroller.className).split(/\\s+/).filter(Boolean)[0] || scroller.tagName.toLowerCase());
   const pageScroll = document.scrollingElement;
   const postElements = [...document.querySelectorAll('.agy-post')];
   const graphSvg = document.querySelector('.agy-honeycomb');
@@ -259,8 +351,16 @@ export const metricsExpression = String.raw`(() => {
       latestButton: Boolean(latestButton),
       latestSeen: Boolean(window.__previewLatestSeen),
       unread: latestButton?.querySelector('.agy-unread-badge')?.textContent || '0',
-      scroll: sessionScroll ? { top: Math.round(sessionScroll.scrollTop), height: sessionScroll.scrollHeight, clientHeight: sessionScroll.clientHeight, atBottom: sessionScroll.scrollHeight - sessionScroll.clientHeight - sessionScroll.scrollTop < 24 } : null,
+      scroll: scroller ? { selector: scrollerName, top: Math.round(scroller.scrollTop), height: scroller.scrollHeight, clientHeight: scroller.clientHeight, atBottom: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 24 } : null,
       pageScroll: pageScroll ? { top: Math.round(pageScroll.scrollTop), height: pageScroll.scrollHeight, clientHeight: pageScroll.clientHeight, atBottom: pageScroll.scrollHeight - pageScroll.clientHeight - pageScroll.scrollTop < 24 } : null,
+      // 宿主链路证据：面板是否自己滚动、页签是否吸顶、宿主的滚动盒到底是谁。
+      host: {
+        scrollBody: (() => { const element = document.querySelector('[data-conversation-scroll]'); return element ? { ...rect(element), overflowY: getComputedStyle(element).overflowY, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight, scrollTop: Math.round(element.scrollTop) } : null; })(),
+        viewArea: (() => { const element = document.querySelector('.viewArea'); return element ? { ...rect(element), display: getComputedStyle(element).display, flex: getComputedStyle(element).flex } : null; })(),
+        panel: (() => { const element = document.querySelector('.agy-session'); if (!element) return null; const style = getComputedStyle(element); const box = element.getBoundingClientRect(); return { ...rect(element), heightStyle: style.height, overflowY: style.overflowY, display: style.display, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight }; })(),
+        anchor: (() => { const element = scrollAnchor; if (!element) return null; const style = getComputedStyle(element); return { ...rect(element), overflowY: style.overflowY, overscrollBehaviorY: style.overscrollBehaviorY, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight, scrolls: scrollsItself(element) }; })(),
+        toolbar: (() => { const element = document.querySelector('.agy-session-toolbar'); if (!element) return null; return { ...rect(element), position: getComputedStyle(element).position, offsetTop: Math.round(element.getBoundingClientRect().top) }; })(),
+      },
       visiblePosts: postElements.filter(element => { const box = element.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight; }).map(element => Number(element.id.split('-').at(-1))),
       replayControls: [...document.querySelectorAll('.agy-replay-buttons button')].map(button => ({ label: button.getAttribute('aria-label'), disabled: button.disabled })),
       graphModes: [...document.querySelectorAll('.agy-graph-modes button')].map(button => ({ text: button.textContent, pressed: button.getAttribute('aria-pressed'), disabled: button.disabled })),
@@ -270,7 +370,7 @@ export const metricsExpression = String.raw`(() => {
       graphControls: [...document.querySelectorAll('.agy-graph-tools button')].map(button => ({ label: button.getAttribute('aria-label'), disabled: button.disabled })),
       graphNodeRects: [...document.querySelectorAll('.agy-hex-shape')].map(element => rect(element)),
       graph: graph ? { rect: rect(graph), clientWidth: graph.clientWidth, scrollWidth: graph.scrollWidth, overflowX: getComputedStyle(graph).overflowX } : null,
-      layout: ['.agy-session-toolbar', '.agy-session-content', '.agy-member-directory', '.agy-member-searchbar', '.agy-member-card', '.agy-member-head', '.agy-member-identity', '.agy-member-name', '.agy-member-summary', '.agy-member-side'].map(selector => { const element = document.querySelector(selector); return element ? { selector, parent: element.parentElement?.className, rect: rect(element), display: getComputedStyle(element).display, position: getComputedStyle(element).position, margin: getComputedStyle(element).margin, padding: getComputedStyle(element).padding } : { selector }; }),
+      layout: ['.agy-session-header', '.agy-session-toolbar', '.agy-session-content', '.agy-member-directory', '.agy-member-searchbar', '.agy-member-card', '.agy-member-head', '.agy-member-identity', '.agy-member-name', '.agy-member-summary', '.agy-member-side'].map(selector => { const element = document.querySelector(selector); return element ? { selector, parent: element.parentElement?.className, rect: rect(element), display: getComputedStyle(element).display, position: getComputedStyle(element).position, margin: getComputedStyle(element).margin, padding: getComputedStyle(element).padding } : { selector }; }),
     },
     focus: active ? {
       tag: active.tagName,

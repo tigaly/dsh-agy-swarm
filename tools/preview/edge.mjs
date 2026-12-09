@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { metricsExpression } from './html.mjs';
+import { metricsExpression, resolveScrollerSource } from './html.mjs';
 
 export function findReactUmd(explicitRoot) {
   const roots = [
@@ -217,13 +217,15 @@ export async function capturePreview({
     }
 
     if (scroll === 'latest') {
-      await evaluate(cdp, sessionId, `document.querySelector('.agy-session-scroll')?.scrollTo(0, 0)`);
+      await evaluate(cdp, sessionId, `(() => { const scroller = ${resolveScrollerSource}; if (!scroller) return false; if (scroller === document.scrollingElement) window.scrollTo({ top: 0, behavior: 'instant' }); else scroller.scrollTo({ top: 0, behavior: 'instant' }); return true; })()`);
       await waitUntil(cdp, sessionId, `document.querySelector('.agy-latest-button')`, 3000, 'latest button after scrolling up');
       await evaluate(cdp, sessionId, `window.__previewLatestSeen = true; document.querySelector('.agy-latest-button')?.click()`);
       await waitUntil(cdp, sessionId, `!document.querySelector('.agy-latest-button')`, 3000, 'latest button dismissed');
     } else if (scroll === 'bottom' || (scroll === 'top' && page === 'session')) {
-      const target = page === 'session' ? `document.querySelector('.agy-session-scroll')` : 'window';
-      await evaluate(cdp, sessionId, `(() => { const target = ${target}; if (!target) return false; target.scrollTo(0, ${scroll === 'bottom' ? '(target === window ? document.documentElement.scrollHeight : target.scrollHeight)' : '0'}); return true; })()`);
+      const expression = page === 'session'
+        ? `(() => { const scroller = ${resolveScrollerSource}; if (!scroller) return false; const top = ${scroll === 'bottom' ? 'scroller.scrollHeight' : '0'}; if (scroller === document.scrollingElement) window.scrollTo({ top, behavior: 'instant' }); else scroller.scrollTo({ top, behavior: 'instant' }); return true; })()`
+        : `(() => { window.scrollTo(0, ${scroll === 'bottom' ? 'document.documentElement.scrollHeight' : '0'}); return true; })()`;
+      await evaluate(cdp, sessionId, expression);
       await evaluate(cdp, sessionId, 'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))', true);
     }
 

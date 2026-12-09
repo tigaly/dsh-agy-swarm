@@ -3,11 +3,24 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { createPreviewData } from '../../tools/preview/fixtures.mjs';
-import { buildPreviewHtml, instrumentClient } from '../../tools/preview/html.mjs';
+import { buildPreviewHtml, instrumentClient, resolveScrollerSource } from '../../tools/preview/html.mjs';
 import { parseArgs } from '../../tools/preview/render.mjs';
 import { capturePreview, findEdge, findReactUmd } from '../../tools/preview/edge.mjs';
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
+
+// 会话面板不再自己滚动：真正吃滚轮的是宿主容器（真机 .scrollBody）或 window。
+// 所有滚动断言都通过这一个解析器拿到「当前真实滚动器」，不再假设 .agy-session-scroll 能滚。
+const scroller = `(() => { const found = ${resolveScrollerSource}; return found; })()`;
+const scrollTopOf = `(() => { const element = ${scroller}; if (!element) return 0; return Math.round(element === document.scrollingElement ? document.scrollingElement.scrollTop : element.scrollTop); })()`;
+const scrollToTopOf = (top) => `(() => {
+  const element = ${scroller};
+  if (!element) return false;
+  if (element === document.scrollingElement) { window.scrollTo({ top: ${top}, behavior: 'instant' }); return true; }
+  element.scrollTo({ top: ${top}, behavior: 'instant' });
+  return true;
+})()`;
+const scrollAtBottomOf = `(() => { const element = ${scroller}; if (!element) return true; return element.scrollHeight - element.clientHeight - element.scrollTop < 24; })()`;
 
 test('fixtures satisfy the real component config, catalog and board contracts', () => {
   const { config, options, board } = createPreviewData();
@@ -159,9 +172,18 @@ test('real Edge session IA renders pixel avatars and opens discussion at latest'
   assert.equal(result.metrics.session.avatars, 14);
   assert.equal(result.metrics.session.scroll.atBottom, true, JSON.stringify(result.metrics.session));
   assert.equal(result.metrics.session.latestButton, false);
-  const toolbar = result.metrics.session.layout.find(region => region.selector === '.agy-session-toolbar');
-  assert.equal(toolbar.position, 'sticky');
-  assert.equal(Math.round(toolbar.rect.y), 0);
+  // 吸顶的是包住页签行的 .agy-session-header，钉在宿主滚动盒的上沿（宿主页头下方）。
+  const header = result.metrics.session.layout.find(region => region.selector === '.agy-session-header');
+  assert.equal(header.position, 'sticky');
+  assert.equal(result.metrics.session.scroll.selector, '.scrollBody');
+  assert.equal(Math.round(header.rect.y), Math.round(result.metrics.session.host.scrollBody.y));
+  // 面板自己不再创建滚动盒（0.4.1 的 overscroll-behavior:contain + overflow:auto 就是滚轮失效的根因）。
+  assert.equal(result.metrics.session.host.anchor.overflowY, 'visible');
+  assert.equal(result.metrics.session.host.anchor.scrolls, false);
+  assert.equal(result.metrics.session.host.panel.overflowY, 'visible');
+  // 面板高度由内容决定（getComputedStyle 返回已用像素值），所以「没有内部溢出」才是它的证据。
+  assert.ok(Math.abs(result.metrics.session.host.panel.scrollHeight - result.metrics.session.host.panel.clientHeight) <= 1,
+    `the panel must not clip or scroll its own content: ${JSON.stringify(result.metrics.session.host.panel)}`);
 });
 
 test('real Edge scrolling up reveals latest and clicking it returns to bottom', {
@@ -186,8 +208,8 @@ test('real Edge new posts preserve scroll-back and unread until latest is clicke
     html: await browserHtml('normal', 15000, 'session'), viewport: { width: 375, height: 800 },
     page: 'session', tab: 'messages', edgePath: findEdge(),
     probe: async ({ evaluate, waitUntil }) => {
-      assert.equal(await evaluate(`document.querySelector('.agy-session-scroll').scrollTop > 0`), true);
-      await evaluate(`document.querySelector('.agy-session-scroll').scrollTo({ top: 0, behavior: 'instant' })`);
+      assert.equal(await evaluate(`(${scrollTopOf}) > 0`), true);
+      await evaluate(`(${scrollToTopOf(0)})`);
       await waitUntil(`Boolean(document.querySelector('.agy-latest-button'))`);
       assert.equal(await evaluate(`window.__previewAppendPost()`), 15);
       await waitUntil(`document.querySelector('.agy-unread-badge')?.textContent === '1'`);
@@ -289,8 +311,9 @@ test('real Edge compact honeycomb has finite replay time and non-overlapping nod
   }
 });
 
-// 真实滚轮：用 CDP Input.dispatchMouseEvent(mouseWheel) 发事件，断言 scrollTop 真的变化、页签钉住、
-// 新消息到达后不会被自动弹回底部（用户反馈的「滚轮失效」就是这两个行为叠加出来的）。
+// 真实滚轮（真机 DSH 链路：.root → .body → .scrollBody{overflow-y:auto} → .viewArea → 面板）：
+// 用 CDP Input.dispatchMouseEvent(mouseWheel) 发事件，断言滚轮真的滚动了宿主、页签钉住、
+// 并且「宿主高频重投影」不会把用户滚出去的位置抢回底部。
 test('real Edge mouse wheel scrolls the board, keeps tabs pinned and never snaps back', {
   skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
   timeout: 40000,
@@ -300,32 +323,54 @@ test('real Edge mouse wheel scrolls the board, keeps tabs pinned and never snaps
     html: await browserHtml('normal', 15000, 'session'), viewport: { width: 800, height: 800 },
     page: 'session', tab: 'messages', edgePath: findEdge(),
     probe: async ({ evaluate, waitUntil, wheel }) => {
-      assert.equal(await evaluate(`(() => { const element = document.querySelector('.agy-session-scroll'); return element.scrollHeight > element.clientHeight + 1; })()`), true);
-      const anchor = await evaluate(`(() => { const box = document.querySelector('.agy-session-scroll').getBoundingClientRect(); return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), start: Math.round(document.querySelector('.agy-session-scroll').scrollTop) }; })()`);
-      assert.equal(await evaluate(`Math.round(document.querySelector('.agy-session-toolbar').getBoundingClientRect().top)`), 0);
+      // 0.4.1 的回归点：面板内部的 .agy-session-scroll 不可滚，却带着 overscroll-behavior:contain，
+      // Chromium 会把滚轮整个吞掉。这里先确认它就是不可滚的普通盒子。
+      assert.equal(await evaluate(`(() => { const element = document.querySelector('.agy-session-scroll'); return element.scrollHeight <= element.clientHeight + 1; })()`), true);
+      assert.equal(await evaluate(`getComputedStyle(document.querySelector('.agy-session-scroll')).overscrollBehaviorY`), 'auto');
+      const anchor = await evaluate(`(() => {
+        const element = ${scroller};
+        const box = document.querySelector('.agy-session-scroll').getBoundingClientRect();
+        // 只取「面板在视口里可见的那一段」，避开宿主页头与底部 composer 座位，
+        // 否则面板已经滚到底时 box.top 是负的，wheel 会落在视口外面。
+        const visibleTop = Math.max(box.top, 120);
+        const visibleBottom = Math.min(box.bottom, innerHeight - 150);
+        return {
+          x: Math.round(box.left + Math.min(box.width, innerWidth) / 2),
+          y: Math.round((visibleTop + visibleBottom) / 2),
+          start: element === document.scrollingElement ? Math.round(document.scrollingElement.scrollTop) : Math.round(element.scrollTop),
+          selector: element === document.scrollingElement ? 'document' : '.' + String(element.className).split(/\\s+/)[0],
+          pinnedAt: Math.round(document.querySelector('.agy-session-header').getBoundingClientRect().top),
+        };
+      })()`);
+      assert.equal(anchor.selector, '.scrollBody', 'the real DSH scrollport must be the element that scrolls');
       assert.ok(anchor.start > 200, `expected the board to start scrolled to the latest post, got ${anchor.start}`);
       for (let step = 0; step < 4; step += 1) await wheel({ x: anchor.x, y: anchor.y, deltaY: -320 });
-      await waitUntil(`document.querySelector('.agy-session-scroll').scrollTop < ${anchor.start - 120}`, 5000, 'wheel scroll up');
-      assert.equal(await evaluate(`Math.round(document.querySelector('.agy-session-toolbar').getBoundingClientRect().top)`), 0, 'tab strip must stay pinned while the wheel scrolls the board');
+      await waitUntil(`(${scrollTopOf}) < ${anchor.start - 120}`, 5000, 'wheel scroll up');
+      assert.equal(await evaluate(`Math.round(document.querySelector('.agy-session-header').getBoundingClientRect().top)`), anchor.pinnedAt, 'tab strip must stay pinned while the wheel scrolls the board');
       await waitUntil(`Boolean(document.querySelector('.agy-latest-button'))`, 3000, 'latest button after wheel up');
       // 滚轮滚动是带惯性的动画：等 scrollTop 连续几帧不变再记录“用户停在这里”的位置。
       parkedAfterWheel = await evaluate(`new Promise((resolve) => {
         let last = -1; let stable = 0;
         const tick = () => {
-          const top = Math.round(document.querySelector('.agy-session-scroll').scrollTop);
+          const top = ${scrollTopOf};
           stable = top === last ? stable + 1 : 0; last = top;
           if (stable >= 4) resolve(top); else requestAnimationFrame(tick);
         };
         tick();
       })`, true);
+      assert.ok(parkedAfterWheel < anchor.start - 120, `the wheel must really move the board: ${anchor.start} -> ${parkedAfterWheel}`);
+      // 宿主投影高频重发（真机上每次 live 游标/成员状态轮询都会重发 board）+ 新消息到达，
+      // 用户已经往上滚了，就绝不能被自动滚底抢回去。
+      await evaluate(`window.__previewChurnStart(16)`);
       await evaluate(`window.__previewAppendPost()`);
       await waitUntil(`document.querySelector('.agy-unread-badge')?.textContent === '1'`, 5000, 'unread badge after a new post');
-      await evaluate('new Promise((resolve) => setTimeout(resolve, 260))', true);
-      const afterWheel = await evaluate(`Math.round(document.querySelector('.agy-session-scroll').scrollTop)`);
+      await evaluate('new Promise((resolve) => setTimeout(resolve, 400))', true);
+      await evaluate(`window.__previewChurnStop()`);
+      const afterWheel = await evaluate(`(${scrollTopOf})`);
       assert.ok(Math.abs(afterWheel - parkedAfterWheel) <= 8, `a new post must not move a wheel-scrolled board (${parkedAfterWheel} -> ${afterWheel})`);
-      assert.equal(await evaluate(`Math.round(document.querySelector('.agy-session-toolbar').getBoundingClientRect().top)`), 0);
-      for (let step = 0; step < 14; step += 1) await wheel({ x: anchor.x, y: anchor.y, deltaY: 640 });
-      await waitUntil(`(() => { const element = document.querySelector('.agy-session-scroll'); return element.scrollHeight - element.clientHeight - element.scrollTop < 24; })()`, 5000, 'wheel scroll back to latest');
+      assert.equal(await evaluate(`Math.round(document.querySelector('.agy-session-header').getBoundingClientRect().top)`), anchor.pinnedAt);
+      for (let step = 0; step < 18; step += 1) await wheel({ x: anchor.x, y: anchor.y, deltaY: 640 });
+      await waitUntil(`(${scrollAtBottomOf})`, 5000, 'wheel scroll back to latest');
       await waitUntil(`!document.querySelector('.agy-latest-button')`, 3000, 'latest button cleared at the bottom');
     },
   });
@@ -333,6 +378,55 @@ test('real Edge mouse wheel scrolls the board, keeps tabs pinned and never snaps
   assert.equal(result.metrics.session.scroll.atBottom, true, JSON.stringify(result.metrics.session.scroll));
   assert.equal(result.metrics.session.latestButton, false);
   assert.ok(parkedAfterWheel !== null);
+});
+
+// 非受限文档：宿主没有把视图放进固定高度容器（height:auto / overflow:visible），
+// 滚轮驱动 window，页签相对视口吸顶，新消息到底/上滚不抢。
+test('real Edge unconstrained document scrolling drives the wheel, keeps tabs pinned at the viewport top', {
+  skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
+  timeout: 40000,
+}, async () => {
+  let parkedAbove = null;
+  let start = 0;
+  const result = await capturePreview({
+    html: await browserHtml('normal', 15000, 'session', false), viewport: { width: 375, height: 800 },
+    page: 'session', tab: 'messages', edgePath: findEdge(),
+    probe: async ({ evaluate, waitUntil, wheel }) => {
+      // ① 非受限文档里没有任何 overflow 祖先：面板 height:auto、overflow visible，滚动器就是文档。
+      assert.equal(await evaluate(`(${scroller}) === document.scrollingElement`), true);
+      // 面板高度跟着内容走（height:auto 的已用值 = 内容高），且自己不形成裁剪盒。
+      assert.equal(await evaluate(`(() => { const element = document.querySelector('.agy-session'); return Math.abs(element.scrollHeight - element.clientHeight) <= 1; })()`), true);
+      assert.equal(await evaluate(`getComputedStyle(document.querySelector('.agy-session')).overflowY`), 'visible');
+      assert.equal(await evaluate(`document.documentElement.scrollHeight > innerHeight + 1`), true);
+      // ② 发 wheel，document.scrollingElement.scrollTop 必须真的变大（0.4.1 在这里是 0）。
+      start = await evaluate(`Math.round(document.scrollingElement.scrollTop)`);
+      for (let step = 0; step < 4; step += 1) await wheel({ x: 180, y: 500, deltaY: -320 });
+      await waitUntil(`document.scrollingElement.scrollTop < ${start - 80}`, 5000, 'wheel scroll up in the document');
+      // ③ 页签在滚动后的 top 仍贴着视口顶部附近（sticky 生效）。
+      const pinned = await evaluate(`Math.round(document.querySelector('.agy-session-header').getBoundingClientRect().top)`);
+      assert.ok(pinned >= -1 && pinned <= 1, `sticky tab strip must sit at the viewport top after scrolling, got ${pinned}`);
+      parkedAbove = await evaluate(`new Promise((resolve) => {
+        let last = -1; let stable = 0;
+        const tick = () => { const top = Math.round(document.scrollingElement.scrollTop); stable = top === last ? stable + 1 : 0; last = top; if (stable >= 4) resolve(top); else requestAnimationFrame(tick); };
+        tick();
+      })`, true);
+      assert.ok(parkedAbove < start - 80, `wheel did not move the document: ${start} -> ${parkedAbove}`);
+      // ④ 新消息到达时用户已经上滚：不能抢回底部，只加未读数。
+      await evaluate(`window.__previewAppendPost()`);
+      await waitUntil(`document.querySelector('.agy-unread-badge')?.textContent === '1'`, 5000, 'unread badge in the document flow');
+      await evaluate('new Promise((resolve) => setTimeout(resolve, 300))', true);
+      const afterAppend = await evaluate(`Math.round(document.scrollingElement.scrollTop)`);
+      assert.ok(Math.abs(afterAppend - parkedAbove) <= 8, `a new post must not move a document-scrolled board (${parkedAbove} -> ${afterAppend})`);
+      // 点「最新 ↓」回到最底。
+      await evaluate(`document.querySelector('.agy-latest-button').click()`);
+      await waitUntil(`document.documentElement.scrollHeight - document.documentElement.clientHeight - document.scrollingElement.scrollTop < 24`, 5000, 'back to latest in the document');
+      await waitUntil(`!document.querySelector('.agy-latest-button')`, 3000, 'latest button cleared');
+    },
+  });
+  assert.equal(result.metrics.session.posts, 15);
+  assert.equal(result.metrics.session.scroll.selector, 'document');
+  assert.equal(result.metrics.session.scroll.atBottom, true, JSON.stringify(result.metrics.session.scroll));
+  assert.ok(parkedAbove !== null);
 });
 
 // 全屏关系图必须撑满视口：容器、画布与六边形网格都按视口重新计算，退出后恢复卡片尺寸。
@@ -389,7 +483,8 @@ test('real Edge fullscreen graph fills the viewport and restores the card', {
   }
   assert.ok(overlay, 'css overlay measurement missing');
   assert.ok(Math.abs(overlay.width - overlay.viewport.width) <= 1 && Math.abs(overlay.height - overlay.viewport.height) <= 1, `css overlay must cover the viewport: ${JSON.stringify(overlay)}`);
-  assert.equal(result.metrics.session.layout.find(region => region.selector === '.agy-session-toolbar').rect.y, 0);
+  // 页签行仍然钉在宿主滚动盒的上沿（宿主页头之下），不会被退出全屏打乱。
+  assert.equal(result.metrics.session.layout.find(region => region.selector === '.agy-session-header').rect.y, result.metrics.session.host.scrollBody.y);
   assert.equal(result.metrics.document.horizontalOverflow, false);
   const restored = result.metrics.session.graphNodeRects.length;
   assert.equal(restored, 6);
@@ -423,8 +518,12 @@ test('real Edge hexagon avatars are circular, non-overlapping and inside the nod
           const ry = node.hex.height / 2;
           const centerX = node.hex.left + rx;
           const centerY = node.hex.top + ry;
+          // 正六边形：外接盒宽高比必须等于 2/√3（≈1.1547）。0.4.1 的 1.45 就是用户说的「压扁」。
+          assert.ok(Math.abs(node.hex.width / node.hex.height - 2 / Math.sqrt(3)) < 0.01,
+            `hexagon ${JSON.stringify({ width: node.hex.width, height: node.hex.height })} is not regular`);
           const ratio = node.block.height / node.hex.height;
-          assert.ok(ratio >= 0.6 && ratio <= 0.8, `avatar block ratio ${ratio.toFixed(3)} outside 0.6-0.8: ${JSON.stringify(node)}`);
+          // 单人 70%；正六边形里并排两人的几何上限约 0.536，所以下限放到 0.5。
+          assert.ok(ratio >= 0.5 && ratio <= 0.8, `avatar block ratio ${ratio.toFixed(3)} outside 0.5-0.8: ${JSON.stringify(node)}`);
           // 圆形：不能用圆角方块直接压描边。
           for (const circle of node.circles) {
             assert.equal(circle.radius, '50%', `avatar is not circular: ${JSON.stringify(circle)}`);

@@ -455,7 +455,15 @@ test('real Edge fullscreen graph fills the viewport and restores the card', {
           left: Math.min(total.left, node.x), top: Math.min(total.top, node.y),
           right: Math.max(total.right, node.x + node.width), bottom: Math.max(total.bottom, node.y + node.height),
         }), { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
-        return { card: box(card), canvas: box(canvas), svg: box(svg), union, nodes, viewport: { width: innerWidth, height: innerHeight } };
+        // 标签是否被 SVG 视口裁掉：底行节点的 label.bottom 不能超过画布底边。
+        const labels = [...document.querySelectorAll('.agy-hex-node')].map((element) => {
+          const label = element.querySelector('.agy-hex-label');
+          if (!label) return null;
+          const rect = label.getBoundingClientRect();
+          const children = [...label.children].map((child) => ({ scroll: child.scrollHeight, client: child.clientHeight, className: child.className }));
+          return { bottom: Math.round(rect.bottom), scroll: label.scrollHeight, client: label.clientHeight, children };
+        }).filter(Boolean);
+        return { card: box(card), canvas: box(canvas), svg: box(svg), union, nodes, labels, viewport: { width: innerWidth, height: innerHeight } };
       })()`);
       await evaluate(`document.querySelector('[aria-label="退出全屏"]').click()`);
       await waitUntil(`!document.querySelector('.agy-graph-card.is-fullscreen') && !document.fullscreenElement && document.querySelector('[aria-label="全屏"]')?.getClientRects().length > 0`, 5000, 'fullscreen exit');
@@ -480,6 +488,15 @@ test('real Edge fullscreen graph fills the viewport and restores the card', {
   for (const node of fill.nodes) {
     assert.ok(node.x >= fill.canvas.x - 1 && node.x + node.width <= fill.canvas.x + fill.canvas.width + 1, `node ${JSON.stringify(node)} clipped horizontally by ${JSON.stringify(fill.canvas)}`);
     assert.ok(node.y >= fill.canvas.y - 1 && node.y + node.height <= fill.canvas.y + fill.canvas.height + 1, `node ${JSON.stringify(node)} clipped vertically by ${JSON.stringify(fill.canvas)}`);
+  }
+  // 全屏下标签既不能被容器压扁，也不能被 SVG 视口裁掉（0.5.6 底行曾裁掉 31px）。
+  for (const label of fill.labels) {
+    assert.ok(label.scroll <= label.client + 1, `fullscreen label squashed: scroll=${label.scroll} client=${label.client}`);
+    for (const child of label.children) {
+      assert.ok(child.scroll <= child.client + 1, `fullscreen label child squashed: ${child.className} scroll=${child.scroll} client=${child.client}`);
+    }
+    assert.ok(label.bottom <= fill.canvas.y + fill.canvas.height + 1,
+      `fullscreen label is clipped by the canvas: label.bottom=${label.bottom} canvas.bottom=${fill.canvas.y + fill.canvas.height}`);
   }
   assert.ok(overlay, 'css overlay measurement missing');
   assert.ok(Math.abs(overlay.width - overlay.viewport.width) <= 1 && Math.abs(overlay.height - overlay.viewport.height) <= 1, `css overlay must cover the viewport: ${JSON.stringify(overlay)}`);
@@ -513,7 +530,8 @@ test('real Edge circular node avatars are non-overlapping and inside the node', 
           const labelElement = node.querySelector('.agy-hex-label');
           const title = node.querySelector('.agy-hex-alias');
           return { hex, block, circles, titleTop: title ? title.getBoundingClientRect().top : null,
-            label: labelElement ? { scroll: labelElement.scrollHeight, client: labelElement.clientHeight } : null };
+            label: labelElement ? { scroll: labelElement.scrollHeight, client: labelElement.clientHeight,
+              children: [...labelElement.children].map((child) => ({ className: child.className, scroll: child.scrollHeight, client: child.clientHeight })) } : null };
         })`);
         assert.equal(nodes.length, 6);
         for (const node of nodes) {
@@ -552,9 +570,12 @@ test('real Edge circular node avatars are non-overlapping and inside the node', 
             assert.ok(distance >= first.width / 2 + second.width / 2 - 1, `avatars overlap: ${JSON.stringify({ first, second })}`);
           }
           // 标签区不得压扁内容：三行 + 进度行的自然高度必须被容器容纳（0.5.5 全屏曾被压到 0.666×）。
-          const fit = await node.__labelFit;
-          assert.ok(fit === null || fit.scroll <= fit.client + 1,
-            `label content is clipped: scrollHeight=${fit?.scroll} clientHeight=${fit?.client}`);
+          // 标签内容不得被压扁：容器与每个子项都要 scrollHeight ≤ clientHeight + 1。
+          const fit = node.__labelFit;
+          assert.ok(fit === null || fit.scroll <= fit.client + 1, `label content is clipped: scrollHeight=${fit?.scroll} clientHeight=${fit?.client}`);
+          for (const child of fit?.children ?? []) {
+            assert.ok(child.scroll <= child.client + 1, `label child clipped: ${child.className} scroll=${child.scroll} client=${child.client}`);
+          }
           // 标题与进度文字必须离开节点边线（约 4px 视觉间距）。
           assert.ok(node.titleTop !== null && node.titleTop >= node.hex.bottom + 4, `title text touches the node edge: ${JSON.stringify({ titleTop: node.titleTop, hex: node.hex })}`);
           assert.ok(node.circles.length >= 1 && node.circles[0].width >= 55, `avatar rendered only ${node.circles[0]?.width}px wide in a ${node.hex.width}px node`);

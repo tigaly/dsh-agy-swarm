@@ -14,6 +14,7 @@
   "files": [
     "index.js",
     "src",
+    "assets",
     "lib/client.js",
     "lib/avatar.js",
     "lib/typert.host.js",

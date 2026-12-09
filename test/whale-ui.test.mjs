@@ -13,18 +13,23 @@ test('鲸群四页签 IA、计数徽标与设置父级顺序保持稳定', async
   assert.match(source, /name: `settings\.section\.icon`, id: `agy-swarm`, order: 12/);
 });
 
-test('角色头像同会话稳定、协调者固定且有六种成员变体', () => {
+test('角色头像同会话稳定、协调者固定且成员变体覆盖十个角色', () => {
   assert.equal(avatarSeedOf('coordinator'), 0);
   assert.equal(avatarSeedOf(' Coordinator '), 0);
   const names = ['ui', 'api', 'tester', 'docs', 'reviewer', 'researcher', 'frontend', 'backend', 'security'];
   assert.ok(names.every(name => avatarSeedOf(name) === avatarSeedOf(name)));
-  assert.deepEqual([...new Set(names.map(avatarSeedOf))].sort(), [1, 2, 3, 4, 5, 6]);
+  // FNV 落桶在 10 个桶里不保证 9 个名字全不同，但必须都在成员区间内且分散开
+  const seeds = [...new Set(names.map(avatarSeedOf))].sort((left, right) => left - right);
+  assert.ok(seeds.every(seed => seed >= 1 && seed <= 10), `种子越界: ${seeds}`);
+  assert.ok(seeds.length >= 5, `变体分布过于集中: ${seeds}`);
   const svg = avatarSvg('ui', { size: 32 });
   assert.equal(svg, avatarSvg('ui', { size: 32 }));
-  assert.match(svg, /viewBox="0 0 64 64"/);
+  assert.match(svg, /viewBox="0 0 256 256"/);
   assert.match(svg, /shape-rendering:geometricPrecision/);
   assert.match(svg, /--agy-avatar-hair:/);
-  assert.ok((svg.match(/<path /g) || []).length > 8);
+  // 真实素材：内联 WebP data URI，不再有手绘 path
+  assert.match(svg, /<image href="data:image\/webp;base64,[A-Za-z0-9+/=]+"/);
+  assert.doesNotMatch(svg, /<path /);
   assert.match(avatarSvg('ui', { exited: true }), /is-exited/);
   assert.equal(avatarSvg('ui', { coordinator: true }), avatarSvg(0));
 });

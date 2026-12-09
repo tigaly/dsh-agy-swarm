@@ -96,3 +96,8 @@ node tools/preview/preview.mjs --page messages --scroll top --width 800 --out .a
 `--scroll top` 的截图用于确认「滚到最上面后页签仍在视口顶部」，`--scroll bottom` 用于确认底部同样常驻。全屏前后各一张需要交互，用 `capturePreview` 的 `probe`（`evaluate` / `wheel` / `input`）在脚本里点击 `[aria-label="全屏"]` 之后截图。
 
 需要重新生成投递包时，在源码目录运行 `npm pack --ignore-scripts`。`package.json` 已列出宿主代码、Web 入口、测试和两份说明。
+
+## 已知测试边界
+
+- `src/auto.js` 的「已有 active board 就跳过」守卫没有独立断言；同一不变量由 `src/runtime.js` 的 `open()` 兜底（会直接 throw），删掉这层守卫只会多跑一次 `validateRoute`，不影响正确性。补断言时建议断言「board active 时不产生任何 start 尝试」。
+- 关系图六边形的几何断言用与实现同源的精确边距公式（`test/client.test.mjs` 的 `inside()`）；不要退回 4 轴 + 4×45° 采样，斜边法线不在 45° 上，大 `ry` 时会漏判越界（历史上漏过 2.48px）。验证方法：把实现改回采样，`node --test test/client.test.mjs` 应出现 1 fail。

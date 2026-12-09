@@ -339,11 +339,14 @@ test('fullscreen honeycomb rebuilds its grid from the viewport box', () => {
 
 // 六边形内的头像排版：单人 70%、双人并排各 ~62%（不叠放）、三人以上网格，且都在六边形内。
 test('hexagon avatar layout keeps avatars circular, separate and inside the node', () => {
+  // 与被测实现同源的精确判定：圆心到六条边的距离都要 ≥ 半径。
+  // 不能用 4 轴 + 4×45° 采样——斜边法线不在 45° 上，采样会漏掉大 ry 时的越界（曾漏 2.48px）。
   const inside = (rx, ry, { x, y }, radius) => {
-    const diagonal = radius * Math.SQRT1_2
-    const points = [[x, y - radius], [x, y + radius], [x - radius, y], [x + radius, y]]
-    for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) points.push([x + sx * diagonal, y + sy * diagonal])
-    return points.every(([px, py]) => Math.abs(py) <= ry + 0.5 && Math.abs(px) <= rx * (1 - Math.abs(py) / (2 * ry)) + 0.5)
+    const absX = Math.abs(x)
+    const absY = Math.abs(y)
+    if (absY + radius > ry) return false
+    const distance = (2 * ry * (rx - absX) - rx * absY) / Math.hypot(2 * ry, rx)
+    return distance >= radius
   }
   for (const [rx, ry] of [[135, 93], [106, 73], [142, 98]]) {
     const single = pure.hexAvatarLayout(rx, ry, 1)

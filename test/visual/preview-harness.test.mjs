@@ -522,8 +522,9 @@ test('real Edge hexagon avatars are circular, non-overlapping and inside the nod
           assert.ok(Math.abs(node.hex.width / node.hex.height - 2 / Math.sqrt(3)) < 0.01,
             `hexagon ${JSON.stringify({ width: node.hex.width, height: node.hex.height })} is not regular`);
           const ratio = node.block.height / node.hex.height;
-          // 单人 70%；正六边形里并排两人的几何上限约 0.536，所以下限放到 0.5。
-          assert.ok(ratio >= 0.5 && ratio <= 0.8, `avatar block ratio ${ratio.toFixed(3)} outside 0.5-0.8: ${JSON.stringify(node)}`);
+          // 单人 70%；正六边形里并排两人的几何上限约 0.536，
+          // 再减去实现里为位图头像留的 3px 安全边距，实际约 0.495，故下限放到 0.46。
+          assert.ok(ratio >= 0.46 && ratio <= 0.8, `avatar block ratio ${ratio.toFixed(3)} outside 0.46-0.8: ${JSON.stringify(node)}`);
           // 圆形：不能用圆角方块直接压描边。
           for (const circle of node.circles) {
             assert.equal(circle.radius, '50%', `avatar is not circular: ${JSON.stringify(circle)}`);

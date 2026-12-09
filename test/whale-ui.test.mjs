@@ -62,7 +62,7 @@ test('会话页改成宿主滚动 + 吸顶页签，面板自己不再是滚动�
   // 在真机上会让滚轮被一个不可滚的 scroll container 吞掉。
   assert.doesNotMatch(source, /\.agy-session-scroll\{[^}]*overscroll-behavior:contain/);
   // 「最新 ↓」要固定在视口上（面板随宿主滚动，absolute 会滚出屏幕），并抬到宿主 composer 之上。
-  assert.match(source, /\.agy-latest-button\{position:fixed;right:24px;bottom:calc\(var\(--dsh-composer-height,0px\) \+ 16px\)/);
+  assert.match(source, /\.agy-latest-button\{position:fixed;right:24px;bottom:calc\(var\(--dsh-composer-height,152px\) \+ 16px\)/);
   // 吸顶过滤条排在页签行下面：偏移量走 --agy-sticky-tabs，且窄屏覆写必须写在基础值之后
   // （同优先级下源序靠后者才生效，写反了会在过滤条上方漏出一条 6px 的内容缝）。
   assert.match(source, /top:var\(--agy-sticky-tabs,58px\)/);

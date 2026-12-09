@@ -377,8 +377,16 @@ test('hexagon avatar layout keeps avatars circular, separate and inside the node
     const pair = pure.hexAvatarLayout(rx, ry, 2)
     assert.equal(pair.columns, 2)
     assert.equal(pair.rows, 1)
-    // 正六边形的斜边就是内切圆（半径 = ry），并排两圆的上限约短边的 0.536，这里只能取到 0.5 左右。
-    assert.ok(pair.ratio >= 0.5 && pair.ratio <= 0.8, `pair ratio ${pair.ratio} outside 0.5-0.8`)
+    // 正六边形的斜边就是内切圆（半径 = ry），并排两圆的上限约短边的 0.536；
+    // 再为位图头像留 3px 安全边距（高 DPR/缩放下贴边会显得溢出），实际落在 0.495 左右。
+    assert.ok(pair.ratio >= 0.46 && pair.ratio <= 0.8, `pair ratio ${pair.ratio} outside 0.46-0.8`)
+    // 边距必须是「留白」而不是「刚好贴边」：多成员档至少留 3px，避免视觉溢出争议。
+    const pairLayout = pure.hexAvatarLayout(rx, ry, 2)
+    for (const position of pairLayout.positions) {
+      const radius = pairLayout.size / 2
+      const distance = (2 * ry * (rx - Math.abs(position.x)) - rx * Math.abs(position.y)) / Math.hypot(2 * ry, rx)
+      assert.ok(distance - radius >= 3 - 0.51, `pair avatar margin ${(distance - radius).toFixed(2)}px is tighter than the 3px safety inset`)
+    }
     for (const layout of [single, pair, pure.hexAvatarLayout(rx, ry, 3), pure.hexAvatarLayout(rx, ry, 4)]) {
       assert.ok(layout.ratio <= 0.8, `layout ratio ${layout.ratio} exceeds 0.8`)
       for (const position of layout.positions) assert.ok(inside(rx, ry, position, layout.size / 2), `avatar at ${JSON.stringify(position)} pokes out of ${rx}x${ry}`)
@@ -391,7 +399,9 @@ test('hexagon avatar layout keeps avatars circular, separate and inside the node
   // 小而窄的六边形：不越界 + 不重叠 + 尺寸仍可用。
   const small = { rx: 40 * regular, ry: 40 }
   const narrow = pure.hexAvatarLayout(small.rx, small.ry, 2)
-  assert.ok(narrow.size > 12 && narrow.ratio >= 0.5, `narrow ratio ${narrow.ratio}`)
+  // 小六边形（ry=40）叠加 3px 安全边距后并排两圆只能到短边 0.46 左右；
+  // 断言的是「尺寸可用 + 不越界 + 不重叠」，不硬套大尺寸的 0.5。
+  assert.ok(narrow.size > 12 && narrow.ratio >= 0.44, `narrow ratio ${narrow.ratio}`)
   for (const position of narrow.positions) assert.ok(inside(small.rx, small.ry, position, narrow.size / 2), 'narrow avatar pokes out')
   assert.ok(Math.hypot(narrow.positions[0].x - narrow.positions[1].x, narrow.positions[0].y - narrow.positions[1].y) >= narrow.size - 0.5)
 })

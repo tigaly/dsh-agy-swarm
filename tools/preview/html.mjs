@@ -42,6 +42,15 @@ const themeCss = String.raw`
   --dsw-alias-border-radius-lg: 12px;
   --dsw-alias-border-radius-md: 8px;
   --dsw-alias-border-radius-sm: 6px;
+  /* primitives 的 Switch / 信息图标用到的 token：对照 ui-theme 的 design-platform.css 浅色值补齐，
+     否则预览里开关会渲染成透明轨道（真实 DSH 由主题包提供，不依赖这里）。 */
+  --dsw-alias-brand-primary: #0f1115;
+  --dsw-alias-label-primary-foreground: #f9fafb;
+  --dsw-alias-switch-thumb: #f9fafb;
+  --dsw-alias-label-caption: #adb2b8;
+  --dsw-alias-interactive-bg-active: rgba(38, 49, 72, 0.1);
+  --dsw-radius-sm: 8px;
+  --dsw-focus-ring-color: var(--dsw-alias-state-business-primary);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; min-width: 0; background: var(--dsw-alias-bg-base); }

@@ -435,6 +435,8 @@ test('module registers settings, session conversation tab and legacy slots witho
   const modeSlot = bySlot.get('conversation.input.model.options')
   assert.equal(modeSlot.id, 'agy-swarm-mode')
   assert.equal(modeSlot.locale, 'dsh-agy-swarm')
+  // list slot 按 priority 再 order 排序；显式 order 保证我们的行恒定紧贴内置行、不随激活次序漂移。
+  assert.equal(modeSlot.order, 10)
   assert.equal(typeof modeSlot.inject, 'function')
   assert.deepEqual(Object.keys(modeSlot.inject('session-1')), ['setAutoMode'])
   assert.ok(registrations.every(item => typeof item.registration.component === 'function'))
@@ -862,7 +864,16 @@ test('settings CSS covers intrinsic grids, narrow rule and worker layouts, and v
   assert.ok(css)
   assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b/i, 'colors must come from DSH theme tokens')
   assert.match(css, /\.agy-swarm summary:focus-visible/)
-  assert.match(css, /\.agy-switch\{[^}]*min-height:36px/)
+  // 开关必须是 DSH 原生视觉规格：轨道 36×20 + 2px 内边距、999px 圆角、橡胶滑块 16px + 16px 位移。
+  assert.match(css, /\.agy-switch\{[^}]*width:36px;height:20px;margin:0;padding:2px;border:0;border-radius:999px/)
+  assert.match(css, /\.agy-switch\[aria-checked=true\]\{background:var\(--dsw-alias-brand-primary\)\}/)
+  assert.match(css, /\.agy-switch-thumb\{[^}]*width:16px;height:16px;border-radius:50%/)
+  assert.match(css, /\.agy-switch\[aria-checked=true\] \.agy-switch-thumb\{transform:translate\(16px\)\}/)
+  // 行布局与内置 TeamModeToggle 一致：34px 行高、gap 16、13px 字号、20px 行高。
+  assert.match(css, /\.agy-mode-row\{[^}]*gap:16px;min-height:34px;margin:0;padding:0 8px/)
+  assert.match(css, /\.agy-mode-label\{display:inline-flex;align-items:center;gap:4px;min-width:0\}/)
+  assert.match(css, /\.agy-mode-info\{[^}]*width:20px;height:20px[^}]*color:var\(--dsw-alias-label-caption\)/)
+  assert.match(source, /'mode\.infoLabel': `关于鲸群协作`/)
   assert.match(css, /\.agy-choice-grid\{grid-template-columns:repeat\(auto-fit,minmax\(210px,1fr\)\)/)
   assert.match(css, /\.agy-choice-card\[aria-checked=true\]/)
   assert.match(css, /\.agy-rule-controls\{/)

@@ -71,7 +71,7 @@ function avatarBox(seed, size, extra = {}) {
   return `<span class="box" style="--size:${size}px;--radius:${radius}px">${svg}</span>`;
 }
 
-/** 六边形裁切预览：把头像塞进 70% 内切圆的圆形头像里，验证不留白、不被切到五官。 */
+/** 圆形节点裁切预览（0.5.2 起节点是圆）：把头像塞进节点圆 70% 的圆形头像里，验证不留白、不被切到五官。 */
 function hexTile(seed, size) {
   const inner = Math.round(size * 0.7);
   return `<div class="hex" style="--hex:${size}px"><span class="hex-clip">${avatarBox(seed, inner, { radius: Math.round(inner / 2) })}</span></div>`;
@@ -121,9 +121,9 @@ function buildHtml() {
     overflow: hidden; background: var(--dsw-alias-label-primary, #e6e3ef); }
   .box svg { display: block; width: 100%; height: 100%; }
   .hexcell { width: 84px; }
-  .hex { position: relative; width: var(--hex); height: calc(var(--hex) * 1.1547);
-    display: grid; place-items: center;
-    clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+  /* .hex 是 0.4.x 的正六边形历史类名；节点几何自 0.5.2 起是圆，这里按圆预览。 */
+  .hex { position: relative; width: var(--hex); height: var(--hex);
+    display: grid; place-items: center; border-radius: 50%;
     background: #ffffff10; box-shadow: inset 0 0 0 1px #ffffff2a; }
   .hex-clip { display: grid; place-items: center; border-radius: 50%; overflow: hidden; }
   .exitedcell { width: 84px; }
@@ -139,7 +139,7 @@ function buildHtml() {
 </style></head>
 <body>
   <h1>鲸群头像对照表 · chen-006/meow-ai-arena 授权素材</h1>
-  <p class="hint">每行一个角色；中间是 24 / 32 / 48 / 64 / 96px 五档实际尺寸、六边形内缩 70% 裁切与退出态（灰度 + 虚线）。上面深色、下面浅色；头像按应用内的圆角裁切显示。</p>
+  <p class="hint">每行一个角色；中间是 24 / 32 / 48 / 64 / 96px 五档实际尺寸、圆形节点内缩 70% 裁切与退出态（灰度 + 虚线）。上面深色、下面浅色；头像按应用内的圆角裁切显示。</p>
   <div class="bgwrap">${table('dark')}</div>
   ${table('light')}
   <div class="legend">

@@ -68,7 +68,7 @@ npm test
 
 ### 会话面板与关系图的真实浏览器回归
 
-下面这组用例启动真实 Edge（headless + CDP），直接对渲染后的会话面板发滚轮事件、测量页签位置、全屏容器尺寸和六边形头像比例，不使用任何 mock 浏览器。React UMD 从仓库 `node_modules`、DSH profile 或 `N:\pi-tmp\swarm-preview-deps` 自动探测。
+下面这组用例启动真实 Edge（headless + CDP），直接对渲染后的会话面板发滚轮事件、测量页签位置、全屏容器尺寸和圆形节点/圆内头像比例，不使用任何 mock 浏览器。React UMD 从仓库 `node_modules`、DSH profile 或 `N:\pi-tmp\swarm-preview-deps` 自动探测。
 
 ```sh
 SWARM_PREVIEW_BROWSER_TEST=1 node --test test/visual/preview-harness.test.mjs
@@ -80,9 +80,25 @@ SWARM_PREVIEW_BROWSER_TEST=1 node --test test/visual/preview-harness.test.mjs
 | --- | --- |
 | `real Edge mouse wheel scrolls the board, keeps tabs pinned and never snaps back` | 在**真机 DOM 链**（`.root → .body → .scrollBody{overflow-y:auto} → [data-slot] → .viewArea`）里用 `Input.dispatchMouseEvent(mouseWheel)` 真发滚轮：解析出的滚动器必须是 `.scrollBody`、`.agy-session-scroll` 必须不可滚且 `overscroll-behavior:auto`；滚轮后宿主 `scrollTop` 必须真的变化；滚动前后 `.agy-session-header` 的 `getBoundingClientRect().top` 不变（吸顶）；`__previewChurnStart(16)` 高频重投影 + 新消息到达时，`scrollTop` 偏移 ≤8px 并出现未读徽标 |
 | `real Edge unconstrained document scrolling drives the wheel, keeps tabs pinned at the viewport top` | **非受限文档**（`--layout page`，`height:auto / overflow:visible`）：滚轮后 `document.scrollingElement.scrollTop` 必须变大；滚动后页签 `top` 仍在 0±1px；新消息到达时上滚位置不被抢（≤8px）且出现未读；点「最新 ↓」回到文档底部 |
-| `real Edge fullscreen graph fills the viewport and restores the card` | 全屏卡片尺寸与 `innerWidth/innerHeight` 差 ≤1px；画布与 `svg` 撑满画布；六边形网格横向 >=75% 画布且无节点越界；退出后按钮状态恢复；再用 CSS 覆盖层 + Esc 复验同一行为 |
-| `real Edge hexagon avatars are circular, non-overlapping and inside the node` | 800px 与 375px 两档：六边形外接盒宽高比 = `2/√3`（±0.01，正六边形）；头像块高度 / 六边形高度 ∈ [0.5, 0.8]（正六边形并排两人的几何上限约 0.536）；头像为 `border-radius:50%` 的圆、互不重叠、四角与四向极值都在六边形内；标题离开六边形 >= 4px；单个头像 >= 60px |
-| `real Edge compact honeycomb has finite replay time and non-overlapping nodes` | 375px 下六边形之间不重叠、回放时间不为 `NaN` |
+| `real Edge fullscreen graph fills the viewport and restores the card` | 全屏卡片尺寸与 `innerWidth/innerHeight` 差 ≤1px；画布与 `svg` 撑满画布；圆形节点网格横向 >=75% 画布且无节点越界；退出后按钮状态恢复；再用 CSS 覆盖层 + Esc 复验同一行为 |
+| `real Edge circular node avatars are non-overlapping and inside the node` | 800px 与 375px 两档：节点外接盒必须是**正方形**（宽高差 ≤1px，0.5.2 起为圆形）；头像块高度 / 节点直径 ∈ [0.34, 0.8]（单人约 0.7，并排两人约 0.46）；头像为 `border-radius:50%` 的圆、互不重叠、按 360 点采样全部落在节点圆内（含 1px 渲染容差）；主标签 `.agy-hex-alias` 离开节点边线 >= 4px；单个头像 >= 40px |
+| `real Edge compact graph has finite replay time and non-overlapping nodes` | 375px 下节点之间不重叠、回放时间不为 `NaN` |
+
+### 关系图图形验收（与现状对齐的必跑项）
+
+关系图节点自 0.5.2 起是**圆形**（`<circle>`），头像画在圆内并留 3px 呼吸边距；不再是正六边形。改样式或调布局后按下面命令复跑，列表里的五个 Edge 用例任一失败都不算通过：
+
+```sh
+SWARM_PREVIEW_BROWSER_TEST=1 node --test test/visual/preview-harness.test.mjs
+```
+
+- `real Edge mouse wheel scrolls the board, keeps tabs pinned and never snaps back`
+- `real Edge unconstrained document scrolling drives the wheel, keeps tabs pinned at the viewport top`
+- `real Edge fullscreen graph fills the viewport and restores the card`
+- `real Edge circular node avatars are non-overlapping and inside the node`
+- `real Edge compact graph has finite replay time and non-overlapping nodes`
+
+只跑关系图这组时用 `--test-name-pattern="fullscreen graph|circular node avatars|compact graph"` 过滤即可。
 
 ### 离线 harness 为什么要复刻真机 DOM 链
 
@@ -107,4 +123,4 @@ node tools/preview/preview.mjs --page messages --scroll top --width 800 --out .a
 ## 已知测试边界
 
 - `src/auto.js` 的「已有 active board 就跳过」守卫没有独立断言；同一不变量由 `src/runtime.js` 的 `open()` 兜底（会直接 throw），删掉这层守卫只会多跑一次 `validateRoute`，不影响正确性。补断言时建议断言「board active 时不产生任何 start 尝试」。
-- 关系图六边形的几何断言用与实现同源的精确边距公式（`test/client.test.mjs` 的 `inside()`）；不要退回 4 轴 + 4×45° 采样，斜边法线不在 45° 上，大 `ry` 时会漏判越界（历史上漏过 2.48px）。验证方法：把实现改回采样，`node --test test/client.test.mjs` 应出现 1 fail。
+- 关系图节点的几何断言用与实现同源的判定：圆形只有「圆心距 + 头像半径 ≤ 节点半径 − 3px」一条（`test/client.test.mjs` 的 `inside()`）。历史：六边形时代要按六条边的法线判定，4 轴 + 4×45° 采样会漏掉斜边（漏过 2.48px）；现在不要退回采样断言。验证方法：把 `inside()` 改回采样，`node --test test/client.test.mjs` 应出现 1 fail。

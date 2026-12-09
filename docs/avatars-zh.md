@@ -178,7 +178,7 @@ data URI 本身不会加载失败（不依赖网络和磁盘），所以正常�
 node tools/preview/avatar-sheet.mjs --out .artifacts/art/avatar-sheet.png
 ```
 
-输出一张对照图：11 个角色 × 24/32/48/64/96px 五档实际尺寸 + 六边形内缩 70% 裁切 + 退出态（灰度虚线），
+输出一张对照图：11 个角色 × 24/32/48/64/96px 五档实际尺寸 + 圆形节点内缩 70% 裁切 + 退出态（灰度虚线），
 深色与浅色两种背景，头像按应用内的圆角裁切显示（`.agy-avatar` 的 7px 圆角 + `overflow:hidden`）。
 
 自检标准（本轮逐张看过）：
@@ -186,4 +186,4 @@ node tools/preview/avatar-sheet.mjs --out .artifacts/art/avatar-sheet.png
 - 24px 下靠发色 + 脸型仍能分辨是谁，没有糊成一团；
 - 四角没有浅青描边残留、没有透明像素漏出底色；
 - 48px 以上五官清晰，96px 没有明显 WebP 压缩块；
-- 六边形/圆形裁切里人物不被切到眼睛。
+- 圆形裁切里人物不被切到眼睛。

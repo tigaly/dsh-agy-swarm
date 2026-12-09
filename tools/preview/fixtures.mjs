@@ -103,7 +103,7 @@ export function createBoard() {
   return {
     version: 3, id: 'session-preview', sessionId: 'session-preview',
     title: '鲸群插件 UI 与配置可靠性验收',
-    objective: '以静态数据复核概览、讨论板、成员目录、六边形回放和设置页；不连接真实 DSH，覆盖窄屏与宽屏布局。',
+    objective: '以静态数据复核概览、讨论板、成员目录、圆形关系图回放和设置页；不连接真实 DSH，覆盖窄屏与宽屏布局。',
     phase: 'active',
     members: [{
       id: 'agent-coordinator', name: 'coordinator', role: 'coordinator', state: 'working',

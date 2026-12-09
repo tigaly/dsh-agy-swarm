@@ -337,7 +337,7 @@ test('fullscreen honeycomb rebuilds its grid from the viewport box', () => {
   assert.equal(standard.width, 1000)
 })
 
-// 关系图节点是圆形（0.5.2：用户认为正六边形仍会「出格」，圆形只有一条判定）。
+// 关系图节点自 0.5.2 起是圆形（历史：此前用正六边形，用户认为它仍会「出格」；圆形只有一条判定）。
 // 三种视图（标准 / 紧凑 / 全屏网格）的 rx 必须等于 ry，也就是外接盒是正方形。
 test('all graph views use circular nodes', () => {
   const isCircle = (node) => Math.abs(node.rx - node.ry) < 1e-9

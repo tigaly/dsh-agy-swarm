@@ -2,11 +2,12 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import TYPERT, { ENDPOINTS, argsCodec, buildInvocation, resultCodec } from '../lib/typert.host.js'
-import { Config } from '../index.js'
+import { Config, name as pluginName } from '../index.js'
+import { MODE_EVENT, MODE_KEY, modeProjection } from '../src/mode.js'
 
 test('typert descriptors expose exactly the fixed Remote endpoint contract', () => {
   assert.equal(Array.isArray(TYPERT.invocations), true)
-  assert.deepEqual(ENDPOINTS, ['config', 'saveConfig', 'options', 'models', 'modelInfo', 'start', 'post', 'tell', 'revise', 'removeMember', 'stop'])
+  assert.deepEqual(ENDPOINTS, ['config', 'saveConfig', 'options', 'models', 'modelInfo', 'start', 'post', 'tell', 'revise', 'removeMember', 'stop', 'setMode'])
   assert.deepEqual(TYPERT.invocations.map(item => item.method), ENDPOINTS)
   assert.equal(TYPERT.package, 'dsh-agy-swarm')
   assert.equal(TYPERT.face, 'host')
@@ -68,4 +69,18 @@ test('exported Cordis Config schema supplies defaults and enforces normalized ru
   assert.throws(() => new Config({ rules: [{ name: 'Bad', keywords: ['x'], workers: [
     { name: 'coordinator', brief: 'bad', provider: 'test', model: 'base' },
   ] }] }), /reserved swarm name/)
+})
+
+test('the shipped client mirrors the Host endpoint list and reads the mode projection key', async () => {
+  const client = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')
+  for (const endpoint of ENDPOINTS) {
+    assert.ok(client.includes('`' + endpoint + '`'), `client must expose endpoint ${endpoint}`)
+  }
+  assert.equal(MODE_KEY, 'agySwarmMode')
+  assert.equal(modeProjection.key, MODE_KEY)
+  assert.match(MODE_EVENT, /^plugin:[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*)+$/)
+  assert.ok(client.includes('useProjection(`' + MODE_KEY + '`)'), 'the menu row reads the mode projection')
+  assert.ok(client.includes('conversation.input.model.options'), 'the switch shares the model menu')
+  assert.ok(client.includes('`setMode`'), 'the client saves the selection through the Remote endpoint')
+  assert.equal(pluginName, 'agy-swarm')
 })

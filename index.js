@@ -3,7 +3,9 @@ import { Service } from '@deepseek-ai/cordis'
 import * as sessionApi from '@deepseek-ai/dsh-session'
 import z from '@deepseek-ai/schemastery'
 import { WORKTREE, boardText, byName, message, nonblank, note, projection, revise } from './src/board.js'
+import { SwarmAutoStart } from './src/auto.js'
 import { DEFAULT_QUIET_MS, LIMITS, normalizeConfig } from './src/config.js'
+import { SwarmMode, modeProjection } from './src/mode.js'
 import { SwarmRemote } from './src/remote.js'
 import { SwarmRuntime } from './src/runtime.js'
 import { createSwarmService } from './src/service.js'
@@ -135,11 +137,14 @@ export async function apply(ctx, config) {
   const records = typeof sessionApi.appendPluginRecord === 'function'
     ? sessionApi : await import('@deepseek-ai/dsh-session-store')
   const handle = await ctx.sessionProjections.register(projection)
+  const modeHandle = await ctx.sessionProjections.register(modeProjection)
   const rt = new SwarmRuntime(ctx, handle, currentConfig.quietMs, records.appendPluginRecord)
+  const mode = new SwarmMode(modeHandle, records.appendPluginRecord)
+  const auto = new SwarmAutoStart({ rt, mode, config: () => currentConfig })
   const remote = new SwarmRemote(ctx, rt, () => currentConfig, next => {
     currentConfig = normalizeConfig(next)
     rt.quietMs = currentConfig.quietMs
-  })
+  }, mode)
   ctx.plugin(createSwarmService(Service, remote))
   ctx.effect(() => () => rt.dispose(), 'agy-swarm:runtime')
   registerSwarmTools(ctx, rt)
@@ -155,6 +160,11 @@ export async function apply(ctx, config) {
   ctx.on('agent/disposed', ({ agent }) => { rt.detach(agent) }, global)
   ctx.on('agent/status', ({ agent, status }) => rt.later(() => rt.agentStatus(agent, status)), global)
   ctx.on('session/event', (session, event) => {
+    if (event.type === 'user/message') {
+      const agent = ctx.agents.get(session.id)
+      if (agent?.session === session) rt.later(() => auto.maybeStart(agent, event.data))
+      return
+    }
     if (event.type === 'model/selection') {
       rt.later(() => {
         const agent = ctx.agents.get(session.id)

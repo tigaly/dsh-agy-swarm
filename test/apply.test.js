@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { apply } from '../index.js'
+import { MODE_EVENT, MODE_KEY, modeProjection } from '../src/mode.js'
+
+/**
+ * Wiring harness for the plugin entry: a Cordis-shaped Context records what the
+ * plugin registers, without a Host store, provider catalog or browser client.
+ */
+function harness(t) {
+  const inbox = [], warnings = [], registrations = [], commands = [], tools = [], listeners = {}
+  const root = { id: 'root', session: { id: 'root', header: { id: 'root' } }, status: 'idle', inbox,
+    model: { current: () => ({ provider: 'test', model: 'base' }) },
+    steer: message => inbox.push(message), followup: message => inbox.push(message), cancel() {} }
+  const child = { id: 'child', session: { id: 'child', header: { id: 'child', origin: 'subagent', parentSession: 'root' } }, inbox }
+  const states = new Map()
+  const ctx = {
+    on(name, listener) { (listeners[name] ||= []).push(listener) },
+    effect(create) { create() },
+    plugin(service) { ctx.service = service },
+    get() { return undefined },
+    fiber: { entry: 'entry' },
+    agents: { list: () => [root, child], get: id => id === 'root' ? root : id === 'child' ? child : undefined },
+    sessions: { flush: async () => {} },
+    logger: { warn: message => warnings.push(message) },
+    llm: { listModels: async () => [{ id: 'base' }], resolveCallConfig: async route => route },
+    subagents: { rootOf: agent => agent.session.header.origin === 'subagent' ? root : agent, getProvider: () => ({}),
+      resolveMaxDepth: () => 1, async sendMessage() { return 'accepted' }, interrupt() {} },
+    sessionProjections: {
+      async register(definition) {
+        registrations.push(definition.key)
+        states.set(definition.key, definition.init(root.session.header, 0))
+        return { stateOf: session => states.get(definition.key) }
+      },
+    },
+    commands: { register: command => commands.push(command) },
+    tools: { register: tool => tools.push(tool), guard() {}, get() {} },
+    systemPrompt: { section() {}, getSectionOrder() { return 100 } },
+  }
+  const emit = (session, event) => {
+    for (const listener of listeners['session/event'] ?? []) listener(session, event)
+  }
+  const mode = enabled => {
+    states.set(MODE_KEY, modeProjection.apply(states.get(MODE_KEY),
+      { seq: 1, type: MODE_EVENT, data: { enabled } }))
+  }
+  t.after(() => {})
+  return { ctx, root, child, inbox, warnings, registrations, commands, tools, listeners, emit, mode }
+}
+
+test('the plugin entry registers both projections, the command, the tools and the Session observers', async t => {
+  const f = harness(t)
+  await apply(f.ctx, {})
+  assert.deepEqual(f.registrations, ['agySwarm', MODE_KEY])
+  assert.deepEqual(f.commands.map(command => command.name), ['swarm'])
+  assert.equal(f.tools.length, 7)
+  assert.equal(typeof f.ctx.service, 'function', 'the Remote service class is handed to Cordis')
+  for (const name of ['subagent/start', 'subagent/end', 'agent/created', 'agent/disposed', 'agent/status', 'session/event']) {
+    assert.equal((f.listeners[name] ?? []).length, 1, `${name} has one observer`)
+  }
+})
+
+test('a committed user message only reaches the automatic start when the Session enabled it', async t => {
+  const f = harness(t)
+  await apply(f.ctx, {})
+  const message = { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'Fix the flaky test' }] } }
+  f.emit(f.root.session, message)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(f.inbox.length, 0, 'the default selection is off')
+  f.mode(true)
+  f.emit(f.root.session, message)
+  await new Promise(resolve => setImmediate(resolve))
+  // The harness Session cannot accept plugin records, so the attempt is contained
+  // and logged; the assertion proves the enabled message reached the start path.
+  assert.equal(f.warnings.length, 1)
+  assert.match(f.warnings[0], /agy-swarm auto start: /)
+  assert.equal(f.inbox.length, 0, 'a failed automatic start never sends guidance')
+})

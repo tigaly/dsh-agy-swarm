@@ -2,7 +2,7 @@ const PACKAGE = 'dsh-agy-swarm'
 const ARGS_SYMBOL = PACKAGE + '/typert#EndpointArgs'
 const RESULT_SYMBOL = PACKAGE + '/typert#JsonResult'
 // `remove` is Cordis Service's lifecycle method; the RPC action is deliberately named removeMember.
-export const ENDPOINTS = Object.freeze(['config', 'saveConfig', 'options', 'models', 'modelInfo', 'start', 'post', 'tell', 'revise', 'removeMember', 'stop'])
+export const ENDPOINTS = Object.freeze(['config', 'saveConfig', 'options', 'models', 'modelInfo', 'start', 'post', 'tell', 'revise', 'removeMember', 'stop', 'setMode'])
 
 function isPlainObject(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false

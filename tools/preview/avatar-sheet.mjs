@@ -1,11 +1,13 @@
 #!/usr/bin/env node
-// 头像对照图：把 lib/avatar.js 的 7 种变体 × 24/32/48/64px × 深浅两种背景渲染成一张 PNG。
+// 头像对照图：把 lib/avatar.js 的 11 种变体 × 24/32/48/64/96px × 深浅两种背景渲染成一张 PNG。
 // 只用本地 Edge 的 headless 截图，不引入 puppeteer/playwright，也不写仓库临时文件。
 //
 //   node tools/preview/avatar-sheet.mjs
 //   node tools/preview/avatar-sheet.mjs --out .artifacts/art/avatar-sheet.png --scale 2
 //
 // 说明：--scale 会把整页按 device scale factor 放大，用来检查 24px 是否糊边。
+// 头像按应用内的样子裁切（.agy-avatar 的 border-radius + overflow:hidden）：
+// 否则素材四角的透明像素和圆角效果看不到，对照图就不代表真实观感。
 
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -13,10 +15,20 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { avatarSeedOf, avatarSvg } from '../../lib/avatar.js';
+import { AVATAR_VARIANTS, avatarSeedOf, avatarSvg } from '../../lib/avatar.js';
 
-const SIZES = [24, 32, 48, 64];
-const LABELS = ['协调者', '蓝 · 成员', '青 · 成员', '粉 · 成员', '黄 · 成员', '绿 · 成员', '紫 · 成员'];
+const SIZES = [24, 32, 48, 64, 96];
+const DETAIL_SIZE = 96;
+const HEX_SIZE = 64;
+const EXITED_SIZE = 32;
+// 应用里 .agy-avatar 的圆角是固定 7px（设置页 9px、帖子 12px），这里按最常用的 7px 先看。
+const APP_RADIUS = 7;
+
+const ROWS = AVATAR_VARIANTS.map((variant, index) => ({
+  seed: index,
+  key: variant.key,
+  label: index === 0 ? `协调者 · ${variant.model}` : variant.model,
+}));
 
 function findEdge(explicitPath) {
   const candidates = [
@@ -52,25 +64,39 @@ function parseArgs(argv) {
   return options;
 }
 
-/** 六边形裁切预览：把头像塞进 70% 内切圆，验证不留白、不被切到五官。 */
+/** 应用里的头像容器：固定宽高 + 圆角 + overflow:hidden，SVG 铺满。 */
+function avatarBox(seed, size, extra = {}) {
+  const radius = extra.radius ?? APP_RADIUS;
+  const svg = avatarSvg(seed, { size, exited: extra.exited, coordinator: extra.coordinator });
+  return `<span class="box" style="--size:${size}px;--radius:${radius}px">${svg}</span>`;
+}
+
+/** 六边形裁切预览：把头像塞进 70% 内切圆的圆形头像里，验证不留白、不被切到五官。 */
 function hexTile(seed, size) {
-  return `<div class="hex" style="--hex:${size}px"><span class="hex-clip">${avatarSvg(seed, { size: Math.round(size * 0.7) })}</span></div>`;
+  const inner = Math.round(size * 0.7);
+  return `<div class="hex" style="--hex:${size}px"><span class="hex-clip">${avatarBox(seed, inner, { radius: Math.round(inner / 2) })}</span></div>`;
 }
 
 function sizeCell(seed) {
-  return SIZES.map((size) => `<div class="cell"><div class="slot">${avatarSvg(seed, { size })}</div><span class="px">${size}</span></div>`).join('');
+  return SIZES.map((size) => `<div class="cell"><div class="slot">${avatarBox(seed, size)}</div><span class="px">${size}</span></div>`).join('');
 }
 
-function row(seed, label) {
-  return `<tr><th><b>${label}</b><code>seed ${seed}</code></th><td>${sizeCell(seed)}</td><td class="detail">${avatarSvg(seed, { size: 96 })}</td><td class="hexcell">${hexTile(seed, 64)}</td></tr>`;
+function row(entry) {
+  const exited = avatarSvg(entry.seed, { size: EXITED_SIZE, exited: true });
+  return `<tr>
+    <th><b>${entry.label}</b><code>${entry.key} · seed ${entry.seed}</code></th>
+    <td>${sizeCell(entry.seed)}</td>
+    <td class="hexcell">${hexTile(entry.seed, HEX_SIZE)}</td>
+    <td class="exitedcell"><div class="cell"><div class="slot">${exited}</div><span class="px">退出</span></div></td>
+  </tr>`;
 }
 
 function table(theme) {
-  return `<table class="sheet ${theme}"><tbody>${LABELS.map((label, index) => row(index, label)).join('')}</tbody></table>`;
+  return `<table class="sheet ${theme}"><tbody>${ROWS.map(row).join('')}</tbody></table>`;
 }
 
 function buildHtml() {
-  const names = ['coordinator', 'ui', 'api', 'tester', 'docs', 'reviewer', 'researcher'];
+  const names = ['coordinator', 'ui', 'api', 'tester', 'docs', 'reviewer', 'researcher', 'frontend'];
   const sampleSeeds = names.map(avatarSeedOf);
   return `<!doctype html>
 <html lang="zh"><head><meta charset="utf-8"><title>鲸群头像对照</title>
@@ -87,40 +113,37 @@ function buildHtml() {
   .sheet th code { font-size: 11px; color: #8d84a8; }
   .sheet td { vertical-align: middle; }
   .cell { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; width: 84px; }
-  .slot { display: grid; place-items: center; width: 72px; height: 72px; border-radius: 14px;
+  .slot { display: grid; place-items: center; min-width: 72px; min-height: 72px; border-radius: 14px;
     background: #ffffff14; box-shadow: inset 0 0 0 1px #ffffff1f; }
   .px { font-size: 10.5px; color: #8d84a8; letter-spacing: .04em; }
-  .detail { width: 96px; }
-  .detail svg { border-radius: 14px; }
+  /* 头像本体：跟 .agy-avatar 一致 —— 固定尺寸的圆角盒子，SVG 铺满并被裁切 */
+  .box { display: block; width: var(--size); height: var(--size); border-radius: var(--radius);
+    overflow: hidden; background: var(--dsw-alias-label-primary, #e6e3ef); }
+  .box svg { display: block; width: 100%; height: 100%; }
   .hexcell { width: 84px; }
   .hex { position: relative; width: var(--hex); height: calc(var(--hex) * 1.1547);
     display: grid; place-items: center;
     clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
     background: #ffffff10; box-shadow: inset 0 0 0 1px #ffffff2a; }
-  .hex-clip { display: grid; place-items: center; border-radius: 10px; overflow: hidden; }
+  .hex-clip { display: grid; place-items: center; border-radius: 50%; overflow: hidden; }
+  .exitedcell { width: 84px; }
   .sheet.light { background: #f6f3fb; padding: 12px 14px; border-radius: 14px; color: #241f36; }
   .sheet.light th b { color: #241f36; }
   .sheet.light th code, .sheet.light .px { color: #6d6488; }
   .sheet.light .slot { background: #e7e1f3; box-shadow: inset 0 0 0 1px #cfc6e2; }
   .sheet.light .hex { background: #e7e1f3; box-shadow: inset 0 0 0 1px #cfc6e2; }
+  .sheet.light .box { background: #f0ecf7; }
   .bgwrap { padding: 14px; border-radius: 18px; background: linear-gradient(160deg, #1b1926, #0d0c14); }
   .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 11.5px; color: #a79fbd; margin: 18px 0 6px; }
   .swatch { display: inline-flex; align-items: center; gap: 5px; }
-  .dot { width: 10px; height: 10px; border-radius: 3px; }
 </style></head>
 <body>
-  <h1>鲸群头像对照表 · 平涂 chibi</h1>
-  <p class="hint">每行一种变体；中间是 24 / 32 / 48 / 64px 四档实际尺寸，右侧是 96px 细节与「六边形内缩 70%」裁切检查。上面深色、下面浅色。</p>
+  <h1>鲸群头像对照表 · chen-006/meow-ai-arena 授权素材</h1>
+  <p class="hint">每行一个角色；中间是 24 / 32 / 48 / 64 / 96px 五档实际尺寸、六边形内缩 70% 裁切与退出态（灰度 + 虚线）。上面深色、下面浅色；头像按应用内的圆角裁切显示。</p>
   <div class="bgwrap">${table('dark')}</div>
   ${table('light')}
   <div class="legend">
-    <span class="swatch"><span class="dot" style="background:#f6c667"></span>协调者固定 0 号</span>
-    <span class="swatch"><span class="dot" style="background:#6fb3f5"></span>蓝</span>
-    <span class="swatch"><span class="dot" style="background:#57d9cf"></span>青</span>
-    <span class="swatch"><span class="dot" style="background:#f492bb"></span>粉</span>
-    <span class="swatch"><span class="dot" style="background:#f2cf5a"></span>黄</span>
-    <span class="swatch"><span class="dot" style="background:#79d894"></span>绿</span>
-    <span class="swatch"><span class="dot" style="background:#b78cf5"></span>紫</span>
+    <span class="swatch">协调者固定 0 号（DeepSeek 鲸鱼娘），其余 10 位成员按名字 FNV-1a 映射</span>
     <span>示例名字 → 变体号：${names.map((name, index) => `${name}=${sampleSeeds[index]}`).join('，')}</span>
   </div>
 </body></html>`;
@@ -138,10 +161,10 @@ async function main() {
   await writeFile(htmlPath, buildHtml(), 'utf8');
 
   // 先量一次页面尺寸，再按整页高度截图，避免固定窗口高度截断浅色表的最后一行。
-  const width = 760;
+  const width = 860;
   const probeOut = join(runDir, 'probe.png');
   await shoot(edge, htmlPath, profileDir, probeOut, width, 600, 1);
-  const height = await measureHeight(edge, htmlPath, profileDir, width).catch(() => 1500);
+  const height = await measureHeight(edge, htmlPath, profileDir, width).catch(() => 2200);
   await shoot(edge, htmlPath, profileDir, outPath, width, Math.max(700, Math.ceil(height) + 8), options.scale);
   await rm(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   console.log(`头像对照图：${outPath}`);

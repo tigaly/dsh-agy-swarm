@@ -379,6 +379,18 @@ export const metricsExpression = String.raw`(() => {
       graphControls: [...document.querySelectorAll('.agy-graph-tools button')].map(button => ({ label: button.getAttribute('aria-label'), disabled: button.disabled })),
       graphNodeRects: [...document.querySelectorAll('.agy-hex-shape')].map(element => rect(element)),
       graph: graph ? { rect: rect(graph), clientWidth: graph.clientWidth, scrollWidth: graph.scrollWidth, overflowX: getComputedStyle(graph).overflowX } : null,
+      // 0.7.1：发帖框必须与消息列同宽；头像下方的显示名、工作线的身份行也要能被断言。
+      spot: {
+        composer: rect(document.querySelector('.agy-composer-wrap')),
+        discussion: rect(document.querySelector('.agy-discussion-panel')),
+        post: rect(document.querySelector('.agy-post')),
+        postAvatar: rect(document.querySelector('.agy-post-avatar')),
+        postAlias: document.querySelector('.agy-post-alias')?.textContent || null,
+        postAliases: [...document.querySelectorAll('.agy-post-alias')].map(element => element.textContent),
+        worklineName: document.querySelector('.agy-workline-name')?.textContent || null,
+        nodeLabels: [...document.querySelectorAll('.agy-hex-alias')].map(element => element.textContent),
+        inner: rect(document.querySelector('.agy-session-inner')),
+      },
       layout: ['.agy-session-header', '.agy-session-toolbar', '.agy-session-content', '.agy-member-directory', '.agy-member-searchbar', '.agy-member-card', '.agy-member-head', '.agy-member-identity', '.agy-member-name', '.agy-member-summary', '.agy-member-side'].map(selector => { const element = document.querySelector(selector); return element ? { selector, parent: element.parentElement?.className, rect: rect(element), display: getComputedStyle(element).display, position: getComputedStyle(element).position, margin: getComputedStyle(element).margin, padding: getComputedStyle(element).padding } : { selector }; }),
     },
     focus: active ? {

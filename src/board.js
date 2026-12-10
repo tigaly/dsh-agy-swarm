@@ -13,6 +13,10 @@ const checkoutSchema = z.object({ path: z.string(), branch: z.string(), baseComm
 const memberSchema = z.object({
   id: z.string(), name: nameSchema, role: z.enum(['coordinator', 'worker', 'verifier', 'monitor']),
   brief: z.string(), group: z.string().optional(), reviewer: z.string().optional(),
+  // 显示名（可中文）只是 UI 标签，不参与 @提及/唤醒/验收匹配。它必须出现在 schema 里：
+  // zod 会剥掉未声明的键，0.7.0 就是因为漏了这一行，plan() 写进去的 displayName
+  // 在 apply 与 wire 两处被静默丢弃，界面上永远只显示 @别名。
+  displayName: z.string().optional(),
   cwd: z.string().optional(), route: routeSchema.optional(), pendingRoute: z.boolean().optional(),
   isolated: z.boolean().optional(), checkout: checkoutSchema.optional(),
   started: z.boolean(), state: z.enum(['waiting', 'working', 'paused', 'killed']),

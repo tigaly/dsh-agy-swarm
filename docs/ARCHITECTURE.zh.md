@@ -114,6 +114,37 @@ board 阶段为 `active / complete / stopped`；成员角色为 `coordinator / w
 
 Host 另观察 `plugin:worktree/created`。只有标记为 `isolated` 的当前成员会把实际 checkout（路径、分支、基准提交和仓库根）写回 board。worker 在 checkout 被记录前不能提交 report。
 
+### 3.4 显示名（displayName）数据链
+
+成员身份有两个字段，职责严格分开：
+
+- `name`：ASCII 别名，`[a-z][a-z0-9-]{0,31}`，承担 `@提及`、唤醒、验收匹配与 `recipients()` 精确匹配。**永不用于展示以外的逻辑。**
+- `displayName`：可选、可中文、24 字上限（`sanitizeDisplayName()` 去掉控制字符并折叠空白），只影响界面文字。
+
+数据链（0.7.1 修复后）：
+
+```text
+设置页/角色模板 ──> config.rules[].workers[].displayName
+                        │  resolveAutoAssignment() 原样带出
+                        ▼
+              plan() 写入 member.displayName
+                        │  projection.memberSchema 必须声明该字段
+                        ▼
+          apply() 存进 board.members ──> wire.viewSchema 下发到 Client
+                        │
+                        ▼
+   Client：memberLabel(member, liveNames) = 快照 → 实时 config → 空
+           memberIdentity() = "@alias · 显示名"，memberTitle() = 显示名 或 @alias
+```
+
+三个必须同时成立的环节，缺一会让显示名「静默消失」：
+
+1. `src/config.js` 的 `resolveAutoAssignment()` 必须把 `displayName` 传进 `plan()`（规则建队路径）；
+2. `src/board.js` 的 `memberSchema` 必须声明 `displayName`——zod 会剥掉未声明的键，`apply()` 与 `wire` 两处都会丢字段（0.7.0 的真实缺陷就在这里）；
+3. Client 端统一走 `memberLabel()`，不要在各视图里自己读 `member.displayName`。
+
+老舰队兜底：会话页挂载时用 Remote `config` 端点读一次实时配置，摊平成 `alias → displayName`；所以给「建队时还没有显示名」的成员补名字不需要重开舰队。设置页的「补齐显示名」按角色标签只补空值。
+
 ## 4. 开班与自动分派
 
 ### 4.1 统一入口
@@ -233,7 +264,15 @@ coordinator swarm_finish
 
 board 投影按主会话隔离。讨论板草稿以 `board.id` 为 scope，启动目标草稿以 `sessionId` 为 scope，切换会话或新一轮不会串稿。会话面板依赖 Host `.scrollBody` 或 document 滚动，页签吸顶、讨论板发帖区吸底；不要再给 `.agy-session-scroll` 自建 `overflow:auto + overscroll-behavior:contain`。
 
-### 7.3 一圈一人、圆内 3px
+### 7.3 会话页版式不变量（0.7.1）
+
+| 不变量 | 规则 | 核对方式 |
+| --- | --- | --- |
+| 发帖框与消息卡同宽 | 发帖框（`.agy-composer-wrap`）必须渲染在讨论板 `.agy-discussion-panel` 内部，宽度由同一套内边距决定；不要再挂到 `.agy-session-stage` 上按整块面板算宽度。讨论板尾部不留空白，否则吸底元素滚到底时会「落地」并露出空隙。 | `node tools/preview/render.mjs --page session --tab messages --metrics …`，比对 `spot.composer` 与 `spot.post` 的 `x/width`（420/600/768/1000/1200 均应为 0 误差）。 |
+| 关系图不留空带 | 面板布局的行位置由 `ROW_TOP=24`、`ROW_GAP=292` 直接推出；协调者取首末行中点；监控者挂在协调者下方；画布高度由最底部节点 `+24` 反推。不要再把任务整体下移一条「监控带」。 | 纯函数测试断言 `min(y-ry) ∈ [16,40]`、`height - max(y+ry+labelHeight) ∈ [8,40]`。 |
+| 身份一律「@别名 · 显示名」 | 工作线首行、成员卡、团队卡使用 `memberIdentity()`；消息头保留 `@别名`（点击即筛选），显示名放头像下方；关系图主标签用 `memberTitle()`。 | 结构断言 + 截图人工核对。 |
+
+### 7.4 一圈一人、圆内 3px
 
 当前协作图的协调者、monitor 和每个 worker 都是独立圆形节点，`members` 只含本人；verifier 仅显示为「验收 @名字」文字。monitor 的 title 固定为空，不渲染空任务标题行。
 

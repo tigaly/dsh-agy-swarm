@@ -170,6 +170,9 @@ export function resolveAutoAssignment(input, objective) {
   const workers = rules.flatMap(rule => rule.workers.map(worker => ({
     name: worker.name,
     brief: worker.brief,
+    // 显示名只是 UI 标签，但必须随自动建队一起带进董事会，否则「规则建队」的成员
+    // 永远只剩 @别名（0.7.0 的 displayName 只覆盖了显式 swarm_assign，这里补上）。
+    ...(worker.displayName && { displayName: worker.displayName }),
     ...(worker.provider && { route: {
       provider: worker.provider,
       model: worker.model,

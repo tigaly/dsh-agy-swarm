@@ -23,6 +23,7 @@ vm.runInContext(`${source.slice(start + startMarker.length, end)}\nglobalThis.pu
   commandBoardId, commandMatchesBoard, boardStats, filterPosts, buildGraph,
   scrollTimelineToLatest, timelineFollowsLatest, timelineOuterScroller, timelineScroller, timelineScrollTarget,
   hexRadii, buildHoneycomb, buildMentionEdges, hexAvatarLayout,
+  memberLabel, memberIdentity, memberTitle, collectDisplayNames, fillDisplayNames, withWorkerRole,
 }`, context, { filename: 'client-pure.js' })
 const pure = context.pureApi
 
@@ -943,4 +944,97 @@ test('Provider catalog degradation preserves legacy routes and permits unrelated
   await alert.props.onRetry(); ui.render()
   assert.equal(ui.rules()[0].props.providers.length, 1)
   assert.equal(ui.findAll(ui.tree, node => node.props?.title === 'catalog.providersError').length, 0)
+})
+
+// 0.7.1：显示名解析收敛到 memberLabel / memberIdentity / memberTitle 三个纯函数，
+// 会话页、成员卡、消息板和关系图共用同一套顺序（快照 → 实时配置 → @别名）。
+test('display name resolution prefers the board snapshot, then live config, then the alias', () => {
+  const live = { refactorer: '重构优化', docs: '文档发布' }
+  assert.equal(pure.memberLabel({ name: 'refactorer', displayName: '重构' }, live), '重构', '快照优先')
+  assert.equal(pure.memberLabel({ name: 'refactorer' }, live), '重构优化', '快照为空时用实时配置')
+  assert.equal(pure.memberLabel({ name: 'refactorer', displayName: '   ' }, live), '重构优化', '空字符串视为未设置')
+  assert.equal(pure.memberLabel({ name: 'ghost' }, live), '', '两边都没有就返回空')
+  assert.equal(pure.memberTitle({ name: 'ghost' }, live), '@ghost')
+  assert.equal(pure.memberIdentity({ name: 'refactorer' }, live), '@refactorer · 重构优化')
+  assert.equal(pure.memberIdentity({ name: 'ghost' }, live), '@ghost')
+  assert.equal(pure.memberIdentity({ name: 'docs', displayName: '文档' }, null), '@docs · 文档', '没有 names 也能工作')
+  // 协议标识永远保留：显示名不会替换 @别名
+  assert.ok(pure.memberIdentity({ name: 'refactorer' }, live).startsWith('@refactorer'))
+})
+
+test('live config display names flatten to alias → label and fill only blanks', () => {
+  const config = { rules: [
+    { id: 'r1', workers: [{ name: 'ui', displayName: '界面设计' }, { name: 'api' }] },
+    { id: 'r2', workers: [{ name: 'qa', displayName: '独立验收' }, { name: 'ui', displayName: '重复不覆盖' }] },
+  ] }
+  assert.deepEqual({ ...pure.collectDisplayNames(config) }, { ui: '界面设计', qa: '独立验收' })
+  assert.deepEqual({ ...pure.collectDisplayNames(null) }, {})
+
+  const roles = [{ id: 'refactorer', label: '重构工程师' }, { id: 'docs', label: '文档工程师' }]
+  const draft = { rules: [
+    { id: 'r1', workers: [
+      { name: 'refactorer', role: 'refactorer', displayName: '' },
+      { name: 'docs', role: 'docs', displayName: '我的文档名' },
+      { name: 'custom', role: 'ghost-role' },
+      { name: 'blank', displayName: '  ' },
+    ] },
+  ] }
+  const filled = pure.fillDisplayNames(draft, roles)
+  assert.equal(filled.filled, 1, '只补空值 + 已知角色')
+  assert.equal(filled.config.rules[0].workers[0].displayName, '重构工程师')
+  assert.equal(filled.config.rules[0].workers[1].displayName, '我的文档名', '手填的名字不被覆盖')
+  assert.equal('displayName' in filled.config.rules[0].workers[2], false)
+  assert.equal(filled.config.rules[0].workers[3].displayName, '  ', '未知角色不动')
+  // 幂等：补齐后再算一次没有可补的
+  assert.equal(pure.fillDisplayNames(filled.config, roles).filled, 0)
+})
+
+test('new workers inherit the role label as display name and keep custom names on role change', () => {
+  const role = { id: 'refactorer', alias: 'refactorer', label: '重构工程师', brief: 'Refactor safely.' }
+  const created = pure.createWorker(role, { provider: 'gateway', model: 'm1' }, [])
+  assert.equal(created.displayName, '重构工程师')
+  assert.equal(created.name, 'refactorer')
+  // 空名字 → 跟着角色走
+  const switched = pure.withWorkerRole(created, { id: 'tester', alias: 'tester', label: '测试工程师', brief: 'Test.' }, [], false, '重构工程师')
+  assert.equal(switched.displayName, '测试工程师')
+  // 手填的名字 → 角色切换不覆盖
+  const custom = pure.withWorkerRole({ ...created, displayName: '我的重构' }, { id: 'tester', alias: 'tester', label: '测试工程师', brief: 'Test.' }, [], false, '重构工程师')
+  assert.equal(custom.displayName, '我的重构')
+  // reset 语义：名字/简报跟着角色重置，显示名也回到角色名
+  const reset = pure.withWorkerRole({ ...created, name: 'other', displayName: '我的重构' }, role, [], true, '重构工程师')
+  assert.equal(reset.name, 'refactorer')
+  assert.equal(reset.displayName, '重构工程师')
+})
+
+test('panel graph hugs its content: no dead band above the first row', () => {
+  const make = (count) => {
+    const board = boardFixture()
+    const workers = Array.from({ length: count }, (_, index) => ({
+      id: `w${index}`, name: `worker-${index}`, role: 'worker', brief: `Task ${index}`, reviewer: 'verifier',
+      started: true, state: 'waiting', cursor: 0, report: 0, verdict: 'pending',
+    }))
+    return { ...board, members: [...board.members.filter(m => m.role !== 'worker'), ...workers] }
+  }
+  for (const count of [0, 1, 2, 3, 5, 8]) {
+    const model = pure.buildHoneycomb(make(count), 4, {})
+    const nodes = [model.coordinator, ...model.tasks]
+    const top = Math.min(...nodes.map(node => node.y - node.ry))
+    const bottom = Math.max(...nodes.map(node => node.y + node.ry + node.labelHeight))
+    assert.ok(top >= 16 && top <= 40, `${count} 位执行者时顶部留白 ${top}px 越界（应在 16–40）`)
+    assert.ok(model.height - bottom >= 8 && model.height - bottom <= 40, `${count} 位执行者时底部留白 ${model.height - bottom}px 越界`)
+    // 协调者必须在工作线纵向中点，不能悬在整块内容上方
+    const rows = model.tasks.filter(node => node.kind === 'task').map(node => node.y)
+    if (rows.length) {
+      assert.equal(Math.round(model.coordinator.y), Math.round((Math.min(...rows) + Math.max(...rows)) / 2), `${count} 位执行者时协调者未居中`)
+    }
+    for (const node of nodes) {
+      assert.ok(node.x - node.rx >= 0 && node.x + node.rx <= model.width, `节点 ${node.id} 横向越界`)
+    }
+  }
+  // 有监控者时也不能把整排工作线整体下推（历史 307px 顶部空白的直接原因）
+  const board = make(5)
+  const withMonitor = pure.buildHoneycomb(board, 4, {})
+  const noMonitor = pure.buildHoneycomb({ ...board, members: board.members.filter(m => m.role !== 'monitor') }, 4, {})
+  const firstTaskY = model => Math.min(...model.tasks.filter(node => node.kind === 'task').map(node => node.y))
+  assert.ok(Math.abs(firstTaskY(withMonitor) - firstTaskY(noMonitor)) < 1e-9, '监控者不应改变工作线起始行')
 })

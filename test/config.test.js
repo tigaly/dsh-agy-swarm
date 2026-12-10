@@ -122,3 +122,20 @@ test('displayName is display-only, may be non-ASCII, and never replaces the alia
   // 超长显示名被拒绝
   assert.throws(() => normalizeConfig({ rules: [{ id: 'r2', name: 'n', keywords: ['k'], workers: [{ name: 'ok', displayName: 'x'.repeat(25), brief: 'b', provider: 'gateway', model: 'moma/kimi-k3.1-pro' }] }] }), /displayName/i)
 })
+
+test('auto assignment carries displayName into the board plan (0.7.1 root-cause fix)', () => {
+  const config = normalizeConfig({
+    rules: [{
+      id: 'rule-names', name: 'names', match: 'any', keywords: ['展示'],
+      workers: [
+        { name: 'frontend', displayName: '前端实现', brief: 'impl', provider: 'gateway', model: 'moma/kimi-k3.1-pro' },
+        { name: 'docs', brief: 'docs', provider: 'gateway', model: 'moma/kimi-k3.1-pro' },
+      ],
+    }],
+  })
+  const assignment = resolveAutoAssignment(config, '看看展示效果')
+  assert.equal(assignment.mode, 'auto')
+  // 显示名必须随自动建队进入 plan()，否则规则建队的成员永远只剩 @别名。
+  assert.equal(assignment.workers[0].displayName, '前端实现')
+  assert.equal('displayName' in assignment.workers[1], false, '没有显示名的成员不会伪造一个空字段')
+})

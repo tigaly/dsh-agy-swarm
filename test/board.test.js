@@ -108,3 +108,31 @@ test('an unknown record version stops only its own board and cannot fabricate a 
   assert.equal(byName(next.board, 'fix-1').verdict, 'pending')
   assert.match(next.board.posts.at(-1).text, /unreadable/)
 })
+
+test('displayName survives plan, projection apply and the wire view', () => {
+  // 0.7.0 的真因：memberSchema 没声明 displayName，zod 在 delta/wire 两处把它剥掉，
+  // 于是正文里的显示名永远是空的，界面只能退回 @别名（用户看到的「显示名都不对」）。
+  const j = journal()
+  const board = j.append(plan(j.board, { workers: [
+    { name: 'refactorer', brief: 'Refactor packages', displayName: '重构优化' },
+    { name: 'tester', brief: 'Test packages' },
+  ] }))
+  const byAlias = name => board.members.find(m => m.name === name)
+  assert.equal(byAlias('refactorer').displayName, '重构优化')
+  assert.equal('displayName' in byAlias('tester'), false, '没显式给的成员不写字段')
+  const wire = projection.wire.viewSchema.safeParse(board)
+  assert.equal(wire.success, true)
+  assert.equal(wire.data.members.find(m => m.name === 'refactorer').displayName, '重构优化')
+  // 协议标识不受影响：提及与验收仍然只认 @别名
+  assert.equal(byAlias('refactorer').name, 'refactorer')
+  assert.equal(byAlias('refactorer').role, 'worker')
+})
+
+test('projection round-trips a board whose members carry displayName', () => {
+  const j = journal()
+  const board = j.append(plan(j.board, { workers: [{ name: 'docs', brief: 'Write docs', displayName: '文档发布' }] }))
+  const state = projection.init({ id: root.id }, 0)
+  const replay = j.history.reduce((acc, event) => projection.apply(acc, event), state)
+  assert.equal(replay.board.members.find(m => m.name === 'docs').displayName, '文档发布')
+  assert.equal(board.phase, 'active')
+})

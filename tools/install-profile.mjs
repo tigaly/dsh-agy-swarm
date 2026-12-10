@@ -69,6 +69,9 @@ if (Array.isArray(bundles)) {
 
 // Profile overrides carry `id` plus the module specifier; a stale name makes the whole
 // override skip silently, so the row would come up with default config.
+// Only row-level keys (two-space indent) count: a `config:` block may appear before
+// `name:` and contains nested `name:` fields (rules, members) that must stay untouched.
+const yamlScalar = value => (/^[A-Za-z0-9._-]+$/.test(value) ? value : "'" + value.replace(/'/g, "''") + "'")
 let overridden = 0
 let patchText = ''
 if (existsSync(patchPath)) {
@@ -77,10 +80,11 @@ if (existsSync(patchPath)) {
     if (!/^-\s*id:\s*agy-swarm\s*$/.test(lines[index])) continue
     for (let next = index + 1; next < lines.length; next += 1) {
       if (/^-\s/.test(lines[next])) break
-      const match = lines[next].match(/^(\s+)name:\s*(.*)$/)
+      const match = lines[next].match(/^( {2})name:\s*(.*)$/)
       if (!match) continue
-      if (match[2].trim() !== pkgId) {
-        lines[next] = match[1] + 'name: ' + pkgId
+      const replacement = match[1] + 'name: ' + yamlScalar(pkgId)
+      if (lines[next] !== replacement) {
+        lines[next] = replacement
         overridden += 1
       }
       break

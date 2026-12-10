@@ -19,7 +19,7 @@ function sandbox(fn) {
   }
 }
 
-function prepare(root, { name = CURRENT, bundles = [LEGACY], dependencies = { [LEGACY]: 'file:old.tgz' }, patchName = LEGACY } = {}) {
+function prepare(root, { name = CURRENT, bundles = [LEGACY], dependencies = { [LEGACY]: 'file:old.tgz' }, patchName = LEGACY, patchText } = {}) {
   const target = join(root, 'node_modules', name)
   for (const rel of ['lib/client.js', 'lib/avatar.js', 'lib/typert.host.js', 'index.js', 'src/service.js', 'src/runtime.js']) {
     mkdirSync(join(target, rel, '..'), { recursive: true })
@@ -29,7 +29,7 @@ function prepare(root, { name = CURRENT, bundles = [LEGACY], dependencies = { [L
   const manifest = join(root, 'package.json')
   writeFileSync(manifest, JSON.stringify({ name: 'profile', dependencies, dsh: { profile: { bundles } } }))
   const patch = join(root, 'cordis.patch.yml')
-  writeFileSync(patch, `- id: agy-swarm\n  name: ${patchName}\n  config:\n    quietMs: 15000\n`)
+  writeFileSync(patch, patchText ?? `- id: agy-swarm\n  name: ${patchName}\n  config:\n    quietMs: 15000\n`)
   return { target, manifest, patch }
 }
 
@@ -52,7 +52,7 @@ test('migration rewrites the dependency key, bundle list and override name in on
   const manifest = read(ctx.manifest)
   assert.deepEqual(manifest.dependencies, { [CURRENT]: 'file:new.tgz' })
   assert.deepEqual(manifest.dsh.profile.bundles, [CURRENT])
-  assert.match(readFileSync(ctx.patch, 'utf8'), /- id: agy-swarm\n {2}name: @tigaly\/dsh-whale-pod\n/)
+  assert.match(readFileSync(ctx.patch, 'utf8'), /- id: agy-swarm\n {2}name: '@tigaly\/dsh-whale-pod'\n/)
   assert.equal(read(join(ctx.target, 'package.json')).name, CURRENT)
 }))
 
@@ -76,4 +76,22 @@ test('a mismatched extracted package name is rejected before any file is written
   run(args(ctx), { expectFailure: true })
   assert.equal(readFileSync(ctx.manifest, 'utf8'), before)
   assert.equal(readFileSync(ctx.patch, 'utf8'), `- id: agy-swarm\n  name: ${LEGACY}\n  config:\n    quietMs: 15000\n`)
+}))
+
+test('override name is updated when config precedes it and nested rule names stay untouched', () => sandbox(root => {
+  const patchText = [
+    '- id: agy-swarm',
+    '  config:',
+    '    rules:',
+    '      - name: API',
+    '        keywords: [x]',
+    '  name: dsh-agy-swarm',
+    '',
+  ].join('\n')
+  const ctx = prepare(root, { patchText })
+  run(args(ctx))
+  const text = readFileSync(ctx.patch, 'utf8')
+  assert.match(text, / {2}name: '@tigaly\/dsh-whale-pod'/)
+  assert.match(text, /- name: API/)
+  assert.doesNotMatch(text, /dsh-agy-swarm/)
 }))

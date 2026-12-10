@@ -13,7 +13,7 @@ dsh --profile swarm-acceptance --dump-config
 dsh --profile swarm-acceptance
 ```
 
-确认配置中只有一个鲸群插件条目，且为 `id: agy-swarm` / `name: @tigaly/dsh-whale-pod`；Web 命令选择器能找到 `/swarm`。在普通新会话中输入 `/swarm help` 应显示帮助，`/swarm status` 应提示当前没有 Whale Pod。发送普通问题，应保持正常对话。配置显示插件只证明 bundle 被组合，仍需验证下面的实际工作流。
+确认配置中只有一个鲸群插件条目，且为 `id: agy-swarm` / `name: @tigaly/dsh-whale-pod`；完整 `dump-config` 输出不得含 `name mismatch` / `skipping`。若从旧版升级，还必须比对有效 `quietMs`、`autoAssign`、`rules`、`blockedModels` / `maxWorkersPerRound` 等值与升级前一致，不能只凭 id/name 判定 override 已生效。Web 命令选择器能找到 `/swarm`。在普通新会话中输入 `/swarm help` 应显示帮助，`/swarm status` 应提示当前没有 Whale Pod。发送普通问题，应保持正常对话。配置显示插件只证明 bundle 被组合，仍需验证下面的实际工作流。
 
 ## 配置页和会话页
 
@@ -30,6 +30,8 @@ dsh --profile swarm-acceptance
 ### 旧数据兼容
 
 升级前保存一份只有 `keywords/workers`、没有 `taskTypes/role` 的 0.1.0 配置。升级后打开独立设置页，确认规则、关键词、别名、职责和路由完整；页面可按关键词/别名/已知职责推断选择状态。保存后仍按原 keywords/workers 匹配，不要求用户手工迁移。
+
+针对 0.7.13 → 0.8.0 的分发名迁移，另准备一份**非默认** override，例如 `quietMs: 15000`、`autoAssign: false`、自定义规则、模型黑名单和人数上限。迁移后确认 `- id: agy-swarm` 同级的顶层 `name` 已在 YAML 中写成 `name: '@tigaly/dsh-whale-pod'`，且上述有效配置值全部保留。若 `dump-config` 虽显示正确 id/name，却出现 `name mismatch` / `skipping` 或回落为 `quietMs: 30000` 等默认值，本项明确失败。
 
 ## 真实模型闭环
 

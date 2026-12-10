@@ -26,7 +26,7 @@ dsh --profile web --dump-config
 dsh --profile web
 ```
 
-配置输出中只能有一个鲸群插件条目，且应为 `id: agy-swarm` / `name: @tigaly/dsh-whale-pod`。Loader 的 **`id: agy-swarm` 不变，npm 包名改为 `@tigaly/dsh-whale-pod`**。如果已有 Web 服务在运行，使用原服务的重启入口。移除当前包时运行 `dsh plugin --profile web remove @tigaly/dsh-whale-pod`；从 0.7.13 或更早版本迁移时，先按 [交接文档的迁移步骤](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/HANDOFF.zh.md) 移除旧分发包。
+配置输出中只能有一个鲸群插件条目，且应为 `id: agy-swarm` / `name: @tigaly/dsh-whale-pod`。Loader 的 **`id: agy-swarm` 不变，npm 包名改为 `@tigaly/dsh-whale-pod`**。如果已有 Web 服务在运行，使用原服务的重启入口。移除当前包时运行 `dsh plugin --profile web remove @tigaly/dsh-whale-pod`；从 0.7.13 或更早版本迁移时，必须按 [交接文档的迁移步骤](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/HANDOFF.zh.md) 同时迁移已保存 override 的顶层 `name`。迁移后不得出现 `name mismatch` / `skipping`，并应核对有效配置值没有回落；只检查 id/name 不够。
 
 ### 改名后不变的标识
 

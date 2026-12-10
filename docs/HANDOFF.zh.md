@@ -1,8 +1,8 @@
 # Whale Pod 交接与发布 SOP
 
-> 文档基线：`dsh-agy-swarm` **0.7.11 已发布**，`master@99b48c5`（tag `v0.7.11`；F1 + F2 + R7 + R8 + R9 同树交付）。
+> 文档基线：`dsh-agy-swarm` **0.7.12 已发布**，`master@629b33c`（tag `v0.7.12`；F2 重做为右侧栏标签 + 0.7.11 增量评审修复）。
 >
-> 上一已发布基线：**0.7.10**，`master@7585f90`（tag `v0.7.10`）。
+> 上一已发布基线：**0.7.11**，`master@99b48c5`（tag `v0.7.11`）。
 >
 > 源码：`D:\pi\dsh-agy-swarm`
 >
@@ -10,19 +10,19 @@
 >
 > 架构依据：[ARCHITECTURE.zh.md](ARCHITECTURE.zh.md)
 >
-> 发布验证：`npm test` 为 **192 tests / 178 pass / 0 fail / 14 skipped**；`SWARM_PREVIEW_BROWSER_TEST=1 npm test` 为 **192 tests / 192 pass / 0 fail / 0 skipped**。Alpha 真宿主通道未实测，不把 RC 结果当作 Alpha 通过。
+> 发布验证：`npm test` 为 **220 tests / 205 pass / 0 fail / 15 skipped**；`SWARM_PREVIEW_BROWSER_TEST=1 npm test` 为 **220 tests / 220 pass / 0 fail / 0 skipped**。Alpha 真宿主通道未实测，不把 RC 结果当作 Alpha 通过。
 
 ## 1. 当前状态与发布位
 
 | 项 | 当前事实 | 接手后先做什么 |
 | --- | --- | --- |
-| 版本 | `package.json` 为 **0.7.11**。F1 模型黑名单与人数上限、F2 会话直达、R7 可复现检查、R8 组队预演、R9 PR 验收单同树交付；`docs/REVIEW-ACTIONS.md` 五项均已有独立 pass。 | README 位于 tgz 内，文档变更后必须重新 pack；不要复用文档修改前计算的字节数或 hash。 |
-| Git | 0.7.11 已推送：`master@99b48c5`，annotated tag `v0.7.11`（`git ls-remote` 回读 `refs/heads/master` = `99b48c50…b1fab96696d7472c3d50d85`，tag 对象 `a30a941e…7ddbad4`）。上一已发布提交为 `7585f90` / `v0.7.10`。 | 改动后重新核对 `git rev-parse HEAD origin/master` 与 `git ls-remote --tags origin v0.7.11`，不要复用同名 tag。 |
-| GitHub Release | `v0.7.11` 已发布，资产 `dsh-agy-swarm-0.7.11.tgz` 为 `617,752` B，`gh release view --json assets` 回读 `digest = sha256:9af703086f45853f85d6e725f03abd1ae4fc7a505bd49af61c00dfa124c7b0d1`，与本地文件一致。创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 后续补丁要重新打包并 bump 版本；不要覆盖同名 tag/资产，先 `gh release view v0.7.11` 对账。 |
-| 本地包 | 最终发版包为 `dist/dsh-agy-swarm-0.7.11.tgz`，**617,752 B**，SHA-256 `9af703086f45853f85d6e725f03abd1ae4fc7a505bd49af61c00dfa124c7b0d1`（coordinator #143；旧候选包数值作废）。`dist/` 被 gitignore。 | Release、Confluence 与 profile 必须使用同一组字节/hash；上传或安装后回读核对，不再改动包内 README/TESTING。 |
-| Confluence | 页面 **461473105**（`http://conf.cmss.com/pages/viewpage.action?pageId=461473105`）已更新到 **v19**：正文改为 0.7.11（含 F1 七处落点、F2 深链与页签记忆、R7/R8/R9 说明、192/178/0/14 与 192/192/0/0 验证表）；附件为 0.7.11 包 + README/TESTING/CHANGELOG/ARCHITECTURE/HANDOFF/REVIEW-ACTIONS/ACCEPTANCE/simulate 共 8 份文档，旧的 0.7.10 tgz 已删除（页面上只保留当前版本包）。`verify --hash` 为 **ALL PASS**。 | 下次更新前先 `get` 回读版本与附件；更新后立刻 `verify --hash`，删旧包走 `DELETE /rest/api/content/{attachmentId}`。 |
-| Desktop profile | coordinator #129 确认 desktop `package.json` spec 指向 0.7.11 tgz、锁文件已同步；#143 确认 **617,752 B / `9af70308…c7b0d1` 的最终包已重新装进 desktop**。 | 核对 `$DSH_HOME/profiles/<profile>/package.json`、lockfile、`node_modules/` 与上述最终 tgz hash；重启后按 TESTING 验收，不把安装成功等同于 GUI 已验收。 |
-| 用户验收 | 自动化与真实 Edge 全绿不替代真机观感验收；0.7.5～0.7.11 的宿主端修复需要重启 DSH 才生效。 | 安装最终包并重启后核对进程 StartTime、GUI 地址、`设置 → 鲸群`、两个侧边栏入口、深链与面板页签恢复。 |
+| 版本 | `package.json` 为 **0.7.12**。F2 重做为**右侧栏标签**（会话行/行菜单 → 右栏四页），删掉 0.7.11 的主区切换链路与 `#whale-pod` 深链；并按 `docs/dsh-agy-swarm-0.7.11-代码审查与迭代计划.md` 修掉真成立的 P1（设置保存清策略、publish 后缺最后一道准入、退员替补路由、CLI 输入覆盖、验收单丢报告、`disabled` 预演、建队先开板后校验等）。`docs/REVIEW-ACTIONS.md` 记录判定与落点。 | README 位于 tgz 内，文档变更后必须重新 pack；不要复用文档修改前计算的字节数或 hash。 |
+| Git | 0.7.12 已推送：`master@629b33c`，annotated tag `v0.7.12`。上一已发布提交为 `99b48c5` / `v0.7.11`。 | 改动后重新核对 `git rev-parse HEAD origin/master` 与 `git ls-remote --tags origin v0.7.12`，不要复用同名 tag。 |
+| GitHub Release | `v0.7.12` 已发布，资产 `dsh-agy-swarm-0.7.12.tgz` 为 `624,074` B，`gh release view --json assets` 回读 `digest = sha256:828c999b3343fc0869534ddab2b82fb4c49d4eeb683bcda7d80bdf8e4efea5be`，与本地文件一致。创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 后续补丁要重新打包并 bump 版本；不要覆盖同名 tag/资产，先 `gh release view v0.7.11` 对账。 |
+| 本地包 | 最终发版包为 `dist/dsh-agy-swarm-0.7.12.tgz`，**624,074 B**，SHA-256 `828c999b3343fc0869534ddab2b82fb4c49d4eeb683bcda7d80bdf8e4efea5be`。`dist/` 被 gitignore。 | Release、Confluence 与 profile 必须使用同一组字节/hash；上传或安装后回读核对，不再改动包内 README/TESTING。 |
+| Confluence | 页面 **461473105**（`http://conf.cmss.com/pages/viewpage.action?pageId=461473105`）已更新到 **v20**：正文改为 0.7.12（F2 右侧栏标签与删除深链的说明、评审修复清单、220/205/0/15 与 220/220/0/0 验证表）；附件为 0.7.12 包 + README/TESTING/CHANGELOG/ARCHITECTURE/HANDOFF/REVIEW-ACTIONS/ACCEPTANCE/simulate 共 8 份文档，旧的 0.7.11 tgz 已删除（页面上只保留当前版本包）。`verify --hash` 为 **ALL PASS**。 | 下次更新前先 `get` 回读版本与附件；更新后立刻 `verify --hash`，删旧包走 `DELETE /rest/api/content/{attachmentId}`。 |
+| Desktop profile | desktop `package.json` spec 指向 0.7.12 tgz、`pnpm-lock.yaml` 已同步；**624,074 B / `828c999b…4ea5be` 的最终包已装进 desktop**。 | 核对 `$DSH_HOME/profiles/<profile>/package.json`、lockfile、`node_modules/` 与上述最终 tgz hash；重启后按 TESTING 验收，不把安装成功等同于 GUI 已验收。 |
+| 用户验收 | 自动化与真实 Edge 全绿不替代真机观感验收；0.7.5～0.7.11 的宿主端修复需要重启 DSH 才生效。 | 安装最终包并重启后核对进程 StartTime、GUI 地址、`设置 → 鲸群`、两个侧边栏入口（应打开**右侧栏**鲸群标签）、右栏四页与页签记忆。 |
 
 本仓库没有自动 `npm publish` 流程。当前发布路径是：源码检查 → 本地 tgz → profile 真机验收 → GitHub Release 资产 → Confluence 正文与附件 → 回读验收。
 

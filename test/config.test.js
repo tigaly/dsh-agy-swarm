@@ -101,3 +101,24 @@ test('optional selection metadata survives round trips without changing keyword 
   assert.throws(() => normalizeConfig({ rules: [rule('bad', { workers: [worker('alice', { role: 1 })] })] }), /workers\[0\]\.role must be a string/)
   assert.throws(() => normalizeConfig({ rules: [rule('bad', { workers: [worker('alice', { role: 'x'.repeat(LIMITS.role + 1) })] })] }), /role exceeds/)
 })
+
+test('displayName is display-only, may be non-ASCII, and never replaces the alias', async () => {
+  const { normalizeConfig } = await import('../src/config.js')
+  const config = normalizeConfig({
+    rules: [{
+      id: 'rule-display', name: '显示名', match: 'any', keywords: ['展示'],
+      workers: [
+        { name: 'frontend', displayName: '  前端实现  ', brief: 'impl', provider: 'gateway', model: 'moma/kimi-k3.1-pro' },
+        { name: 'docs', displayName: '文档\u0000发布', brief: 'docs', provider: 'gateway', model: 'moma/kimi-k3.1-pro' },
+      ],
+    }],
+  })
+  const [first, second] = config.rules[0].workers
+  assert.equal(first.name, 'frontend', '协议标识仍是 ASCII alias')
+  assert.equal(first.displayName, '前端实现')
+  assert.equal(second.displayName, '文档 发布', '控制字符被替换为空格')
+  // 只有显示名、没有合法 alias 时仍然被拒绝：显示名不能当标识用
+  assert.throws(() => normalizeConfig({ rules: [{ id: 'r', name: 'n', keywords: ['k'], workers: [{ name: '小鲸', brief: 'b', provider: 'gateway', model: 'moma/kimi-k3.1-pro' }] }] }), /name|alias/i)
+  // 超长显示名被拒绝
+  assert.throws(() => normalizeConfig({ rules: [{ id: 'r2', name: 'n', keywords: ['k'], workers: [{ name: 'ok', displayName: 'x'.repeat(25), brief: 'b', provider: 'gateway', model: 'moma/kimi-k3.1-pro' }] }] }), /displayName/i)
+})

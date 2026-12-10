@@ -15,6 +15,7 @@ export const LIMITS = Object.freeze({
   workersPerRule: 32,
   workersTotal: 128,
   brief: 10_000,
+  displayName: 24,
   provider: 128,
   model: 256,
   reasoningEffort: 64,
@@ -46,6 +47,12 @@ function alias(value, field) {
   try { return validAlias(name) } catch (error) { fail(`${field}: ${error.message}`) }
 }
 
+/** 去掉控制字符与多余空白；显示名不参与协议，因此不套用 alias 的 ASCII 限制。 */
+export function sanitizeDisplayName(value) {
+  if (value === undefined || value === null) return value
+  return String(value).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
 function optionalText(target, key, value, field, max) {
   if (value === undefined || value === null) return
   const normalized = text(value, field, max, false)
@@ -67,6 +74,8 @@ function normalizeWorker(input, path) {
     model,
   }
   optionalText(worker, 'role', input.role, `${path}.role`, LIMITS.role)
+  // 显示名只用于界面展示，不参与 @提及、唤醒或验收匹配，因此允许任意可见字符（含中文）。
+  optionalText(worker, 'displayName', sanitizeDisplayName(input.displayName), `${path}.displayName`, LIMITS.displayName)
   if (reasoningEffort) worker.reasoningEffort = reasoningEffort
   if (input.group !== undefined && input.group !== null && String(input.group).trim()) {
     worker.group = alias(input.group, `${path}.group`)

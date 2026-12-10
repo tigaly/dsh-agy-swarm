@@ -29,6 +29,7 @@ export function registerSwarmTools(ctx, rt) {
       title: string('Short public title of the Whale Pod.'),
       workers: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
         name: string('Unique lowercase handle, e.g. docs or fix-1.', true),
+        displayName: string('Optional human label shown in the UI, e.g. 文档发布. Does not affect @mentions.'),
         brief: string('Self-contained task, allowed scope, exclusions and acceptance criteria.', true),
         group: string('Optional shared handle, e.g. fixes.'), cwd: string('Optional existing checkout directory.'),
         isolated: { type: 'boolean', description: 'Have this worker create and enter a dedicated Git worktree with the native create_worktree tool before working.' },

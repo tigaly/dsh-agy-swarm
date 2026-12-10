@@ -1,38 +1,39 @@
 const workers = [
   {
-    name: 'ui-designer', role: 'designer', group: 'product', cwd: 'D:\\pi\\wt-ui',
+    name: 'ui-designer', displayName: '界面设计', role: 'designer', group: 'product', cwd: 'D:\\pi\\wt-ui',
     brief: '审查桌面设置页的信息层级、间距、响应式布局与键盘可访问性，并给出可验收的设计建议。',
     provider: 'gateway', model: 'moma/kimi-k3.1-pro', reasoningEffort: 'max',
   },
   {
-    name: 'ui-implementer', role: 'frontend', group: 'product', cwd: 'D:\\pi\\wt-ui',
+    name: 'ui-implementer', displayName: '前端实现', role: 'frontend', group: 'product', cwd: 'D:\\pi\\wt-ui',
     brief: '实现 React 客户端布局，覆盖 560px 窄屏、加载失败、保存反馈和 focus-visible 状态。',
     provider: 'gateway', model: 'moma/kimi-k3.1-pro', reasoningEffort: 'max',
   },
   {
-    name: 'ui-verifier', role: 'reviewer', group: 'product', cwd: 'D:\\pi\\wt-preview',
+    name: 'ui-verifier', displayName: '独立验收', role: 'reviewer', group: 'product', cwd: 'D:\\pi\\wt-preview',
     brief: '独立复核 UI 变更，运行截图与交互检查，逐条给出通过或返工结论。',
     provider: 'moma', model: 'moma/deepseek-latest-flash', reasoningEffort: 'high',
   },
   {
-    name: 'api-builder', role: 'backend', group: 'engine', cwd: 'D:\\pi\\wt-api',
+    name: 'api-builder', displayName: '接口实现', role: 'backend', group: 'engine', cwd: 'D:\\pi\\wt-api',
     brief: '实现并验证远端接口、错误边界和 15 秒超时降级，保持向后兼容。',
     provider: 'gateway', model: 'moma/kimi-k3.1-pro', reasoningEffort: 'max',
   },
   {
-    name: 'quality-reviewer', role: 'reviewer', group: 'engine', cwd: 'D:\\pi\\wt-audit',
+    name: 'quality-reviewer', displayName: '质量复核', role: 'reviewer', group: 'engine', cwd: 'D:\\pi\\wt-audit',
     brief: '审查配置归一化与团队路由，执行回归测试并记录可复现证据。',
     provider: 'moma', model: 'moma/deepseek-latest-flash', reasoningEffort: 'max',
   },
   {
-    name: 'docs-publisher', role: 'docs', group: 'release', cwd: 'D:\\pi\\wt-docs',
+    name: 'docs-publisher', displayName: '文档发布', role: 'docs', group: 'release', cwd: 'D:\\pi\\wt-docs',
     brief: '整理中文交付文档，核对截图、命令和提交哈希，准备 Confluence 发布材料。',
     provider: 'moma', model: 'moma/deepseek-latest-flash', reasoningEffort: 'high',
   },
 ];
 
 const roles = [
-  ['designer', 'ui-designer', '体验设计', '审查设置页和会话页的布局与可访问性。'],
+  // label 作为中文 displayName 注入成员，用于验证「显示名只影响 UI」。
+  ['designer', 'ui-designer', '界面设计', '审查设置页和会话页的布局与可访问性。'],
   ['frontend', 'ui-implementer', '前端实现', '实现 React 布局、交互和响应式样式。'],
   ['reviewer', 'quality-reviewer', '独立验收', '运行测试与截图检查，给出独立 verdict。'],
   ['backend', 'api-builder', '接口实现', '实现宿主接口、异常处理和兼容性降级。'],
@@ -89,7 +90,7 @@ export function createConfig() {
 export function createBoard() {
   // 五条真实形态的工作线，覆盖通过、待评审、进行中和已退出成员。
   const activeWorkers = workers.slice(0, 5).map((worker, index) => ({
-    id: `agent-${worker.name}`, name: worker.name, role: 'worker',
+    id: `agent-${worker.name}`, name: worker.name, role: 'worker', displayName: worker.displayName,
     state: index === 4 ? 'working' : 'waiting', started: `2026-12-08T08:0${index + 1}:00.000Z`,
     brief: worker.brief, report: [7, 8, 9, 13, 0][index], verdict: ['pass', 'pass', 'pass', 'pending', null][index],
     reviewer: 'coordinator', route: { provider: worker.provider, model: worker.model, reasoningEffort: worker.reasoningEffort },
@@ -106,6 +107,7 @@ export function createBoard() {
     objective: '以静态数据复核概览、讨论板、成员目录、圆形关系图回放和设置页；不连接真实 DSH，覆盖窄屏与宽屏布局。',
     phase: 'active',
     members: [{
+      displayName: '协调者',
       id: 'agent-coordinator', name: 'coordinator', role: 'coordinator', state: 'working',
       started: '2026-12-08T08:00:00.000Z', brief: '拆解目标、协调团队并整合最终交付。',
       route: { provider: 'gateway', model: 'moma/kimi-k3.1-pro', reasoningEffort: 'max' },

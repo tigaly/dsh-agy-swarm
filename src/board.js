@@ -145,6 +145,8 @@ export function plan(board, args, defaultRoute) {
     posts.push(note(LEAD, [reviewer], 'brief', check.brief))
     for (const spec of batch) {
       const fields = { reviewer }
+      // 显示名只是 UI 标签；协议仍用 @name。
+      if (spec.displayName) fields.displayName = String(spec.displayName).slice(0, 24)
       if (spec.route || defaultRoute) fields.route = spec.route ?? defaultRoute
       if (spec.group) {
         fields.group = validAlias(spec.group)

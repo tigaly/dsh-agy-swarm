@@ -1,8 +1,8 @@
 # Whale Pod 架构设计
 
-> 适用版本：`dsh-agy-swarm` 0.6.3
+> 适用版本：`dsh-whale-pod` 0.8.0（尚未发布）
 >
-> 代码基线：`8ded2f5`（2026-12-10）
+> 代码基线：0.8.0 改名工作树（2026-12-11；最近提交 `a68ed124`）
 >
 > 本文描述当前实现，不把 0.4.x / 0.5.x 的历史行为当作现状。用户入口见 [README](../README.md)，发布与运维见 [交接文档](HANDOFF.zh.md)。
 
@@ -30,7 +30,7 @@ flowchart LR
   CMD --> RT[SwarmRuntime]
   MODE --> AUTO[SwarmAutoStart]
   AUTO --> RT
-  RPC --> SVC[dsh-agy-swarm Cordis Service]
+  RPC --> SVC[dsh-whale-pod Cordis Service]
   SVC --> REMOTE[SwarmRemote]
   REMOTE --> RT
   RT --> BOARD[board.js：状态与协议不变量]
@@ -58,7 +58,7 @@ flowchart LR
 | `src/auto.js` | 观察已提交的 `user/message`，在开启每消息自动协作的根会话中触发一次开班。 |
 | `src/mode.js` | 每会话自动协作开关及其 `agySwarmMode` 投影。 |
 | `src/remote.js` | 十二个 Remote 端点的参数白名单、根会话鉴权和业务委托。 |
-| `src/service.js` | 行本地 Cordis Service 薄封装；构造时冻结 `typertRemote`。 |
+| `src/service.js` | `dsh-whale-pod` 行本地 Cordis Service 薄封装；`serviceKey` / `namespace` 与当前包名一致，构造时冻结 `typertRemote`。 |
 | `src/typert.js` / `lib/typert.host.js` | Remote 描述符与 JSON codec；两处内容保持一致。 |
 
 ### 2.2 Client 与资源
@@ -87,7 +87,7 @@ Client 只通过 `ctx.remote.$mount()` 调 Host，不直接 import Harness Clien
 
 | 项 | 当前契约 |
 | --- | --- |
-| Session record | `plugin:dsh-agy-swarm/change` |
+| Session record | `plugin:dsh-agy-swarm/change`（legacy 协议键，不是 npm 包名） |
 | projection key | `agySwarm` |
 | state / wire version | `stateVersion: 1`；delta `version: 1` |
 | 归属 | delta 同时带 `rootId` 与 `boardId`；只折叠到匹配的主会话和当前 board |
@@ -104,11 +104,13 @@ board 阶段为 `active / complete / stopped`；成员角色为 `coordinator / w
 
 | 项 | 当前契约 |
 | --- | --- |
-| Session record | `plugin:dsh-agy-swarm/mode` |
+| Session record | `plugin:dsh-agy-swarm/mode`（legacy 协议键，不是 npm 包名） |
 | projection key | `agySwarmMode` |
 | view | `{ enabled: boolean }` |
 | 默认值 | 新会话和普通 fork 均为 `false` |
 | 保存 | 值变化才 append；Remote `setMode` 随后 `sessions.flush()` |
+
+0.8.0 改分发名时必须保留上述两个 legacy Session record 键；否则已有主会话无法重放旧 board 或自动协作开关。它们与 npm 包名无关，不能做机械全局替换。
 
 ### 3.3 工作树记录
 

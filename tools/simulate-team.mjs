@@ -7,7 +7,7 @@ import { sameFile } from './file-identity.mjs'
 
 const DEFAULT_DSH_HOME = 'D:\\DSH_HOME'
 const DEFAULT_WORKER_LIMIT = 8
-const SWARM_IDS = new Set(['agy-swarm', 'dsh-agy-swarm'])
+const SWARM_IDS = new Set(['agy-swarm', 'dsh-agy-swarm', 'dsh-whale-pod'])
 const DEFAULT_MODEL_IDS = new Set(['agent-default-model', '@deepseek-ai/dsh-agent-default-model'])
 
 export const USAGE = `Usage:

@@ -8,12 +8,12 @@
 
 ```sh
 dsh --profile swarm-acceptance --from-default-profile web --dump-config
-dsh plugin --profile swarm-acceptance add ./dsh-agy-swarm-0.7.11.tgz
+dsh plugin --profile swarm-acceptance add ./dsh-whale-pod-0.8.0.tgz
 dsh --profile swarm-acceptance --dump-config
 dsh --profile swarm-acceptance
 ```
 
-确认配置中只有一行 `agy-swarm`，Web 命令选择器能找到 `/swarm`。在普通新会话中输入 `/swarm help` 应显示帮助，`/swarm status` 应提示当前没有 Whale Pod。发送普通问题，应保持正常对话。配置显示插件只证明 bundle 被组合，仍需验证下面的实际工作流。
+确认配置中只有一个鲸群插件条目，且为 `id: agy-swarm` / `name: dsh-whale-pod`；Web 命令选择器能找到 `/swarm`。在普通新会话中输入 `/swarm help` 应显示帮助，`/swarm status` 应提示当前没有 Whale Pod。发送普通问题，应保持正常对话。配置显示插件只证明 bundle 被组合，仍需验证下面的实际工作流。
 
 ## 配置页和会话页
 
@@ -83,7 +83,7 @@ npm ci --ignore-scripts
 npm test
 ```
 
-请使用一个全新的目标目录；验证未提交补丁时只同步源码/锁文件，**不要**复制 `node_modules`。本轮锁文件生成于源工作区 `D:/pi/dsh-agy-swarm`：先建立上述 worktree，再把该工作区中含未提交改动的 `package-lock.json` 与 R7 变更文件同步到 `N:/pi-tmp/r7-worktree`，最后在目标 worktree 执行安装和测试。`git archive HEAD` 只包含已提交内容，不会带上尚未提交的锁文件；直接照 archive 命令导出旧 HEAD 会再次触发缺锁文件错误。
+请使用一个全新的目标目录；验证未提交补丁时只同步源码/锁文件，**不要**复制 `node_modules`。本轮锁文件生成于源码工作区：先建立上述 worktree，再把该工作区中含未提交改动的 `package-lock.json` 与 R7 变更文件同步到 `N:/pi-tmp/r7-worktree`，最后在目标 worktree 执行安装和测试。`git archive HEAD` 只包含已提交内容，不会带上尚未提交的锁文件；直接照 archive 命令导出旧 HEAD 会再次触发缺锁文件错误。
 
 目前 `test/whale-ui.test.mjs` 有两条检查调用 `git grep` / `git ls-files`，因此纯 `git archive` 且不含 `.git` 的导出目录不适合作为全量验收环境；这两条当前会明确失败，而不是自动 skip。若只验收导出源码，需要人工排除这两条 Git 元数据扫描并记录 2 条未覆盖；完整发布验收仍必须使用 `git clone` / `git worktree`。
 

@@ -58,7 +58,7 @@ test('HTML uses real remote endpoints and serializes fixture text safely', async
   assert.match(html, /name === 'options'/);
   assert.match(html, /name === 'models'/);
   assert.doesNotMatch(html, /config\/get|options\/get/);
-  assert.match(html, /definition\.id === 'dsh-agy-swarm'/);
+  assert.match(html, /definition\.id === 'dsh-whale-pod'/);
 });
 
 test('CLI validates dimensions, graph alias and failure-mode scope', () => {

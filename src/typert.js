@@ -1,4 +1,4 @@
-const PACKAGE = 'dsh-agy-swarm'
+const PACKAGE = 'dsh-whale-pod'
 const ARGS_SYMBOL = PACKAGE + '/typert#EndpointArgs'
 const RESULT_SYMBOL = PACKAGE + '/typert#JsonResult'
 // `remove` is Cordis Service's lifecycle method; the RPC action is deliberately named removeMember.

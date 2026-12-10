@@ -1,6 +1,6 @@
 - insert:
     - id: agy-swarm
-      name: dsh-agy-swarm
+      name: dsh-whale-pod
       config:
         quietMs: 30000
         autoAssign: true

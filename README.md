@@ -1,18 +1,40 @@
-# dsh-agy-swarm
+# dsh-whale-pod（鲸群 / Whale Pod）
 
 在 DSH 项目会话输入 `/swarm <任务>`，当前会话就成为协调者。执行者在各自的 DSH 子会话里并行工作，通过公开消息板交流。每份交付都交给另一名验证者，协调者收到全部通过结论后才能调用 `swarm_finish` 收尾。
 
 ## 在目标机器安装
 
+> **别装错（npm 同名包）：** npm 上的 `dsh-agy-swarm@0.4.0` 是维护者 **higekibaka** 的无关项目，不是鲸群；它的工具名是 `swarm_wait` / `manage_task`，右栏使用 `kind=swarm`。鲸群 **0.8.0 起的 npm 包名是 `dsh-whale-pod`**，不要根据 GitHub 仓库或源码目录的历史 slug 判断 npm 包身份。
+
 使用已配置模型、可以正常对话的 DSH Web profile。将发布包复制到目标机器，在包所在目录执行下列命令，然后重新打开对应的 DSH 会话。插件和浏览器入口均随包提供，安装阶段无需编译。[DSH 插件打包与安装](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/docs/user/develop/basic/publish.zh.md)
 
+### 本地 tgz（当前可用）
+
 ```sh
-dsh plugin --profile web add ./dsh-agy-swarm-0.7.11.tgz
+dsh plugin --profile web add ./dsh-whale-pod-0.8.0.tgz
 dsh --profile web --dump-config
 dsh --profile web
 ```
 
-配置输出中应有 `id: agy-swarm` 和 `name: dsh-agy-swarm`。如果已有 Web 服务在运行，使用原服务的重启入口。移除时运行 `dsh plugin --profile web remove dsh-agy-swarm`。
+### npm
+
+npm 包名是 `dsh-whale-pod`，按精确版本安装；如果 registry 上还没有该版本，就改用上面的本地 tgz：
+
+```sh
+dsh plugin --profile web add dsh-whale-pod@0.8.0
+dsh --profile web --dump-config
+dsh --profile web
+```
+
+配置输出中只能有一个鲸群插件条目，且应为 `id: agy-swarm` / `name: dsh-whale-pod`。Loader 的 **`id: agy-swarm` 不变，npm 包名改为 `dsh-whale-pod`**。如果已有 Web 服务在运行，使用原服务的重启入口。移除当前包时运行 `dsh plugin --profile web remove dsh-whale-pod`；从 0.7.13 或更早版本迁移时，先按 [交接文档的迁移步骤](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/HANDOFF.zh.md) 移除旧分发包。
+
+### 改名后不变的标识
+
+以下值是为兼容已有会话和界面而冻结的 **legacy 协议/界面标识，不是 npm 包名**，不要传给 `dsh plugin add/remove`：
+
+- Session 记录键：`plugin:dsh-agy-swarm/change` 与 `plugin:dsh-agy-swarm/mode`；
+- 右侧栏标签 `id: dsh-agy-swarm`（其 `kind` 仍为 `agy-swarm`），以及 `/swarm` 命令的 `definitionId: dsh-agy-swarm`；
+- Loader `id: agy-swarm`、设置页 `id: agy-swarm`、投影键 `agySwarm` / `agySwarmMode`、`/swarm` 命令和 `swarm_*` 工具名。
 
 ## 选择式配置
 
@@ -70,7 +92,7 @@ dsh --profile web
 
 ## 不用 /swarm：鲸群自动协作
 
-根会话的**模型与推理等级**菜单里，紧跟 DSH 自带的「启用智能体团队协作」多了一行**启用鲸群协作**。开关按会话保存为 `plugin:dsh-agy-swarm/mode` 记录，重开同一个会话仍然有效；新会话默认关闭，fork 出来的会话也默认关闭。
+根会话的**模型与推理等级**菜单里，紧跟 DSH 自带的「启用智能体团队协作」多了一行**启用鲸群协作**。开关按会话保存为 legacy 记录键 `plugin:dsh-agy-swarm/mode`（不是 npm 包名），重开同一个会话仍然有效；新会话默认关闭，fork 出来的会话也默认关闭。
 
 开启后不需要再输入 `/swarm`：在该会话里正常发一条消息，Host 就用这条消息的文本作为目标自动开一轮鲸群，走的仍是 `/swarm <任务>` 的同一条路径（规则匹配、路由校验、协调者引导语完全一致）。因此：
 
@@ -100,7 +122,7 @@ dsh --profile web
 | 验证、返工与收尾 | `swarm_report` 把交付帖发给指定验证者。`swarm_review` 要求提供准确帖号和独立检查证据。`changes` 唤醒原作者，`pass` 通知协调者。复核者不能替其他复核者签收，过期帖号会被拒绝。 |
 | 等待和停滞监控 | `@monitor` 是事件驱动的监控角色。全员空闲且目标仍开放时，它在 `quietMs`（默认 30 秒）后向协调者发一次提醒。等待和计时本身不调用模型，同一次停滞不会反复提醒。模型故障会将成员标为暂停，定向新消息或换模可以继续。 |
 | 共用或隔离工作区 | 默认沿用协调者目录；`swarm_assign` 的 `cwd` 可指定已经存在的工作副本。启用宿主的工作树工具后，`isolated: true` 要求执行者先调用原生 `create_worktree`，插件根据宿主记录公开路径、分支和基准提交。协调者应安排合入目标分支后再验收。工作树保留和归档沿用 DSH 规则。 |
-| 实时看板和历史 | 主会话保存 `plugin:dsh-agy-swarm/change` 记录。`sessionProjections` 将其投影为 `agySwarm`，浏览器订阅投影。重新打开原主会话可以继续工作；普通 fork 获得自己的消息板空间。 |
+| 实时看板和历史 | 主会话保存 legacy 记录键 `plugin:dsh-agy-swarm/change`（不是 npm 包名）。`sessionProjections` 将其投影为 `agySwarm`，浏览器订阅投影。重新打开原主会话可以继续工作；普通 fork 获得自己的消息板空间。 |
 
 协作规则参考 Google 对协调者、执行者、验证者、监控、提及和空闲唤醒的说明。Web 面板使用 DSH 的会话界面；终端端的通用入口是 `/swarm board`。[Google Antigravity Swarm](https://antigravity.google/docs/swarm/) · [DSH 子代理协议](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/docs/subsystems/subagent.md) · [DSH 工作树](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/experimental/worktree/README.md)
 

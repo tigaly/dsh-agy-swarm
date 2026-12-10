@@ -9,13 +9,13 @@ test('typert descriptors expose exactly the fixed Remote endpoint contract', () 
   assert.equal(Array.isArray(TYPERT.invocations), true)
   assert.deepEqual(ENDPOINTS, ['config', 'saveConfig', 'options', 'models', 'modelInfo', 'start', 'post', 'tell', 'revise', 'removeMember', 'stop', 'setMode'])
   assert.deepEqual(TYPERT.invocations.map(item => item.method), ENDPOINTS)
-  assert.equal(TYPERT.package, 'dsh-agy-swarm')
+  assert.equal(TYPERT.package, 'dsh-whale-pod')
   assert.equal(TYPERT.face, 'host')
   for (const item of TYPERT.invocations) {
     const endpoint = item.method
-    assert.equal(item.id, `dsh-agy-swarm#dsh-agy-swarm/${endpoint}`)
-    assert.equal(item.service, 'dsh-agy-swarm')
-    assert.equal(item.namespace, 'dsh-agy-swarm')
+    assert.equal(item.id, `dsh-whale-pod#dsh-whale-pod/${endpoint}`)
+    assert.equal(item.service, 'dsh-whale-pod')
+    assert.equal(item.namespace, 'dsh-whale-pod')
     assert.equal(item.method, endpoint)
     assert.deepEqual(item.invocation, { kind: 'direct' })
     assert.equal(item.parameters[0].name, 'args')
@@ -26,7 +26,7 @@ test('typert descriptors expose exactly the fixed Remote endpoint contract', () 
     assert.match(item.result.typeSymbol, /JsonResult$/)
     assert.equal(typeof item.result.encode, 'function')
   }
-  assert.throws(() => buildInvocation('dsh-agy-swarm', 'unknown'), /Unknown dsh-agy-swarm endpoint/)
+  assert.throws(() => buildInvocation('dsh-whale-pod', 'unknown'), /Unknown dsh-whale-pod endpoint/)
 })
 
 test('typert codecs require plain args and preserve acyclic JSON results', () => {
@@ -91,4 +91,34 @@ test('the shipped client mirrors the Host endpoint list and reads the mode proje
   assert.ok(client.includes('conversation.input.model.options'), 'the switch shares the model menu')
   assert.ok(client.includes('`setMode`'), 'the client saves the selection through the Remote endpoint')
   assert.equal(pluginName, 'agy-swarm')
+})
+
+test('one distribution name across manifest, lockfile, client bundle, Typert and service key', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+  const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'))
+  const client = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const srcTypert = await readFile(new URL('../src/typert.js', import.meta.url), 'utf8')
+  const service = await readFile(new URL('../src/service.js', import.meta.url), 'utf8')
+  const patch = await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+
+  assert.equal(manifest.name, 'dsh-whale-pod')
+  assert.equal(lock.name, manifest.name)
+  assert.equal(lock.packages[''].name, manifest.name)
+  assert.equal(lock.version, manifest.version)
+  assert.equal(lock.packages[''].version, manifest.version)
+
+  const moduleId = client.match(/__ModuleLoader__\.load\(\{id:`([^`]+)`/)
+  assert.ok(moduleId, 'client must declare a ModuleLoader id')
+  assert.equal(moduleId[1], manifest.name)
+  assert.ok(client.includes('const PACKAGE = `' + manifest.name + '`'))
+  assert.equal(TYPERT.package, manifest.name)
+  assert.ok(srcTypert.includes("const PACKAGE = '" + manifest.name + "'"))
+  for (const line of [`super(ctx, '${manifest.name}')`, `serviceKey: '${manifest.name}'`, `namespace: '${manifest.name}'`]) {
+    assert.ok(service.includes(line), `service must expose ${line}`)
+  }
+  assert.match(patch, new RegExp('id: agy-swarm\\n\\s+name: ' + manifest.name))
+
+  // 右栏类型 id 与 Session 事件是历史契约：包名再改，它们也不能跟着变。
+  assert.ok(client.includes('id: `dsh-agy-swarm`, kind: `agy-swarm`'))
+  assert.match(MODE_EVENT, /^plugin:dsh-agy-swarm\//)
 })

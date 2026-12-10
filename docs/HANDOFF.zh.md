@@ -1,22 +1,24 @@
 # Whale Pod 交接与发布 SOP
 
-> 文档基线：`dsh-agy-swarm` **0.7.13 已发布**（F2 右侧栏入口在真机上不出现的修复）。
+> 文档基线：当前分发包 **`dsh-whale-pod` 0.8.0（改名工作树，尚未发布）**；最近已发布版本为 **0.7.13**（F2 右侧栏入口在真机上不出现的修复）。
 >
 > 上一已发布基线：**0.7.11**，`master@99b48c5`（tag `v0.7.11`）。
 >
-> 源码：`D:\pi\dsh-agy-swarm`
+> 源码：`D:\pi\dsh-agy-swarm`（历史目录名，不是 npm 包名）。
 >
-> 上游：[GitHub `tigaly/dsh-agy-swarm`](https://github.com/tigaly/dsh-agy-swarm)
+> 上游：[GitHub `tigaly/dsh-agy-swarm`](https://github.com/tigaly/dsh-agy-swarm)（Git 仓库 slug 暂未改，不是 npm 包名）。
 >
 > 架构依据：[ARCHITECTURE.zh.md](ARCHITECTURE.zh.md)
 >
-> 发布验证：`npm test` 为 **221 tests / 206 pass / 0 fail / 15 skipped**；`SWARM_PREVIEW_BROWSER_TEST=1 npm test` 为 **221 tests / 221 pass / 0 fail / 0 skipped**。Alpha 真宿主通道未实测，不把 RC 结果当作 Alpha 通过。
+> 0.8.0 代码侧交付报告记录：完整 **222/222** 通过（含真实 Edge）；本次任务只改文档，不重写代码或测试结果。
+>
+> 0.7.13 已发布基线验证：`npm test` 为 **221 tests / 206 pass / 0 fail / 15 skipped**；`SWARM_PREVIEW_BROWSER_TEST=1 npm test` 为 **221 tests / 221 pass / 0 fail / 0 skipped**。Alpha 真宿主通道未实测，不把 RC 结果当作 Alpha 通过。
 
 ## 1. 当前状态与发布位
 
 | 项 | 当前事实 | 接手后先做什么 |
 | --- | --- | --- |
-| 版本 | `package.json` 为 **0.7.13**。F2 重做为**右侧栏标签**（会话行/行菜单 → 右栏四页），删掉 0.7.11 的主区切换链路与 `#whale-pod` 深链；并按 `docs/dsh-agy-swarm-0.7.11-代码审查与迭代计划.md` 修掉真成立的 P1（设置保存清策略、publish 后缺最后一道准入、退员替补路由、CLI 输入覆盖、验收单丢报告、`disabled` 预演、建队先开板后校验等）。`docs/REVIEW-ACTIONS.md` 记录判定与落点。 | README 位于 tgz 内，文档变更后必须重新 pack；不要复用文档修改前计算的字节数或 hash。 |
+| 版本 | 当前 `package.json` 为 **0.8.0**，`name` 为 **`dsh-whale-pod`**，工作树尚未提交/发布；Loader `id: agy-swarm` 不变。F2 为**右侧栏标签**（会话行/行菜单 → 右栏四页），0.7.11 的主区切换链路与 `#whale-pod` 深链已删除；历史审查文档 `docs/dsh-agy-swarm-0.7.11-代码审查与迭代计划.md` 中成立的 P1 已修（设置保存清策略、publish 后缺最后一道准入、退员替补路由、CLI 输入覆盖、验收单丢报告、`disabled` 预演、建队先开板后校验等）。`docs/REVIEW-ACTIONS.md` 记录判定与落点。 | README 位于 tgz 内，文档变更后必须重新 pack；不要复用文档修改前计算的字节数或 hash。 |
 | Git | 0.7.12 已推送：`master@629b33c`，annotated tag `v0.7.12`。上一已发布提交为 `99b48c5` / `v0.7.11`。 | 改动后重新核对 `git rev-parse HEAD origin/master` 与 `git ls-remote --tags origin v0.7.12`，不要复用同名 tag。 |
 | GitHub Release | `v0.7.12` 已发布，资产 `dsh-agy-swarm-0.7.12.tgz` 为 `624,074` B，`gh release view --json assets` 回读 `digest = sha256:828c999b3343fc0869534ddab2b82fb4c49d4eeb683bcda7d80bdf8e4efea5be`，与本地文件一致。创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 后续补丁要重新打包并 bump 版本；不要覆盖同名 tag/资产，先 `gh release view v0.7.11` 对账。 |
 | 本地包 | 最终发版包为 `dist/dsh-agy-swarm-0.7.13.tgz`，**624,331 B**，SHA-256 `e3111c98a0307aa8c9907ba2b878f2761162b70e13e0a0f7d49c6697359d26cc`。`dist/` 被 gitignore。 | Release、Confluence 与 profile 必须使用同一组字节/hash；上传或安装后回读核对，不再改动包内 README/TESTING。 |
@@ -24,7 +26,47 @@
 | Desktop profile | desktop `package.json` spec 指向 0.7.12 tgz、`pnpm-lock.yaml` 已同步；**624,074 B / `828c999b…4ea5be` 的最终包已装进 desktop**。 | 核对 `$DSH_HOME/profiles/<profile>/package.json`、lockfile、`node_modules/` 与上述最终 tgz hash；重启后按 TESTING 验收，不把安装成功等同于 GUI 已验收。 |
 | 用户验收 | 自动化与真实 Edge 全绿不替代真机观感验收；0.7.5～0.7.11 的宿主端修复需要重启 DSH 才生效。 | 安装最终包并重启后核对进程 StartTime、GUI 地址、`设置 → 鲸群`、两个侧边栏入口（应打开**右侧栏**鲸群标签）、右栏四页与页签记忆。 |
 
-本仓库没有自动 `npm publish` 流程。当前发布路径是：源码检查 → 本地 tgz → profile 真机验收 → GitHub Release 资产 → Confluence 正文与附件 → 回读验收。
+### 1.1 0.8.0 改名与从 0.7.13 迁移
+
+0.8.0 只把 npm 分发名改为 `dsh-whale-pod`，Loader `id: agy-swarm`、legacy Session 记录键、投影键、工具名和界面 id 均保持兼容。npm 上旧名对应的 0.4.0 包属于无关项目，不能用它升级或回滚本插件。
+
+**下面是不运行源码安装脚本、只把发布 tgz 交给 `dsh plugin` 时的手工迁移路径。** 使用 `tools/install-local.sh` 时不必预先手工 remove/add，自动迁移见 4.1 节。
+
+先在目标机备份 profile `package.json`（手工 CLI 路径不会自动备份），再在发布 tgz 所在目录执行（desktop 将 `web` 换成 `desktop`）：
+
+```bash
+# 第一条只用于移除 0.7.13 及更早的旧分发包。
+dsh plugin --profile web remove dsh-agy-swarm
+dsh plugin --profile web add ./dsh-whale-pod-0.8.0.tgz
+dsh --profile web --dump-config
+```
+
+核对 `dump-config`：鲸群插件条目只能出现一次，且该条目必须是 **`id: agy-swarm` / `name: dsh-whale-pod`**，不能同时残留新旧两个包。随后重启原 DSH 服务并重开原主会话；旧 board 仍在，因为 `plugin:dsh-agy-swarm/change`、`plugin:dsh-agy-swarm/mode` 和 `agySwarm` / `agySwarmMode` 都是冻结的 legacy 键，迁移不重写 Session 数据。最后按 `TESTING.md` 验收 `/swarm`、右栏和原 board 恢复。
+
+### 1.2 npm 发布前置条件与 `next` 先行
+
+发布者必须先在仓库外配置对 `dsh-whale-pod` 有发布权限的 npm 账号/token，并满足 npm 的 2FA 要求；不得把 token 写入仓库、文档、命令回显或验收帖。
+
+```bash
+# 核对登录身份与新名占用状态；未占用时 npm view 返回 404 是预期结果。
+npm whoami
+npm view dsh-whale-pod name version
+npm pack --dry-run --ignore-scripts --json
+
+# 首次只发 next，不直接占用 latest。
+npm publish --access public --tag next
+```
+
+发布后先把 `next` 包装进隔离 profile：
+
+```bash
+dsh plugin --profile web add dsh-whale-pod@next
+dsh --profile web --dump-config
+```
+
+核对包内 manifest/patch、`dump-config` 和真实工作流；通过后才执行 `npm dist-tag add dsh-whale-pod@0.8.0 latest`，并用 `npm dist-tag ls dsh-whale-pod` 回读。任一步失败都先读取 registry 实际状态，不盲目重发同一版本。
+
+本仓库没有自动 `npm publish` 流程。当前发布路径是：源码检查 → 本地 tgz → profile 真机验收 → 具备 npm 凭据后先发 `next` → GitHub Release 资产与 Confluence 正文/附件 → 回读验收 → 最后才提升 `latest`。
 
 ## 2. 源码地图与日常命令
 
@@ -72,22 +114,31 @@ npm pack --dry-run --ignore-scripts --json
 
 ## 4. 本地安装、备份、重启与回滚
 
-### 4.1 安装前额外备份 manifest
+### 4.1 自动备份、改名迁移与安装
 
-脚本会备份旧 `node_modules/dsh-agy-swarm`，但**不会备份 profile `package.json`**，却会改写其中的依赖 spec。先自行备份 manifest，否则只恢复旧目录还不够，下一次 Host 启动仍可能按新 `file:` spec 再装回来。
+`tools/install-local.sh` 现在会自动备份 profile 的 `package.json`、`cordis.patch.yml`、`pnpm-lock.yaml`（存在的文件才复制），并把当前 `node_modules/dsh-whale-pod` 移到备份目录的 `old-install/`。本次备份统一放在 `$DSH_HOME/backups/install-<时间戳>/`，不再需要先额外复制 manifest；备份目录在安装成功或失败后都保留。
 
 ```bash
-# 默认 desktop；web 用 PROFILE=web。版本仅是当前示例，发布后不要复用。
-PROFILE=desktop
-VERSION=0.6.4
-cp "$DSH_HOME/profiles/$PROFILE/package.json" \
-   "$DSH_HOME/profiles/$PROFILE/package.json.before-agy-swarm-$VERSION"
-
+# 默认 desktop。
 ./tools/install-local.sh
-# 或：PROFILE=web ./tools/install-local.sh
+# 或安装到 web。
+PROFILE=web ./tools/install-local.sh
 ```
 
-脚本实际顺序：语法检查与 `npm test --silent` → `npm pack` 到 `dist/` → 移动旧安装到 `$DSH_HOME/backups/dsh-agy-swarm-<时间戳>` → 解包 → 写入 profile manifest 的 `file:` spec。它**不会重启 DSH，也不会跑真实 Edge 或异机验收**。
+脚本实际顺序：
+
+1. 语法检查与 `npm test --silent`，再 `npm pack` 到 `dist/`；
+2. 建立上述 `install-<时间戳>` 备份，保存三个 profile 文件和已有的新包安装目录；
+3. 解包到 `node_modules/dsh-whale-pod`，再由 `tools/install-profile.mjs` 一次性同步 profile 身份：
+   - 写盘前检查关键文件，并校验解包后的 `package.json` 的 `name` 确为 `dsh-whale-pod`；缺失文件或包名不符立即失败，不写 manifest/patch；
+   - 删除旧依赖键，写入新包的 `file:` spec；
+   - 将 `dsh.profile.bundles` 中的旧名替换为新名；旧/新名同时存在或旧名重复时保留首个新名并去重，不打乱其他 bundle 顺序；原本未列出时才追加新名；
+   - 把已有 `id: agy-swarm` override 行的 `name` 改为新包名，保留 id 和配置；
+4. 备份完成后任一步失败，EXIT trap 会恢复上述 profile 文件和之前的 `old-install`，并保留备份目录供核对。
+
+因此从 0.7.13 或更早版本直接运行源码安装脚本时，**不需要先执行 1.1 节的手工 remove/add**。脚本迁移的是 manifest 依赖、bundle 选择和 override；旧包目录仍可能留在 `node_modules` 下，不能把“目录是否删除”当作迁移成功的判据。安装后仍以 `dump-config` 只有一个 `id: agy-swarm` / `name: dsh-whale-pod` 条目为准。
+
+脚本**不会重启 DSH，也不会跑真实 Edge 或异机验收**。
 
 ### 4.2 重启与真机验收
 
@@ -101,12 +152,13 @@ cp "$DSH_HOME/profiles/$PROFILE/package.json" \
 
 ### 4.3 回滚
 
-核对脚本打印的备份目录和 profile 绝对路径后，同时恢复：
+安装失败时脚本已通过 EXIT trap 自动回滚，先读取输出并核对恢复结果，不要重复执行移动操作。若要在一次成功安装后手工回滚，先完全退出 DSH，再核对脚本打印的 `$DSH_HOME/backups/install-<时间戳>` 与 profile 绝对路径；使用脚本末尾打印的回滚命令，同时恢复：
 
-- `$DSH_HOME/profiles/<profile>/node_modules/dsh-agy-swarm`；
-- 安装前备份的 `$DSH_HOME/profiles/<profile>/package.json`。
+- 删除当前 `$DSH_HOME/profiles/<profile>/node_modules/dsh-whale-pod`；
+- 将备份中的 `package.json`、`cordis.patch.yml`、`pnpm-lock.yaml` 复制回 profile（只复制实际存在的备份文件）；
+- 若备份含 `old-install/`，将其移回上述新包目录；没有该目录说明安装前没有已安装的新包。
 
-然后再重启同一 DSH。不要只删当前目录，也不要在未核对路径时递归删除；如果备份不存在，停止回滚并先盘点现状。
+然后再重启同一 DSH。不要只删当前目录，也不要在未核对备份和目标的绝对路径时递归删除；如果备份不存在，停止回滚并先盘点现状。恢复 manifest/patch 后，再用 `dump-config` 核对实际回到的插件身份。
 
 ## 5. GitHub Release SOP
 
@@ -116,7 +168,7 @@ GitHub 推送曾出现间歇超时。超时**不等于没有推送成功**，重
 
 ```bash
 git rev-parse HEAD
-git ls-remote origin refs/heads/master refs/tags/v0.6.3
+git ls-remote origin refs/heads/master refs/tags/v0.8.0
 ```
 
 只有远端仍缺目标提交/tag 时才重试对应 push。若提交已上去而 Release 未建，继续 Release 步骤，不要重新制造提交或同名 tag。
@@ -138,16 +190,16 @@ gh repo view tigaly/dsh-agy-swarm
 先检查现状，避免把超时重试变成重复发布：
 
 ```bash
-gh release view v0.6.3 --repo tigaly/dsh-agy-swarm
+gh release view v0.8.0 --repo tigaly/dsh-agy-swarm
 ```
 
 若确认 Release 不存在，且 tag 指向最终提交：
 
 ```bash
-gh release create v0.6.3 \
-  dist/dsh-agy-swarm-0.6.3.tgz \
+gh release create v0.8.0 \
+  dist/dsh-whale-pod-0.8.0.tgz \
   --repo tigaly/dsh-agy-swarm \
-  --title 'Whale Pod 0.6.3' \
+  --title 'Whale Pod 0.8.0' \
   --notes-file '<发布说明.md>'
 ```
 
@@ -164,8 +216,8 @@ $env:PYTHONIOENCODING = 'utf-8'
 
 python -X utf8 "$scripts\conf_client.py" me
 python -X utf8 "$scripts\conf_client.py" get --id 461473105 --body storage --chars 1200
-python -X utf8 "$scripts\conf_client.py" update --id 461473105 --md '<页面正文.md>' --message 'Whale Pod 0.6.3'
-python -X utf8 "$scripts\conf_client.py" attach --id 461473105 --replace '<绝对路径>\dsh-agy-swarm-0.6.3.tgz' --comment '0.6.3'
+python -X utf8 "$scripts\conf_client.py" update --id 461473105 --md '<页面正文.md>' --message 'Whale Pod 0.8.0'
+python -X utf8 "$scripts\conf_client.py" attach --id 461473105 --replace '<绝对路径>\dsh-whale-pod-0.8.0.tgz' --comment '0.8.0'
 python -X utf8 "$scripts\conf_client.py" verify --id 461473105 --hash
 node "$scripts\shot.mjs" --ids 461473105 --out-dir N:\conf-auth\shots
 ```
@@ -180,7 +232,7 @@ node "$scripts\shot.mjs" --ids 461473105 --out-dir N:\conf-auth\shots
 - 完成后报告实际新版本号，不预设一定是 v6；清理 `N:\conf-auth\` 前先保存非敏感验收结果。
 
 **附件只保留最新安装包（2026-12-10 用户确认）**：每发布一版，传完新 tgz 后把上一版的 tgz 从页面上删掉，页面上永远只有
-`dsh-agy-swarm-<当前版本>.tgz` + 五份文档。理由：GitHub Release 已经保留全部历史包，页面上堆一长串旧包只会让人下错版本。
+`dsh-whale-pod-<当前版本>.tgz` + 当前文档附件清单。理由：GitHub Release 已经保留全部历史包，页面上堆一长串旧包只会让人下错版本。
 
 删除走 REST：`DELETE /rest/api/content/{attachmentId}`（返回 204）。**不要**用
 `DELETE /rest/api/content/{pageId}/child/attachment/{attachmentId}`——这个实例上它返回 **405**（实测）。
@@ -190,7 +242,7 @@ import sys; sys.path.insert(0, r'D:\DSH_HOME\skills\confluence-publish\scripts')
 from conf_client import Client
 cli = Client()
 atts = cli.get('/rest/api/content/461473105/child/attachment?limit=100')['results']
-keep = 'dsh-agy-swarm-0.7.3.tgz'
+keep = 'dsh-whale-pod-0.8.0.tgz'
 for a in atts:
     if a['title'].endswith('.tgz') and a['title'] != keep:
         assert cli.s.delete(cli.base + '/rest/api/content/' + a['id'], timeout=60).status_code == 204
@@ -265,7 +317,7 @@ for a in atts:
 1. 读取 git status、最终 docs commit、用户真机观感反馈。
 2. 若改实现：先跑主套件与真实 Edge，再决定版本号和发布说明。
 3. 重新打包，不沿用本次文档修改前的 dist tgz。
-4. 备份 profile manifest，install-local，重启同一 DSH，按 TESTING 验收。
+4. 运行 install-local（自动备份 profile 并迁移旧身份），重启同一 DSH，按 TESTING 验收；手工回滚使用安装输出里的 install-<时间戳> 备份。
 5. push 超时先 ls-remote；gh 超时先 release view；恢复正确 GH_CONFIG_DIR。
 6. 更新 461473105，attach，verify --hash，截图与下载 SHA-256 回环。
 7. 等只读清理清单 + 用户确认后，才删除旧文档和过程产物。

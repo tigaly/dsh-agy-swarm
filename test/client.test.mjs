@@ -23,7 +23,7 @@ vm.runInContext(`${source.slice(start + startMarker.length, end)}\nglobalThis.pu
   commandBoardId, commandMatchesBoard, boardStats, filterPosts, buildGraph,
   scrollTimelineToLatest, timelineFollowsLatest, timelineOuterScroller, timelineScroller, timelineScrollTarget,
   hexRadii, buildHoneycomb, buildMentionEdges, hexAvatarLayout,
-  memberLabel, memberIdentity, memberTitle, collectDisplayNames, fillDisplayNames, withWorkerRole,
+  memberLabel, memberIdentity, memberTitle, collectDisplayNames, fillDisplayNames, withWorkerRole, objectiveTailOf,
   worklineFor, boardStats,
 }`, context, { filename: 'client-pure.js' })
 const pure = context.pureApi
@@ -1100,4 +1100,19 @@ test('panel graph completion matches the overview once pass reviews are counted'
   assert.equal(honeycomb.coordinator.completed, overviewPassed, '协调者节点的已完成数必须等于概览统计')
   assert.equal(honeycomb.coordinator.total, 3)
   assert.equal(pure.boardStats(model).passed, overviewPassed, '字段口径与帖子口径也一致')
+})
+
+// 概览顶部曾经把同一段话印两遍：大标题（= objective 首行前 90 字）与下面那行「目标」正文。
+test('the overview only shows the objective when it adds information beyond the title', () => {
+  // 短目标：标题就是全文 → 不再重复印
+  assert.equal(pure.objectiveTailOf('不急，我刚才用讨论板时有个想法', '不急，我刚才用讨论板时有个想法'), '')
+  // 长目标：标题是前 90 字的截断 → 只补剩余的尾巴
+  const long = '把最近半年没有提交或者已经失效的代码仓库删掉，先列出候选清单，逐个人工确认后再删除，'
+  const title = long.slice(0, 40)
+  assert.equal(pure.objectiveTailOf(title, long), `…${long.slice(40)}`)
+  // 自定义标题（swarm_assign 的 title）：仍然完整显示目标
+  assert.equal(pure.objectiveTailOf('我的标题', long), long)
+  // 空值兜底
+  assert.equal(pure.objectiveTailOf('', '只有目标'), '只有目标')
+  assert.equal(pure.objectiveTailOf('只有标题', ''), '')
 })

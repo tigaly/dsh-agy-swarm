@@ -8,7 +8,7 @@
 
 ```sh
 dsh --profile swarm-acceptance --from-default-profile web --dump-config
-dsh plugin --profile swarm-acceptance add ./dsh-agy-swarm-0.7.7.tgz
+dsh plugin --profile swarm-acceptance add ./dsh-agy-swarm-0.7.8.tgz
 dsh --profile swarm-acceptance --dump-config
 dsh --profile swarm-acceptance
 ```

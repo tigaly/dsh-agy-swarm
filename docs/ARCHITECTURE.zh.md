@@ -295,6 +295,10 @@ hypot(avatarCenter) + avatarRadius <= nodeRadius - 3px
 
 布局逐步缩小头像，宁可少画也不越界。协作图连线按工作线组织，提及图只聚合当前回放游标内真实 `from → to`；切回实时才跟随新增帖子。
 
+### 7.4 概览头部
+
+`board.title` 是 `objective` 首行前 90 字（开板时写入，`swarm_assign` 可覆盖）。概览顶部的「目标」正文必须用 `objectiveTailOf(title, objective)` 渲染：相等时返回空（不重复印），标题是截断时只返回 `…尾巴`，标题被自定义时返回完整目标。
+
 ### 7.5 人的异步指挥通道
 
 讨论板是**人**与鲸群之间的异步接口，不是只读回放：

@@ -118,6 +118,30 @@ test('Provider catalog failure degrades options without hiding static choices or
   assert.equal(saved.config.quietMs, 45_000)
 })
 
+// v0.7.11 评审 P1：0.7.10 的旧设置页只提交它认识的字段，不能把新策略归一成默认值。
+test('an older settings page that omits new fields keeps the current model policy', async t => {
+  const f = fixture(t, { config: { autoAssign: false, rules: [], blockedModels: ['gateway/slow'], maxWorkersPerRound: 2 } })
+  assert.deepEqual(f.getConfig().blockedModels, ['gateway/slow'])
+  assert.equal(f.getConfig().maxWorkersPerRound, 2)
+  // 0.7.10 的 cleanConfig 只有 autoAssign / quietMs / rules。
+  const legacy = await f.remote.saveConfig({ config: { autoAssign: false, quietMs: 12_000, rules: [] } })
+  assert.equal(legacy.config.quietMs, 12_000)
+  assert.deepEqual(legacy.config.blockedModels, ['gateway/slow'], '旧页面没提交的字段沿用当前策略')
+  assert.equal(legacy.config.maxWorkersPerRound, 2)
+  assert.deepEqual(f.getConfig().blockedModels, ['gateway/slow'])
+  assert.equal(f.getConfig().maxWorkersPerRound, 2)
+  assert.equal(f.edits.length, 1)
+  assert.equal(f.edits[0].next.legacy, 'preserve-me', '宿主自己的字段仍要保留')
+  // 新页面显式提交空数组仍然表示“清空”，两种语义必须可区分。
+  const cleared = await f.remote.saveConfig({
+    config: { autoAssign: false, quietMs: 12_000, rules: [], blockedModels: [], maxWorkersPerRound: 5 },
+  })
+  assert.deepEqual(cleared.config.blockedModels, [])
+  assert.equal(cleared.config.maxWorkersPerRound, 5)
+  await assert.rejects(f.remote.saveConfig({ config: [] }), /config must be an object/)
+  assert.equal(f.edits.length, 2)
+})
+
 test('saveConfig uses the plugin entry, preserves existing editor fields and affects the next start', async t => {
   const f = fixture(t, { config: { autoAssign: false, rules: [] } })
   const initial = f.remote.config({})

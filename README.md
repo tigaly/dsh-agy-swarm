@@ -41,16 +41,9 @@ dsh --profile web
 
 在会话上方的「对话｜轨迹｜鲸群」中选择 **鲸群**。该页按当前主会话隔离显示目标、阶段、成员角色与模型、任务简报、运行状态、待验收/已通过数量以及完整通信；支持按成员和关键词筛选、定位帖子、查看提及关系图，并可公开发帖、定向消息、修改简报、移除成员或停止本轮。切换会话或新一轮鲸群时，未发送的草稿不会串到其他会话或消息板。
 
-工作区侧边栏的会话行提供「打开鲸群概览」「打开鲸群讨论板」两个图标，会话菜单也提供同名的文字入口，可直接打开主会话并定位对应页签，不必先进入鲸群再切换。四个内部页签仍是 `overview`、`messages`、`members`、`graph`。
+工作区侧边栏的会话行提供「在右侧栏打开鲸群概览」「在右侧栏打开鲸群讨论板」两个入口：悬停会话行出现的图标按钮，以及「…」行菜单里的同名文字项。点击后会切到该会话并打开**右侧栏**的「鲸群」标签，直接在右栏里展开概览/讨论板/成员/关系图四页，不占用主区。宿主没有 `sidebarRightTabs` 服务时这些入口不会注册——宁可不出现按钮，也不留点了没反应的入口。
 
-也可用浏览器 fragment 深链（以下端口仅为本机示例，把端口和 `session-123` 换成实际 Web 地址与主会话 ID）：
-
-```text
-http://127.0.0.1:63472/#whale-pod/overview/session-123
-http://127.0.0.1:63472/#whale-pod/messages/session-123
-```
-
-规范形式为 `#whale-pod/<tab>/<URL 编码后的 sessionId>`；`members`、`graph` 也可用于深链，`board`、`discussion` 是 `messages` 的别名。fragment 不会发送给 HTTP 服务器，非法或缺少参数的深链会被忽略。每个会话的上次页签保存在 `localStorage` 的 `agy-swarm:tab:<sessionId>`，刷新后恢复；存储不可用或值非法时回退到概览。切换页签使用 `history.replaceState` 更新 fragment，不新增浏览器历史记录。入口与页签记忆只使用现有 View/Session 和浏览器状态，不改 `agySwarm` / `agySwarmMode` 投影协议或 Remote 端点。
+每个会话的上次页签保存在 `localStorage` 的 `agy-swarm:tab:<sessionId>`，重新打开右栏会回到上次那一页，存储不可用或值非法时回退概览。主区「对话｜轨迹｜鲸群」里的鲸群页仍然保留；入口与页签记忆只使用宿主既有的右侧栏/View/Session 能力与浏览器本地存储，不改 `agySwarm` / `agySwarmMode` 投影协议或 Remote 端点。
 
 ## 跑一轮 Whale Pod
 

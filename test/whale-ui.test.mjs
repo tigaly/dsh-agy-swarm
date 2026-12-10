@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { avatarSeedOf, avatarSvg } from '../lib/avatar.js';
+import { createPreviewData } from '../tools/preview/fixtures.mjs';
+import { buildPreviewHtml, instrumentClient } from '../tools/preview/html.mjs';
+import { capturePreview, findEdge, findReactUmd } from '../tools/preview/edge.mjs';
 
 const clientUrl = new URL('../lib/client.js', import.meta.url);
 
@@ -107,6 +110,130 @@ test('所有跟踪文件无旧中文产品名残留，命令和工具标识未�
   assert.doesNotMatch(remote + board, /用户停止了本轮 Swarm|Swarm stopped at an unreadable board record/);
   for (const name of ['swarm_assign', 'swarm_post', 'swarm_report', 'swarm_review', 'swarm_manage', 'swarm_finish']) {
     assert.match(tools, new RegExp(`register\\('${name}'`));
+  }
+});
+
+// 右侧栏标签（v0.7.12）：正文复用主区的 SessionPage，只换外壳；窄栏版式必须自己把
+// 按视口断点的双列规则改成单列，否则 1024/1440 下右栏会被撑出横向滚动。
+test('右侧栏标签复用 SessionPage 窄栏形态并保持四页签与页签事件同步', async () => {
+  const source = await readFile(clientUrl, 'utf8');
+  // 两段式：类型 id 与正文插槽 key 必须一致，正文 component 就是 sidePanel 形态的 SessionPage。
+  assert.match(source, /const WHALE_SIDE_TAB = Object\.freeze\(\{ id: `dsh-agy-swarm`, kind: `agy-swarm`, priority: `extension` \}\)/);
+  assert.match(source, /ctx\.slots\.inject\(`sidebar\.right\.pane\.tab`, \(\) => ctx\.slots\.register\(\{ name: `sidebar\.right\.pane\.tab`, key: WHALE_SIDE_TAB\.id, order: 100 \}, SwarmPaneBody\)\)/);
+  assert.match(source, /React\.createElement\(SessionPage, \{ sessionId, useProjection, useTabInfo, sidePanel: true \}\)/);
+  // 同一棵树：只切外壳类名，四页签/筛选/发帖/页签记忆不复制实现。
+  assert.match(source, /className: `agy-swarm agy-session\$\{sidePanel \? ` is-side-panel` : ``\}`/);
+  assert.match(source, /'data-shape': sidePanel \? `side-panel` : `main`/);
+  assert.match(source, /function SessionPage\(\{ sessionId, useProjection, sidePanel = false, useTabInfo \}\)/);
+  // 主区与右栏都只读本地页签记忆；桌面版没有地址栏，URL/hash 深链层已删除。
+  assert.match(source, /const \[tab, setTab\] = useState\(\(\) => readWhaleTab\(browserStorage\(\), sessionId\)\)/);
+  assert.match(source, /setTab\(readWhaleTab\(browserStorage\(\), sessionId\)\)/);
+  assert.doesNotMatch(source, /replaceState/, 'no history rewriting: the desktop shell has no address bar');
+  assert.doesNotMatch(source, /hashchange/, 'no hash listener: a leftover fragment must never hijack navigation');
+  assert.doesNotMatch(source, /#whale-pod/, 'the fragment deep-link form is gone');
+  assert.doesNotMatch(source, /window\.location/, 'the client no longer reads the URL at all');
+  // 回退：失败只上报 + 留偏好 + 行内提示，**不再导航**（用户刚点的会话必须留在原地）。
+  assert.match(source, /const reportOpenFailure = \(sessionId, tab, reason\) => \{/);
+  assert.match(source, /writeConversationViewPreference\(browserStorage\(\), sessionId\)/);
+  assert.match(source, /dispatchWhaleEvent\(`agy-swarm:fallback`, \{ sessionId, tab, reason/);
+  assert.match(source, /className: `agy-sidebar-hint`, role: `status`/);
+  assert.match(source, /className: `agy-sidebar-menu-hint`, role: `status`/);
+  const failureBlock = source.slice(source.indexOf('const reportOpenFailure ='), source.indexOf('const openSwarmSideTab ='));
+  assert.doesNotMatch(failureBlock, /openSession/, 'a failed open must never navigate the user back');
+  assert.doesNotMatch(source, /viewBridges|selectView/, 'no fallback through a parent selectView, which never reaches this slot');
+  // 样式只在插件生命周期注入一次，行入口不再各自带 <style>。
+  assert.match(source, /const SWARM_STYLE_ID = `agy-swarm-styles`/);
+  assert.match(source, /const SWARM_STYLE_SELECTOR = `style\[data-agy-swarm-css\]`/);
+  assert.match(source, /ctx\.effect\(\(\) => installGlobalStyles\(\), `agy-swarm: global styles`\)/);
+  assert.match(source, /function Style\(\) \{ return null \}/);
+  const rowAction = source.slice(source.indexOf('function SidebarAction('), source.indexOf('function SidebarMenuAction('));
+  const menuAction = source.slice(source.indexOf('function SidebarMenuAction('), source.indexOf('return { SettingsPage'));
+  assert.doesNotMatch(rowAction, /h\(Style\)/, 'the row entry renders no style node');
+  assert.doesNotMatch(menuAction, /h\(Style\)/, 'the menu entry renders no style node');
+  // 产品决定：apply 阶段拿不到右侧栏服务就不注册行入口。
+  assert.match(source, /const sideTabReadyAtApply = /);
+  assert.match(source, /if \(sideTabReadyAtApply\) \{/);
+
+  const block = (selector) => {
+    const match = new RegExp(`${selector.replace(/\./g, '\\.')}\\{[^}]*\\}`).exec(source);
+    assert.ok(match, `${selector} rule missing`);
+    return match[0];
+  };
+  // 主区宽头部收紧成 44px 页签条，live 说明隐藏；横向不新建滚动盒（overflow:clip 不是 scrollport）。
+  const root = block('.agy-session.is-side-panel');
+  assert.match(root, /--agy-sticky-tabs:44px/);
+  assert.match(root, /overflow-x:clip/);
+  assert.doesNotMatch(root, /overflow:(auto|scroll|hidden)/);
+  assert.match(block('.agy-session.is-side-panel .agy-live-note'), /display:none/);
+  // 按视口宽度的双列/六格在这些断点下不会生效，必须显式单列。
+  assert.match(block('.agy-session.is-side-panel .agy-overview-grid'), /grid-template-columns:minmax\(0,1fr\)/);
+  assert.match(block('.agy-session.is-side-panel .agy-member-grid'), /grid-template-columns:minmax\(0,1fr\)/);
+  assert.match(block('.agy-session.is-side-panel .agy-stats'), /grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
+  assert.match(block('.agy-session.is-side-panel .agy-session-scroll'), /padding:10px 12px 16px/);
+  assert.match(block('.agy-start.is-side-panel'), /padding:14px 12px/);
+  // 窄栏规则必须排在基础版式之后：同优先级下只有后者生效。
+  const base = source.indexOf('.agy-session{--agy-sticky-tabs:58px');
+  const narrow = source.indexOf('.agy-session.is-side-panel{--agy-sticky-tabs:44px');
+  assert.ok(base > 0 && narrow > base, `narrow rail rules must follow the base layout: ${base} / ${narrow}`);
+  // 侧栏作用域里不允许再出现固定像素下限（那是横向溢出的直接来源）。
+  const scope = source.slice(narrow, source.indexOf('.agy-start.is-side-panel .agy-start-card'));
+  assert.doesNotMatch(scope, /min-width:\s*\d+px|minmax\(\s*\d+px/, 'side panel layouts must not pin pixel minima');
+});
+
+// 真实 Edge 几何验收：右栏 420/600px 下四页都不能出现「内容撑破自己的盒子且没有合法横向滚动」
+// 的元素，文档也不能出现横向滚动。默认 npm test 跳过（与仓库其它 Edge 用例同一开关），
+// 复跑：SWARM_PREVIEW_BROWSER_TEST=1 node --test test/whale-ui.test.mjs
+test('真实 Edge：右栏 420/600px 四页均无横向溢出', {
+  skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
+}, async () => {
+  const source = await readFile(clientUrl, 'utf8');
+  const { react, reactDom } = findReactUmd();
+  const [reactSource, reactDomSource] = await Promise.all([readFile(react, 'utf8'), readFile(reactDom, 'utf8')]);
+  const html = buildPreviewHtml({
+    clientSource: instrumentClient(source).source,
+    reactSource, reactDomSource,
+    data: createPreviewData(),
+    page: 'session', locale: 'zh', mode: 'normal', timeoutMs: 15000, constrainSession: true,
+  }).replace(
+    "const props = page === 'settings' ? {} : { sessionId: slots.current.sessionId, useProjection };",
+    "const props = page === 'settings' ? {} : { sessionId: slots.current.sessionId, useProjection, sidePanel: true };",
+  );
+  assert.match(html, /sidePanel: true/, 'the preview must mount the side-panel shape');
+  const measure = `(() => {
+    const page = document.documentElement;
+    const offenders = [...document.querySelectorAll('#app *')].filter((element) => {
+      const overflowX = getComputedStyle(element).overflowX;
+      if (overflowX === 'auto' || overflowX === 'scroll' || overflowX === 'clip' || overflowX === 'hidden') return false;
+      return element.scrollWidth > element.clientWidth + 1;
+    }).map((element) => element.tagName + '.' + (typeof element.className === 'string' ? element.className : '') + ':' + element.scrollWidth + '>' + element.clientWidth).slice(0, 6);
+    return JSON.stringify({
+      tab: document.querySelector('.agy-session')?.getAttribute('data-tab'),
+      panelShaped: document.querySelector('.agy-session')?.getAttribute('data-shape'),
+      page: page.scrollWidth - page.clientWidth,
+      width: innerWidth,
+      offenders,
+    });
+  })()`;
+  for (const width of [420, 600]) {
+    const measurements = [];
+    await capturePreview({
+      html, viewport: { width, height: 820 }, page: 'session', edgePath: findEdge(),
+      probe: async ({ evaluate }) => {
+        for (let index = 0; index < 4; index += 1) {
+          if (index > 0) {
+            await evaluate(`document.querySelectorAll('.agy-session-toolbar .agy-tabs [role="tab"]')[${index}].click()`);
+            await evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))', true);
+          }
+          measurements.push(JSON.parse(await evaluate(measure)));
+        }
+      },
+    });
+    assert.equal(measurements.length, 4);
+    for (const item of measurements) {
+      assert.equal(item.panelShaped, 'side-panel', `${width}px ${item.tab} must render the side-panel shape`);
+      assert.deepEqual(item.offenders, [], `${width}px ${item.tab} has horizontally overflowing elements`);
+      assert.ok(item.page <= 0, `${width}px ${item.tab} overflows the document by ${item.page}px`);
+    }
   }
 });
 

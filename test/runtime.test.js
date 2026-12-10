@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { command } from '../index.js'
-import { byName, message, plan, projection } from '../src/board.js'
+import { byName, message, note, plan, projection } from '../src/board.js'
 import { normalizeConfig } from '../src/config.js'
 import { SwarmRuntime } from '../src/runtime.js'
 import { switchModel } from '../src/tools.js'
@@ -489,7 +489,7 @@ test('a blocked coordinator route rejects direct, followup and automatic starts 
   assert.equal(automatic.starts.length, 0)
 })
 
-test('automatic staffing enforces maxWorkersPerRound without starting a partial team', async t => {
+test('automatic staffing enforces maxWorkersPerRound without starting a partial team or a failed board', async t => {
   const f = fixture(t, undefined, 60_000, false)
   await assert.rejects(f.rt.startConfigured(f.root, 'Fix API', [], {
     maxWorkersPerRound: 1,
@@ -499,7 +499,35 @@ test('automatic staffing enforces maxWorkersPerRound without starting a partial 
     ] }],
   }), { message: 'Too many workers: 2 (maxWorkersPerRound 1). Finish or retire workers first.' })
   assert.equal(f.starts.length, 0)
+  // v0.7.11 评审 F1：候选校验在提交之前完成，不能先写一块“新开又停止”的失败板。
+  assert.equal(f.read(), null)
+})
+
+test('a rejected automatic start leaves the previous visible board untouched', async t => {
+  const f = fixture(t)
+  f.rt.close(f.root, f.read(), { phase: 'stopped', posts: [note('user', [], 'finish', 'previous round finished')] })
+  const before = f.read()
+  await assert.rejects(f.rt.startConfigured(f.root, 'Fix API', [], {
+    maxWorkersPerRound: 1,
+    rules: [{ id: 'capacity', name: 'Capacity', keywords: ['api'], workers: [
+      { name: 'left', brief: 'Read left.md', provider: 'test', model: 'base' },
+      { name: 'right', brief: 'Read right.md', provider: 'test', model: 'base' },
+    ] }],
+  }), /Too many workers/)
+  assert.equal(f.read().id, before.id, '上一轮仍然可见')
+  assert.equal(f.read().posts.length, before.posts.length)
   assert.equal(f.read().phase, 'stopped')
+})
+
+test('a live round still wins over a capacity error', async t => {
+  const f = fixture(t)
+  await assert.rejects(f.rt.startConfigured(f.root, 'Fix API', [], {
+    maxWorkersPerRound: 1,
+    rules: [{ id: 'capacity', name: 'Capacity', keywords: ['api'], workers: [
+      { name: 'left', brief: 'Read left.md', provider: 'test', model: 'base' },
+      { name: 'right', brief: 'Read right.md', provider: 'test', model: 'base' },
+    ] }],
+  }), /A swarm is active/)
 })
 
 test('automatic staffing no longer queues a user message, it rides the system prompt', { timeout: 5000 }, async t => {
@@ -568,4 +596,90 @@ test('a human board post mentioning @lead is handed to the coordinator asynchron
   assert.match(f.coordinatorInbox.at(-1).content[0].text, /ranking numbers look stale/)
   // 只唤醒被点名的人：两个 worker 不会因此被重新拉起
   assert.equal(f.sent.length, 0)
+})
+
+// v0.7.11 评审 B：协调者 working 期间公开帖停在 outbox，根会话转 idle 时没有任何路径重试。
+test('a parked coordinator mention is delivered once when the root becomes idle', { timeout: 5000 }, async t => {
+  const f = fixture(t)
+  const baseline = f.coordinatorInbox.length
+  f.rt.agentStatus(f.root, 'running')
+  assert.equal(byName(f.read(), 'coordinator').state, 'working')
+  await f.publish(message(f.read(), 'user', '@lead please pick up the queued report'))
+  assert.equal(f.coordinatorInbox.length, baseline, 'running 期间不插队')
+  const cursor = byName(f.read(), 'coordinator').cursor
+  f.rt.agentStatus(f.root, 'idle')
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(f.coordinatorInbox.length, baseline + 1, '根转 idle 后补送一次')
+  assert.ok(byName(f.read(), 'coordinator').cursor > cursor)
+  // 再次 idle 不会重复投递（游标已经推进，没有待投递时不生成新的模型工作）
+  f.rt.agentStatus(f.root, 'idle')
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(f.coordinatorInbox.length, baseline + 1)
+})
+
+test('a blocked coordinator is not woken by delivery and the policy state stays visible', { timeout: 5000 }, async t => {
+  const f = fixture(t)
+  const baseline = f.coordinatorInbox.length
+  f.rt.agentStatus(f.root, 'running')
+  await f.publish(message(f.read(), 'user', '@lead queued while working'))
+  f.setConfig({ blockedModels: ['test/base'] })
+  f.rt.agentStatus(f.root, 'idle')
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(f.coordinatorInbox.length, baseline, '被禁用的协调者不产生下一次模型工作')
+  const lead = byName(f.read(), 'coordinator')
+  assert.equal(lead.state, 'paused')
+  assert.equal(lead.fault, blockedMessage('test/base'))
+  assert.ok(f.read().posts.some(post => post.kind === 'notice' && /blocked/.test(post.text)))
+  // 解除禁用后，一条新的点名帖恢复投递
+  f.setConfig({})
+  await f.publish(message(f.read(), 'user', '@lead policy cleared, continue'))
+  assert.equal(f.coordinatorInbox.length, baseline + 1)
+  assert.equal(byName(f.read(), 'coordinator').state, 'waiting')
+})
+
+// v0.7.11 评审 B：publish 等待期间策略变化，最后一个 await 之后不能再给协调者排下一次模型工作。
+test('a policy change during the publish window stops the coordinator followup', { timeout: 5000 }, async t => {
+  const f = fixture(t, undefined, 60_000, false)
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  f.ctx.sessions.flush = async () => { entered.resolve(); await release.promise; return true }
+  const config = { rules: [{ id: 'api', name: 'API', keywords: ['api'], workers: [
+    { name: 'left', brief: 'Read left.md', provider: 'test', model: 'base' },
+  ] }] }
+  const starting = f.rt.startConfigured(f.root, 'Fix API', [], config, new AbortController().signal, 'followup')
+  await entered.promise
+  f.setConfig({ blockedModels: ['test/base'] })
+  release.resolve()
+  const result = await starting
+  assert.equal(result.mode, 'auto')
+  assert.equal(f.coordinatorInbox.length, 0, '被禁的协调者不能被排入下一次模型工作')
+  const lead = byName(f.read(), 'coordinator')
+  assert.equal(lead.state, 'paused')
+  assert.equal(lead.fault, blockedMessage('test/base'))
+  assert.ok(f.read().posts.some(post => post.kind === 'notice' && /blocked/.test(post.text)),
+    '拒绝要留下可见状态，而不是静默丢弃')
+})
+
+// v0.7.11 评审 P1：退掉使用禁用模型的验收员时，替补不能继承那条禁用路由。
+test('retiring a verifier on a blocked route keeps the assignment instead of copying the blocked route', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two, { provider: 'test', model: 'base' }))
+  const verifier = byName(f.read(), 'verifier')
+  assert.deepEqual(verifier.route, { provider: 'test', model: 'base' })
+  f.setConfig({ blockedModels: ['test/base'] })
+  const before = f.read()
+  await assert.rejects(f.rt.remove(f.root, f.read(), 'verifier'), {
+    message: 'Refusing to retire @verifier: the replacement verifier would inherit blocked model test/base. '
+      + 'Switch @verifier to an allowed model first (swarm_manage model), then retire.',
+  })
+  assert.equal(byName(f.read(), 'verifier').state, 'waiting')
+  assert.equal(f.read().members.length, before.members.length, '拒绝时不能写新指派')
+  assert.equal(f.read().posts.length, before.posts.length)
+  // 换到允许的模型后，退员恢复，替补继承新路由
+  f.setConfig({})
+  f.rt.change(f.root, f.read().id, { update: [{ id: verifier.id, route: { provider: 'test', model: 'fast' } }] })
+  await f.rt.remove(f.root, f.read(), 'verifier')
+  assert.equal(byName(f.read(), 'verifier').state, 'killed')
+  const replacement = byName(f.read(), 'verifier-2')
+  assert.equal(replacement.state, 'waiting')
+  assert.deepEqual(replacement.route, { provider: 'test', model: 'fast' })
 })

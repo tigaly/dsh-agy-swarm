@@ -3,6 +3,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { assertRouteAllowed, resolveAutoAssignment } from '../src/config.js'
 import { openBoard, plan } from '../src/board.js'
+import { sameFile } from './file-identity.mjs'
 
 const DEFAULT_DSH_HOME = 'D:\\DSH_HOME'
 const DEFAULT_WORKER_LIMIT = 8
@@ -178,7 +179,9 @@ function parseYamlDocument(source) {
   const selected = []
   for (let index = 0; index < starts.length; index++) {
     const segment = text.slice(starts[index], starts[index + 1] ?? text.length)
-    const identities = [...segment.matchAll(/^ {2}(?:id|name):\s*([^\r\n]+)$/gm)]
+    // 条目自身的键有两种合法写法：`- id: x`（紧跟短横线）或缩进两格的 `  id: x`。
+    // 只认后者会把官方 cordis.patch.yml 常见的第一种写法整条漏掉（v0.7.11 评审 P1）。
+    const identities = [...segment.matchAll(/^(?:- +| {2})(?:id|name):\s*([^\r\n]+)$/gm)]
       .map(match => scalarText(yamlScalar(uncomment(match[1]).trim(), 0)))
     if (identities.some(identity => SWARM_IDS.has(identity) || DEFAULT_MODEL_IDS.has(identity))) selected.push(parseYaml(segment)[0])
   }
@@ -200,14 +203,25 @@ function unwrapDocument(document) {
   const defaultEntries = entries.filter(entry => entryKind(entry) === 'default-model')
   if (defaultEntries.length > 1) throw new Error('The loader patch contains more than one agent-default-model entry.')
   if (swarmEntries.length) {
-    return { config: swarmEntries[0].config ?? {}, coordinatorRoute: defaultEntries[0]?.config ?? null }
+    const swarm = swarmEntries[0]
+    const defaults = defaultEntries[0]
+    return {
+      config: swarm.config ?? {},
+      // A disabled agent-default-model entry is not applied by the loader, so the coordinator
+      // route is unknown rather than the configured value.
+      coordinatorRoute: defaults && defaults.disabled !== true ? defaults.config ?? null : null,
+      // `disabled: true` means the loader would not start this plugin at all; previewing it as a
+      // runnable team would be a lie (v0.7.11 评审 D).
+      disabled: swarm.disabled === true,
+    }
   }
   if (Array.isArray(document)) throw new Error('No agy-swarm entry was found in the loader patch.')
   if (!isObject(document)) throw new Error('The configuration file must contain an object or loader patch array.')
   if (isObject(document.config) && document.rules === undefined) {
-    return { config: document.config, coordinatorRoute: document.coordinatorRoute ?? null }
+    return { config: document.config, coordinatorRoute: document.coordinatorRoute ?? null,
+      disabled: document.disabled === true }
   }
-  return { config: document, coordinatorRoute: document.coordinatorRoute ?? null }
+  return { config: document, coordinatorRoute: document.coordinatorRoute ?? null, disabled: false }
 }
 
 function normalizeCoordinatorRoute(route) {
@@ -223,10 +237,13 @@ export function parseConfiguration(source) {
   const trimmed = String(source).replace(/^\uFEFF/, '').trimStart()
   let document
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    try { document = JSON.parse(source) } catch (error) { throw new Error(`Invalid JSON configuration: ${error.message}`) }
+    // Parse the BOM-stripped text: JSON.parse rejects a leading U+FEFF even though the detector
+    // above already treated the file as JSON (v0.7.11 评审 P1).
+    try { document = JSON.parse(trimmed) } catch (error) { throw new Error(`Invalid JSON configuration: ${error.message}`) }
   } else document = parseYamlDocument(source)
   const unwrapped = unwrapDocument(document)
-  return { config: unwrapped.config, coordinatorRoute: normalizeCoordinatorRoute(unwrapped.coordinatorRoute) }
+  return { config: unwrapped.config, coordinatorRoute: normalizeCoordinatorRoute(unwrapped.coordinatorRoute),
+    disabled: unwrapped.disabled }
 }
 
 export async function loadConfiguration(options = {}) {
@@ -241,6 +258,7 @@ export async function loadConfiguration(options = {}) {
     filename,
     config: parsed.config,
     coordinatorRoute: options.coordinatorRoute ? normalizeCoordinatorRoute(options.coordinatorRoute) : parsed.coordinatorRoute,
+    disabled: parsed.disabled,
   }
 }
 
@@ -261,8 +279,16 @@ function matchingKeywords(rule, objective) {
 export function simulateTeam(input, objective, coordinatorRoute = null) {
   if (typeof objective !== 'string' || !objective.trim()) throw new Error('objective requires text.')
   const text = objective.trim()
-  const assignment = resolveAutoAssignment(input, text)
-  const route = normalizeCoordinatorRoute(coordinatorRoute ?? input?.coordinatorRoute)
+  // Accept a loaded document ({ config, coordinatorRoute, disabled }) as well as a bare config, so
+  // the CLI and direct callers share one entry and cannot preview a disabled plugin as runnable.
+  const document = isObject(input) && isObject(input.config) && input.rules === undefined
+    ? input : { config: input, coordinatorRoute: isObject(input) ? input.coordinatorRoute : null, disabled: false }
+  if (document.disabled === true) {
+    throw new Error('The agy-swarm entry is disabled (disabled: true); this profile would not start a Whale Pod. '
+      + 'Enable it before previewing, or pass a standalone configuration with --config.')
+  }
+  const assignment = resolveAutoAssignment(document.config, text)
+  const route = normalizeCoordinatorRoute(coordinatorRoute ?? document.coordinatorRoute)
   // Match startConfigured's pre-open policy gate, including followup and inherited routes.
   assertRouteAllowed(route, assignment.config.blockedModels ?? [])
   const root = { id: 'simulated-coordinator', model: { current: () => route } }
@@ -282,6 +308,10 @@ export function simulateTeam(input, objective, coordinatorRoute = null) {
     ? `Too many workers: ${plannedWorkers.length} (maxWorkersPerRound ${maxWorkersPerRound}). Finish or retire workers first.`
     : null
   const notices = []
+  if (!route) {
+    notices.push('Coordinator route is unknown (no --coordinator value and no enabled agent-default-model entry); '
+      + 'inherited worker and verifier routes cannot be previewed.')
+  }
   if (assignment.mode !== 'auto') {
     notices.push(assignment.config.autoAssign
       ? 'No rules matched the objective; only coordinator and monitor are planned.'
@@ -383,6 +413,15 @@ function errorPayload(error) {
   return { version: 1, ok: false, error: { message: error instanceof Error ? error.message : String(error) } }
 }
 
+/** The preview is read-only with respect to its input: never write over the configuration. */
+async function writeOutput(filename, body, inputFile) {
+  const destination = path.resolve(filename)
+  if (inputFile && await sameFile(destination, inputFile)) {
+    throw new Error(`--out must not overwrite the input configuration (${inputFile}). Choose another file.`)
+  }
+  await writeFile(destination, body, 'utf8')
+}
+
 export async function main(argv = process.argv.slice(2)) {
   let options
   try { options = parseArgs(argv) } catch (error) {
@@ -391,17 +430,28 @@ export async function main(argv = process.argv.slice(2)) {
     return
   }
   if (options.help) { console.log(USAGE); return }
-  let output, blocked = false
+  let output, blocked = false, loaded
   try {
-    const loaded = await loadConfiguration(options)
-    const result = simulateTeam(loaded.config, options.text, loaded.coordinatorRoute)
+    loaded = await loadConfiguration(options)
+    // Pass the whole loaded document: it carries `disabled` and the parsed coordinator route.
+    const result = simulateTeam(loaded, options.text, loaded.coordinatorRoute)
     output = options.json ? JSON.stringify(result, null, 2) : formatSimulation(result, loaded.filename)
     blocked = !result.ok
   } catch (error) {
-    output = options.json ? JSON.stringify(errorPayload(error), null, 2) : `Simulation failed: ${error instanceof Error ? error.message : String(error)}`
-    blocked = true
+    // Diagnostics go to stderr and are never written to --out: an error report must not be able to
+    // land on top of the configuration it was reading (v0.7.11 评审 P1).
+    console.error(options.json ? JSON.stringify(errorPayload(error), null, 2)
+      : `Simulation failed: ${error instanceof Error ? error.message : String(error)}`)
+    process.exitCode = 1
+    return
   }
-  if (options.out) await writeFile(path.resolve(options.out), output + '\n', 'utf8')
+  if (options.out) {
+    try { await writeOutput(options.out, output + '\n', loaded.filename) } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error))
+      process.exitCode = 1
+      return
+    }
+  }
   console.log(output)
   if (blocked) process.exitCode = 1
 }

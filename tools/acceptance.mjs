@@ -3,6 +3,7 @@
 import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { sameFile } from './file-identity.mjs'
 
 const USAGE = `Usage:
   node tools/acceptance.mjs --board <board.json> [--out <file>]
@@ -159,7 +160,17 @@ export function extractReportSections(text) {
   if (typeof text !== 'string') return result
   const buckets = { changes: [], checks: [], risks: [] }
   let current = null
+  let fence = ''
   for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    // 代码围栏里是示例或原文，不是报告结构：报告贴出来的 `Tests: PASS` 不能变成命令结果
+    // （v0.7.11 评审 P1）。只更新围栏状态，围栏外的行才参与段落识别。
+    const marker = /^\s*(`{3,}|~{3,})/.exec(line)
+    if (marker) {
+      if (!fence) fence = marker[1]
+      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length) fence = ''
+      continue
+    }
+    if (fence) continue
     const heading = sectionHeading(line)
     if (heading) {
       current = heading.section
@@ -267,6 +278,20 @@ export function renderAcceptance(input) {
   const reports = posts.filter(post => post.kind === 'report')
   const reviewPosts = posts.filter(post => post.kind === 'review')
   const reviews = reviewPosts.map(post => parseReview(post, workers))
+  // 「有证据的通过」必须是：目标报告号匹配、作者是成员表里的验收者、证据正文非空。
+  // 原验收员退员、换接替者后宿主保留原签收，所以那位已退员（killed）验收者的历史 pass 仍然有效；
+  // 但没写证据的 `[pass]` 不算「最终通过」（v0.7.11 评审 C）。
+  const verifierMembers = new Map(members.filter(member => member.role === 'verifier').map(member => [member.name, member]))
+  const evidencePass = member => [...reviews].reverse().find(review => review.workerName === member.name
+    && review.verdict === 'pass' && review.report === member.report && hasText(review.evidence)
+    && verifierMembers.has(review.post.from)
+    && (!hasText(member.reviewer) || review.post.from === member.reviewer
+      || verifierMembers.get(review.post.from)?.state === 'killed'))
+  // 成员表里找不到作者的报告仍要出现在验收单里：导入的快照可能缺成员，静默丢掉会更危险。
+  const orphanReports = reports.filter(post => !members.some(member => member.name === post.from))
+  for (const post of orphanReports) {
+    gap(`报告 ${postLabel(post)} 的作者 ${display(post.from)} 不在成员表中，未归入任何成员；原文保留在「无法归属的报告」。`)
+  }
   const risks = []
   const riskSet = new Set()
   const risk = message => {
@@ -286,12 +311,13 @@ export function renderAcceptance(input) {
     else if (member.verdict !== 'pass') risk(`${label} 的验收结论为 ${display(member.verdict)}。`)
     if (member.state === 'paused') risk(`${label} 当前暂停${hasText(member.fault) ? `：${member.fault}` : '。'}`)
     if (member.verdict === 'pass') {
-      const finalPass = reviews.some(review => review.workerName === member.name
-        && review.report === member.report && review.verdict === 'pass'
-        && (!hasText(member.reviewer) || review.post.from === member.reviewer)
-        && members.some(candidate => candidate.name === review.post.from && candidate.role === 'verifier'))
+      const finalPass = evidencePass(member)
       if (!finalPass) {
-        gap(`${label} 标记为 pass，但未找到对报告 ${postNumber(member.report)} 的独立验证者 pass 帖。`)
+        const unsigned = [...reviews].reverse().find(review => review.workerName === member.name
+          && review.verdict === 'pass' && review.report === member.report)
+        if (unsigned && !hasText(unsigned.evidence))
+          gap(`${label} 的通过帖 ${postLabel(unsigned.post)} 没有证据正文，缺少证据的标记不导出为最终通过。`)
+        else gap(`${label} 标记为 pass，但未找到对报告 ${postNumber(member.report)} 的独立验证者 pass 帖。`)
         risk(`${label} 的 pass 缺少可核对的独立验证者结论。`)
       }
     }
@@ -339,8 +365,7 @@ export function renderAcceptance(input) {
     lines.push('')
     if (ownReviews.length) {
       const rework = ownReviews.filter(review => review.verdict === 'changes')
-      const finalPass = [...ownReviews].reverse().find(review => review.verdict === 'pass'
-        && review.report === member.report && (!hasText(member.reviewer) || review.post.from === member.reviewer))
+      const finalPass = evidencePass(member)
       lines.push(`- 返工项：${rework.length ? rework.map(review => `${postLabel(review.post)} ${review.evidence || '—'}`).join('；') : '—'}`)
       lines.push(`- 最终通过：${finalPass ? `${postLabel(finalPass.post)}（报告 ${postNumber(finalPass.report)}）${finalPass.evidence || '—'}` : '—'}`, '')
     }
@@ -370,6 +395,13 @@ export function renderAcceptance(input) {
   lines.push('## 未完成与风险', '')
   if (!risks.length) lines.push('- 无（仅依据当前快照；不包含快照之外的检查。）')
   else for (const item of risks) lines.push(`- ${item}`)
+  if (orphanReports.length) {
+    lines.push('', '## 无法归属的报告', '')
+    lines.push('| 报告 | 时间 | 作者 | 原文 |', '| --- | --- | --- | --- |')
+    for (const post of orphanReports) {
+      lines.push(`| ${postNumber(post.no)} | ${markdownCell(post.at)} | ${markdownCell(post.from)} | ${markdownCell(post.text)} |`)
+    }
+  }
   lines.push('', '## 数据缺口', '')
   if (!gaps.length) lines.push('- 无')
   else for (const item of gaps) lines.push(`- ${item}`)
@@ -442,6 +474,10 @@ async function output(markdown, path) {
   process.stderr.write(`Acceptance Markdown written to ${destination}\n`)
 }
 
+function overwriteError(input) {
+  return new Error(`--out must not overwrite the input board snapshot (${input}). Choose another file.`)
+}
+
 export async function main(argv = process.argv.slice(2)) {
   let options
   try {
@@ -468,7 +504,9 @@ export async function main(argv = process.argv.slice(2)) {
         throw new Error(`Cannot read board JSON ${options.board}: ${error.message}`)
       }
       snapshot = parsed
-      if (options.out && resolve(options.out) === resolve(options.board)) throw new Error('--out must not overwrite the input board snapshot.')
+      // Resolve the real file identity, not just the string: `--board board.json --out BOARD.JSON`
+      // (or a link) is the same file on Windows and must be refused before any write (评审 D).
+      if (options.out && await sameFile(options.out, options.board)) throw overwriteError(options.board)
     }
     await output(renderAcceptance(snapshot), options.out)
     return 0

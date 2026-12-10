@@ -2,6 +2,17 @@
 
 > 关系图节点自 0.5.2 起为圆形；本文件 0.5.2 之前的条目只记录当时的实现，不代表现状。
 
+- 0.7.12：把会话直达改成**右侧栏标签**（按用户实机反馈重做 F2），并按 0.7.11 增量评审修掉一批真问题。
+  - F2 重做：`sidebarRightTabs.register` 注册「鲸群」标签类型 + `sidebar.right.pane.tab` 注册正文 + `sidebarRight.openTab` 打开；会话行图标/行菜单改为在**右栏**展开概览/讨论板/成员/关系图，正文复用同一棵 `SessionPage`（窄栏版式）。删掉了 0.7.11 里那套主区 View 切换（`viewBridges`/`selectView`/`activateWhale`/header 插槽注册）与 `#whale-pod/...` fragment 深链——前者在宿主里是空操作，后者桌面版没有地址栏。`sidebarRightTabs` 不存在时不注册入口，避免死按钮；冷会话按 `mounted` + `store adopt` 轮询重试，失败只提示不反向导航。
+  - 设置保存不再清掉新策略：旧设置页提交时，未包含的字段取最新实时配置（显式 `[]` 仍可清空 `blockedModels`）。
+  - 协调者唤醒补最后一道准入：`await publish` 之后、`root.followup` 之前再校验，命中黑名单则暂停协调者、零 followup 并留可见 notice。
+  - 退员前校验替补路由：验收员路由被拉黑时拒绝退员并保留原指派，不再先写板后暂停。
+  - 预演/验收单 CLI 输入保护：新增 `tools/file-identity.mjs`（`realpath` + `dev/ino`），两个 CLI 写前拒绝「`--out` 与输入同文件」的所有别名（大小写、8.3 短名、硬链接、符号链接），失败路径不写 out；预演识别内联 `- id:`、去 BOM、`disabled: true` 不再当启用预演。
+  - 验收单不再丢报告：成员表外的报告进「无法归属」段；围栏内容不进命令结果；无证据的 `[pass]` 不算最终通过；退役验收者的历史签收仍有效。
+  - 发布检查：拒绝用插件源码入口冒充宿主身份（改名「依赖身份」），新增 `--strict`（缺通道即非零）。
+  - 建队顺序：候选板先在内存 plan+校验，通过才提交，超限不再先 append 再 close。
+  - `package.json` 补 `@deepseek-ai/cordis`、`@deepseek-ai/schemastery` 的 optional peer 声明。
+  - 验证：`npm test` 216 tests / 202 pass / 0 fail / 14 skipped；未能实测的项（暖会话切主区、真实右栏视觉、Alpha 通道）在文档中明确标注。
 - 0.7.11：模型准入、会话直达入口与可复现交付链（F1 + F2 + R7 + R8 + R9 同树交付）。
   - F1 模型黑名单：新增 `blockedModels: string[]`（最多 64 条），一行一条 `provider/model`；按第一个 `/` 分隔并 trim 两段，model 内可继续含 `/`，大小写敏感精确匹配，不支持 provider-only 或通配。规则保存在归一化阶段拒绝命中项；手动/自动建队、首次/恢复激活、已启动成员续投递、Web `tell`、`/swarm tell`、插件换模和冷恢复选模均检查有效路由（含继承协调者路由），投影与 live 路由任一命中即拒，不静默替换模型。异步模型校验后按最新配置复检，公开投递在 flush 后使用同一份 fresh 成员快照，关闭校验期间改配置与新旧快照混用的 TOCTOU 绕过。
   - F1 运行边界：`running` 的公开当前回合不 retroactively 打断，不投递、不推进 cursor、不发新帖，下一次投递/激活才拦；新的 `tell` 私信无论 waiting/running 都先过策略。原生 `model/selection` 写入仅记录偏好、本身不拦，不宣称覆盖宿主原生所有即时切模路径。

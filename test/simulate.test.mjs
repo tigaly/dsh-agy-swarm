@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { projection } from '../src/board.js'
 import { SwarmRuntime } from '../src/runtime.js'
 import { formatSimulation, parseArgs, parseConfiguration, parseYaml, simulateTeam } from '../tools/simulate-team.mjs'
+
+const TOOL = fileURLToPath(new URL('../tools/simulate-team.mjs', import.meta.url))
 
 const coordinatorRoute = { provider: 'test', model: 'base', reasoningEffort: 'max' }
 const worker = (name, fields = {}) => ({ name, role: 'debugger', brief: `Work for ${name}`, provider: 'test', model: 'base', ...fields })
@@ -214,4 +221,143 @@ test('CLI arguments split provider/model once and reject incomplete input', () =
   assert.throws(() => parseArgs(['--json']), /--text requires/)
   assert.throws(() => parseArgs(['--text', 'x', '--effort', 'max']), /requires --coordinator/)
   assert.throws(() => parseArgs(['--text', 'x', '--unknown']), /Unknown argument/)
+})
+
+// v0.7.11 评审 P1：loader patch 的条目键可以是 `- id: x`（紧跟短横线），不能只认缩进两格。
+test('a loader patch may name entries on the dash line and still yields the coordinator route', () => {
+  const parsed = parseConfiguration(`
+- id: agy-swarm
+  config:
+    quietMs: 30000
+    rules: []
+- id: agent-default-model
+  config:
+    provider: test
+    model: base
+    reasoningEffort: max
+`)
+  assert.deepEqual(parsed.coordinatorRoute, coordinatorRoute)
+  assert.deepEqual(parsed.config, { quietMs: 30000, rules: [] })
+})
+
+test('BOM JSON is parsed and duplicate agy-swarm entries are rejected as ambiguous', () => {
+  const bom = '\uFEFF' + JSON.stringify({ quietMs: 1000, rules: [] })
+  assert.deepEqual(parseConfiguration(bom), { config: { quietMs: 1000, rules: [] }, coordinatorRoute: null, disabled: false })
+  // 第一条把 ID 写在短横线上、关闭自动组队；第二条用缩进的 name 声明同一插件条目。
+  assert.throws(() => parseConfiguration(`
+- id: agy-swarm
+  config:
+    autoAssign: false
+    rules: []
+- id: another
+  name: agy-swarm
+  config:
+    autoAssign: true
+    rules: []
+`), /more than one agy-swarm entry/)
+})
+
+test('loader entries are found by dash-line id, by name, and by a dash-line default-model id', () => {
+  // 只有 name（id 无关）的插件条目也要被识别。
+  const byName = parseConfiguration(`
+- id: unrelated-entry
+  name: dsh-agy-swarm
+  config:
+    quietMs: 5000
+    rules: []
+`)
+  assert.deepEqual(byName.config, { quietMs: 5000, rules: [] })
+  assert.equal(byName.disabled, false)
+  assert.deepEqual(byName.coordinatorRoute, null)
+  // 默认模型条目用短横线内联 id 声明。
+  const withDefault = parseConfiguration(`
+- id: agy-swarm
+  config:
+    rules: []
+- id: agent-default-model
+  config:
+    provider: test
+    model: base
+`)
+  assert.deepEqual(withDefault.coordinatorRoute, { provider: 'test', model: 'base' })
+})
+
+test('a disabled loader entry is refused instead of previewed as a runnable team', () => {
+  const source = `
+- id: agy-swarm
+  disabled: true
+  config:
+    rules:
+      - id: api
+        name: API
+        keywords: ["api"]
+        workers:
+          - name: one
+            brief: Fix API
+            provider: test
+            model: base
+- id: agent-default-model
+  disabled: true
+  config:
+    provider: test
+    model: base
+`
+  const parsed = parseConfiguration(source)
+  assert.equal(parsed.disabled, true)
+  assert.equal(parsed.coordinatorRoute, null, '禁用的默认模型条目不会生效')
+  assert.throws(() => simulateTeam(parsed, 'Fix API'), /disabled \(disabled: true\)/)
+
+  const directory = mkdtempSync(join(tmpdir(), 'agy-swarm-disabled-'))
+  try {
+    const config = join(directory, 'swarm.yml')
+    writeFileSync(config, source)
+    const out = join(directory, 'preview.json')
+    const result = spawnSync(process.execPath, [TOOL, '--config', config, '--text', 'Fix API', '--json', '--out', out],
+      { encoding: 'utf8' })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /disabled/)
+    assert.equal(existsSync(out), false, '禁用配置不能生成“可启动”的预演文件')
+  } finally { rmSync(directory, { recursive: true, force: true }) }
+})
+
+test('an unknown coordinator route is reported instead of silently previewing inheritance', () => {
+  const parsed = parseConfiguration(`
+- id: agy-swarm
+  config:
+    quietMs: 30000
+    rules: []
+`)
+  const result = simulateTeam(parsed, 'Fix API', parsed.coordinatorRoute)
+  assert.equal(result.coordinatorRoute, null)
+  assert.ok(result.notices.some(notice => /Coordinator route is unknown/.test(notice)))
+  assert.match(formatSimulation(result), /Notice: Coordinator route is unknown/)
+})
+
+test('--out cannot overwrite the input and an error never writes the requested file', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'agy-swarm-simulate-'))
+  try {
+    const config = join(directory, 'swarm.json')
+    const configText = JSON.stringify(configWith([worker('one')]))
+    writeFileSync(config, configText)
+    const samePath = spawnSync(process.execPath, [TOOL, '--config', config, '--text', 'Fix API', '--out', config],
+      { encoding: 'utf8' })
+    assert.equal(samePath.status, 1)
+    assert.match(samePath.stderr, /must not overwrite the input configuration/)
+    assert.equal(readFileSync(config, 'utf8'), configText, '输入字节不变')
+
+    const broken = join(directory, 'broken.json')
+    writeFileSync(broken, '{ not json')
+    const report = join(directory, 'report.json')
+    const failed = spawnSync(process.execPath, [TOOL, '--config', broken, '--text', 'Fix API', '--json', '--out', report],
+      { encoding: 'utf8' })
+    assert.equal(failed.status, 1)
+    assert.equal(existsSync(report), false, '失败时不能写 --out')
+    assert.match(failed.stderr, /Invalid JSON configuration/)
+    assert.equal(readFileSync(broken, 'utf8'), '{ not json')
+
+    const good = spawnSync(process.execPath, [TOOL, '--config', config, '--text', 'Fix API', '--json', '--out', report],
+      { encoding: 'utf8' })
+    assert.equal(good.status, 0, good.stderr)
+    assert.equal(readFileSync(report, 'utf8'), good.stdout, '成功时 --out 与标准输出一致')
+  } finally { rmSync(directory, { recursive: true, force: true }) }
 })

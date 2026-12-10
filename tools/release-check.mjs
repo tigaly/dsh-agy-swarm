@@ -3,26 +3,32 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const CHANNELS = Object.freeze({
   rc: { version: '0.2.2-rc.5', variable: 'DSH_RC_RUNTIME' },
   alpha: { version: '0.2.3-alpha.4', variable: 'DSH_ALPHA_RUNTIME' },
 })
 const PACKAGES = ['@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-session', '@deepseek-ai/dsh-tools']
+const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const PLUGIN_NAME = (() => {
+  try { return JSON.parse(readFileSync(join(PLUGIN_ROOT, 'package.json'), 'utf8')).name ?? '' } catch { return '' }
+})()
 const help = `Whale Pod reproducible release checks
 
 Usage:
   node tools/release-check.mjs
   node tools/release-check.mjs --channel rc --runtime /path/to/dsh/index.js
   node tools/release-check.mjs --channel alpha --runtime /path/to/dsh/index.js --browser
+  node tools/release-check.mjs --strict
   DSH_RC_RUNTIME=/rc/dsh/index.js DSH_ALPHA_RUNTIME=/alpha/dsh/index.js node tools/release-check.mjs
 
 Options:
   --channel rc|alpha   Check one host channel (default: both, when their env vars exist)
   --runtime FILE       Extracted dsh/index.js for the single selected channel
   --browser            Also run real Edge cases (equivalent to SWARM_PREVIEW_BROWSER_TEST=1)
+  --strict             Release gate: a supported channel without a runtime is a failure, not a SKIP
   -h, --help           Show this help
 
 Without a runtime, the channel is explicitly SKIP, never PASS. The default command still
@@ -30,11 +36,12 @@ validates package.json against package-lock.json and performs no installation or
 `
 
 export function parseArgs(argv) {
-  const options = { channel: null, runtime: null, browser: false, help: false }
+  const options = { channel: null, runtime: null, browser: false, strict: false, help: false }
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index]
     if (arg === '-h' || arg === '--help') options.help = true
     else if (arg === '--browser') options.browser = true
+    else if (arg === '--strict') options.strict = true
     else if (arg === '--channel' || arg === '--runtime') {
       const value = argv[++index]
       if (!value || value.startsWith('--')) throw new Error(`${arg} requires a value.`)
@@ -62,13 +69,49 @@ export function checkLockfile(root = process.cwd()) {
   console.log(`PASS lockfile: ${manifest.name}@${manifest.version}, lockfileVersion 3, manifest fields synchronized.`)
 }
 
+/** Nearest package.json name above a file, so a plugin source entry is refused. */
+function nearestPackageName(entry) {
+  let directory = dirname(entry)
+  for (;;) {
+    const manifest = join(directory, 'package.json')
+    if (existsSync(manifest)) {
+      try { return JSON.parse(readFileSync(manifest, 'utf8')).name ?? '' } catch { return '' }
+    }
+    const parent = dirname(directory)
+    if (parent === directory) return ''
+    directory = parent
+  }
+}
+
+function insidePluginRoot(filename) {
+  const location = relative(PLUGIN_ROOT, filename)
+  return Boolean(location) && !location.startsWith('..') && !isAbsolute(location)
+}
+
+/**
+ * Read the three DSH package versions as resolved from a Host entry.
+ *
+ * Resolving from an arbitrary file only proves that *some* node_modules is reachable; a plugin
+ * checkout ships these packages as devDependencies, so its own index.js used to print
+ * "runtime identity: PASS" (v0.7.11 评审 P2). Both the plugin source entry and packages served
+ * from the plugin tree are refused; the caller must pass an extracted Host entry.
+ */
 export function packageVersions(runtimeEntry) {
   const absolute = resolve(runtimeEntry)
   if (!existsSync(absolute)) throw new Error(`DSH runtime entry does not exist: ${absolute}`)
+  const owner = nearestPackageName(absolute)
+  if (owner && owner === PLUGIN_NAME) {
+    throw new Error(`${absolute} belongs to the plugin source (${owner}); pass the extracted DSH Host entry `
+      + '(for example <resources>/app.asar.unpacked/dsh/index.js) instead.')
+  }
   const require = createRequire(absolute)
   const versions = {}
   for (const name of PACKAGES) {
     const manifestPath = require.resolve(`${name}/package.json`)
+    if (insidePluginRoot(manifestPath)) {
+      throw new Error(`${name} resolves to ${manifestPath}, inside this plugin's own node_modules. `
+        + 'That is a development dependency, not the Host package; pass the extracted DSH Host entry.')
+    }
     versions[name] = JSON.parse(readFileSync(manifestPath, 'utf8')).version
   }
   return versions
@@ -81,7 +124,8 @@ function runChannel(channel, runtimeEntry, browser) {
     assert.equal(actual, expected, `${channel} runtime has ${name}@${actual}; expected ${expected}. Refusing a mixed-channel result.`)
   }
   const absolute = resolve(runtimeEntry)
-  console.log(`PASS ${channel} runtime identity: ${PACKAGES.map(name => `${name}@${versions[name]}`).join(', ')}`)
+  // 依赖出处与版本只是「依赖身份」：它不等于宿主能启动，也不等于真实浏览器/模型已验证。
+  console.log(`PASS ${channel} dependency identity: ${PACKAGES.map(name => `${name}@${versions[name]}`).join(', ')}`)
   const npmCli = process.env.npm_execpath
   const command = npmCli ? process.execPath : process.platform === 'win32' ? 'npm.cmd' : 'npm'
   const args = npmCli ? [npmCli, 'test'] : ['test']
@@ -118,6 +162,10 @@ async function main(argv) {
   const scope = options.channel
     ? `${options.channel} single-channel check complete; the full RC/Alpha matrix was not requested.`
     : skipped ? 'RC/Alpha matrix is INCOMPLETE.' : 'RC/Alpha matrix is complete.'
+  if (options.strict && skipped) {
+    throw new Error(`strict release mode: ${skipped} supported channel(s) were not tested. `
+      + `Provide ${Object.values(CHANNELS).map(channel => channel.variable).join(' / ')} or narrow the supported versions.`)
+  }
   console.log(`RESULT: ${passed} channel(s) passed, ${skipped} skipped. ${scope}`)
 }
 

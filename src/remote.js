@@ -70,13 +70,23 @@ export class SwarmRemote {
   async saveConfig(args) {
     argsOf(args, ['config'])
     if (!Object.hasOwn(args, 'config')) throw new Error('config is required.')
-    const next = normalizeConfig(args.config)
+    if (!isPlainObject(args.config)) throw new Error('config must be an object.')
     const entry = this.ctx.fiber?.entry
     const editor = this.ctx.get?.('configEditor')
     if (entry === undefined || entry === null || typeof editor?.edit !== 'function') {
       throw new Error('Configuration cannot be saved in this profile.')
     }
-    await editor.edit(entry, current => ({ ...current, ...next }))
+    // 0.7.10 及更早的设置页不知道 blockedModels / maxWorkersPerRound：它只发自己认识的字段。
+    // 直接 normalizeConfig(request) 会把缺失字段归一成默认值（空黑名单、8 人），再覆盖到
+    // 当前配置上，等于用一次无关的保存清掉新策略（v0.7.11 评审 P1）。所以：以请求为准，
+    // 请求没提供的字段沿用最新的实时配置；请求显式给出的空数组仍然表示“清空”。
+    let next
+    await editor.edit(entry, current => {
+      const stored = isPlainObject(current) ? current : {}
+      next = normalizeConfig({ ...stored, ...this.getConfig(), ...args.config })
+      return { ...stored, ...next }
+    })
+    if (!next) throw new Error('Configuration was not saved.')
     this.setConfig(next)
     return { config: copyConfig(next) }
   }

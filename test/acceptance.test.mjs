@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { existsSync, linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
@@ -129,6 +132,48 @@ test('embedded Markdown fences and table pipes cannot truncate or reshape eviden
   assert.match(markdown, /with \\| pipe/)
 })
 
+test('evidence-less pass is not exported as a final pass', () => {
+  const board = structuredClone(DEMO_BOARD)
+  board.posts[6].text = '@developer #6 [pass]'
+  const markdown = renderAcceptance(board)
+  assert.match(markdown, /最终通过：—/)
+  assert.match(markdown, /没有证据正文/)
+  assert.match(markdown, /pass 缺少可核对的独立验证者结论/)
+})
+
+test('a pass signed before its verifier was replaced still counts as the final pass', () => {
+  const board = structuredClone(DEMO_BOARD)
+  const worker = board.members.find(member => member.name === 'developer')
+  worker.reviewer = 'verifier-2'
+  board.members.find(member => member.name === 'verifier').state = 'killed'
+  board.members.push({ id: 'verifier-2-demo', name: 'verifier-2', role: 'verifier', brief: 'Take over verification.',
+    started: true, state: 'waiting', cursor: 8, report: 0, verdict: 'pending' })
+  const markdown = renderAcceptance(board)
+  assert.match(markdown, /最终通过：#7（报告 #6）/)
+  assert.doesNotMatch(markdown, /未找到对报告 #6 的独立验证者 pass 帖/)
+})
+
+test('reports whose author is missing from the snapshot are retained verbatim, not dropped', () => {
+  const board = structuredClone(DEMO_BOARD)
+  board.posts.push({ no: 9, at: '2026-12-10T09:30:00.000Z', from: 'ghost', to: ['verifier'], kind: 'report',
+    text: '变更文件：\n- ghost.js\n命令与结果：\n- node --check ghost.js：ok' })
+  const markdown = renderAcceptance(board)
+  assert.match(markdown, /## 无法归属的报告/)
+  assert.match(markdown, /ghost\.js/)
+  assert.match(markdown, /作者 ghost 不在成员表中/)
+  assert.ok(markdown.indexOf('## 无法归属的报告') < markdown.indexOf('## 数据缺口'))
+})
+
+test('fenced examples never become report sections or command results', () => {
+  assert.deepEqual(extractReportSections('说明\n```text\nTests: PASS\n```\n命令与结果：真的'),
+    { changes: '', checks: '真的', risks: '' })
+  assert.deepEqual(extractReportSections('~~~\nChanged files: fake.js\n~~~'),
+    { changes: '', checks: '', risks: '' })
+  // 围栏之后的真实段落仍然可用
+  assert.deepEqual(extractReportSections('```\n风险：示例\n```\n风险：真实风险'),
+    { changes: '', checks: '', risks: '真实风险' })
+})
+
 test('--print-schema is derived from and checked against the live projection schema', () => {
   const result = run(['--print-schema'])
   assert.equal(result.status, 0, result.stderr)
@@ -166,4 +211,47 @@ test('CLI demo is byte-stable and argument failures are explicit', () => {
     assert.equal(result.status, 1, result.stderr)
     assert.match(result.stderr, pattern)
   }
+})
+
+// v0.7.11 评审 D：--out 指向输入的任何别名（大小写/链接/硬链接）都必须拒绝，且失败不写文件。
+test('--out cannot alias the input board snapshot and an error never writes the requested file', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'agy-swarm-acceptance-'))
+  try {
+    const board = join(directory, 'board.json')
+    const text = JSON.stringify(DEMO_BOARD)
+    writeFileSync(board, text)
+    const aliases = [join(directory, 'BOARD.JSON')]
+    const hard = join(directory, 'hard.json')
+    linkSync(board, hard)
+    aliases.push(hard)
+    const link = join(directory, 'link.json')
+    try { symlinkSync(board, link, 'file'); aliases.push(link) } catch { /* 无符号链接权限时只测大小写/硬链接 */ }
+    // Windows 8.3 短名（卷启用 8.3 名称时才与长名不同；取不到就跳过这一条）
+    if (process.platform === 'win32') {
+      try {
+        const script = `(New-Object -ComObject Scripting.FileSystemObject).GetFile('${board}').ShortPath`
+        const short = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script],
+          { encoding: 'utf8' }).stdout.trim()
+        if (short && existsSync(short) && short.toLowerCase() !== board.toLowerCase()) aliases.push(short)
+      } catch { /* 没有 PowerShell/FSO 时只测大小写/硬链接/符号链接 */ }
+    }
+    for (const out of aliases) {
+      const result = run(['--board', board, '--out', out])
+      assert.equal(result.status, 1, `${out} 必须被拒绝: ${result.stderr}`)
+      assert.match(result.stderr, /must not overwrite the input board snapshot/)
+      assert.equal(readFileSync(board, 'utf8'), text, `${out} 拒绝后输入字节不变`)
+    }
+    // 普通输出仍然工作
+    const destination = join(directory, 'out.md')
+    const ok = run(['--board', board, '--out', destination])
+    assert.equal(ok.status, 0, ok.stderr)
+    assert.match(readFileSync(destination, 'utf8'), /# Whale Pod 验收单/)
+    // 解析错误：退出 1 且不创建 out
+    const broken = join(directory, 'broken.json')
+    writeFileSync(broken, '{ not a board')
+    const failed = run(['--board', broken, '--out', join(directory, 'failed.md')])
+    assert.equal(failed.status, 1)
+    assert.match(failed.stderr, /Cannot read board JSON/)
+    assert.equal(existsSync(join(directory, 'failed.md')), false)
+  } finally { rmSync(directory, { recursive: true, force: true }) }
 })

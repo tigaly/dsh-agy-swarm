@@ -165,12 +165,21 @@ export class SwarmRuntime {
     signal.throwIfAborted()
     // Validation is asynchronous; recheck the inherited coordinator route against the latest policy.
     assertRouteAllowed(root.model.current(), this.policy().blockedModels ?? [])
+    const selection = root.model.current()
+    const defaultRoute = selection && { provider: selection.provider, model: selection.model,
+      ...(selection.reasoningEffort && { reasoningEffort: selection.reasoningEffort }) }
+    // 先把「这一轮还活着」的拒绝放回原位：候选校验不能让存活轮次的提示变成人数错误。
+    if (boardIsLive(this.board(root), Date.now(), this.quietMs, this.busy(root))) {
+      throw new Error('A swarm is active. Use /swarm post or continue in this conversation.')
+    }
+    // 候选建队完全在内存里算一遍：人数上限/黑名单拒绝时不能先 append 一块“新开又停止”的失败板
+    // 把用户正在看的上一轮覆盖掉（v0.7.11 评审 F1）。提交前的 open() 仍会重新检查轮次是否还活着。
+    const candidate = openBoard(root, objective)
+    const delta = plan(candidate, { workers: assignment.workers }, defaultRoute)
+    this.validateAssignments(candidate, delta, assignment.config)
+    assertRouteAllowed(root.model.current(), this.policy().blockedModels ?? [])
     const board = this.open(root, objective)
     try {
-      const selection = root.model.current()
-      const defaultRoute = selection && { provider: selection.provider, model: selection.model,
-        ...(selection.reasoningEffort && { reasoningEffort: selection.reasoningEffort }) }
-      const delta = plan(board, { workers: assignment.workers }, defaultRoute)
       this.validateAssignments(board, delta, assignment.config)
       // The explicit followup below is the coordinator's copy of the goal (and attachments).
       delta.update = [...(delta.update ?? []), { id: root.id, cursor: board.posts.at(-1)?.no ?? 0 }]
@@ -184,7 +193,17 @@ export class SwarmRuntime {
       const note = `This round was staffed automatically by rules: ${names}. The workers and verifiers already have their briefs; `
         + 'coordinate the existing team, do not create duplicate assignments, and use swarm_board to read the shared record.'
       if (delivery === 'prompt') this.roundNotes.set(root.id, note)
-      else root.followup(createUserMessage({ source: GUIDANCE_SOURCE, content: [...attachments, ...blocks(guidance(objective, note))] }))
+      else {
+        // 最后一个 await 之后策略可能已经变了：给协调者排「下一次模型工作」之前必须再走同一条准入闸门。
+        // 只看 current(board) 不够——轮次没换，不代表协调者的模型仍然允许（v0.7.11 评审 B）。
+        const member = this.board(root)?.members.find(item => item.id === root.id)
+        let refused
+        try { if (member) this.assertMemberRouteAllowed(root, member) } catch (error) { refused = error }
+        if (refused) {
+          // 保留可见状态：协调者暂停并留一条 notice，而不是悄悄塞进一条注定被模型侧拒绝的 followup。
+          if (member) this.pause(root, board.id, member, faultText(refused))
+        } else root.followup(createUserMessage({ source: GUIDANCE_SOURCE, content: [...attachments, ...blocks(guidance(objective, note))] }))
+      }
     } catch (error) {
       const current = this.current(root, board.id)
       if (current) this.close(root, current, { phase: 'stopped',
@@ -296,6 +315,9 @@ export class SwarmRuntime {
         if (!pending.length) return
         const text = pending.map(line).join('\n\n')
         if (m.role === 'coordinator') {
+          // The coordinator wakes the same way a child does: one policy gate before "start the next
+          // model work". Without it a blocked coordinator still receives a steer (v0.7.11 评审 B).
+          this.assertMemberRouteAllowed(root, m)
           root.steer(createUserMessage({ source: { kind: 'agy-swarm', form: 'notice', summary: 'Swarm board' }, content: blocks(text) }))
         } else {
           // Native selection and the board projection can be briefly out of sync; either one may block.
@@ -467,6 +489,10 @@ export class SwarmRuntime {
     if (!(lead.state === 'paused' && state === 'waiting') && lead.state !== state)
       this.change(agent, board.id, { update: [{ id: agent.id, state, fault: '' }] })
     this.monitor(agent, board.id)
+    // 协调者从 working 回到 idle 时，公开帖可能还停在 outbox 里（投递在 working 期间直接返回，
+    // 而根会话没有 subagent/end 事件来重试）。这里按板合并补一次投递：没有待投递时 deliver 直接返回，
+    // 有的话只递送一次并把游标推进到收件箱接纳之后（v0.7.11 评审 B）。
+    if (status !== 'running') this.later(() => this.deliver(agent, board.id))
   }
 
   cancelMember(root, id, member) {
@@ -477,7 +503,20 @@ export class SwarmRuntime {
 
   async remove(root, board, name) {
     const m = byName(board, name)
-    this.change(root, board.id, retire(board, m))
+    const delta = retire(board, m)
+    // retire() 让替补验收员继承原验收员的路由。若那条路由刚被黑名单禁用，替补一启动就会暂停，
+    // 待审报告仍无签收人，连续退员只会继续复制同一个禁用路由（v0.7.11 评审 P1）。
+    // 这时不能“先写新指派再解释”：保留原指派，让用户显式换到允许的模型后再退。
+    const inherited = (delta.add ?? []).find(member => {
+      try { assertRouteAllowed(member.route, this.policy().blockedModels ?? []); return false }
+      catch { return true }
+    })
+    if (inherited) {
+      const key = `${inherited.route.provider}/${inherited.route.model}`
+      throw new Error(`Refusing to retire @${m.name}: the replacement verifier would inherit blocked model ${key}. `
+        + `Switch @${m.name} to an allowed model first (swarm_manage model), then retire.`)
+    }
+    this.change(root, board.id, delta)
     this.cancelMember(root, board.id, m)
     await this.deliver(root, board.id)
   }

@@ -104,7 +104,11 @@ export function registerSwarmTools(ctx, rt) {
     text: ({ agent }) => {
       const f = rt.locate(agent)
       if (!f || f.board.phase !== 'active' || f.member.state === 'killed') return ''
-      if (f.member.role === 'coordinator') return coordinatorPolicy
+      if (f.member.role === 'coordinator') {
+        // 自动建队那一轮的说明随系统提示下发：不再用 followup 插一条 user 消息。
+        const note = rt.roundNote(f.root)
+        return note ? `${coordinatorPolicy}\n${note}` : coordinatorPolicy
+      }
       const job = f.member.role === 'worker'
         ? 'Own only your assigned scope. Submit artifacts and checks with swarm_report. If a verifier requests changes, fix the issue and submit a new report.'
         : 'Independently inspect each assigned report. Read actual artifacts, reproduce checks and send swarm_review with its exact post number. Use changes for defects and pass only for evidence you verified.'

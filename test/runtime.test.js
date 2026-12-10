@@ -121,10 +121,10 @@ test('matching configuration validates routes, auto-plans workers and inherits v
   assert.deepEqual(f.resolvedRoutes, [{ provider: 'test', model: 'fast', reasoningEffort: 'max' }])
   assert.deepEqual(f.starts.map(start => start.label), ['@api-worker', '@doc-worker'])
   assert.equal(f.starts[0].cwd, 'D:\\api')
-  assert.equal(f.coordinatorInbox.length, 1)
-  assert.deepEqual(f.coordinatorInbox[0].content[0], attachment)
-  assert.match(f.coordinatorInbox[0].content[1].text, /Assignments were created automatically by rules: API, Docs/)
-  assert.doesNotMatch(f.coordinatorInbox[0].content[1].text, /using swarm_assign/)
+  // 自动建队不再插一条 user 消息；说明改由系统提示下发（附件已随用户自己的消息在会话里）
+  assert.equal(f.coordinatorInbox.length, 0)
+  assert.match(f.rt.roundNote(f.root), /API, Docs/)
+  assert.doesNotMatch(f.rt.roundNote(f.root), /using swarm_assign/)
 })
 
 test('no match and autoAssign=false preserve the original coordinator followup', async t => {
@@ -194,4 +194,42 @@ test('injected coordinator copy is stamped as a plugin notice, not as user input
   const { GUIDANCE_SOURCE } = await import('../src/runtime.js')
   assert.notEqual(GUIDANCE_SOURCE.kind, 'user', 'the Host parses user messages for slash commands')
   assert.deepEqual(Object.keys(GUIDANCE_SOURCE).sort(), ['form', 'kind', 'summary'])
+})
+
+const autoConfig = {
+  autoAssign: true, quietMs: 60_000,
+  rules: [{ id: 'rule-fix', name: '调试修复', enabled: true, match: 'any', keywords: ['fix'],
+    workers: [{ name: 'left', brief: 'Read left.md', provider: 'test', model: 'base' }] }],
+}
+
+test('automatic staffing no longer queues a user message, it rides the system prompt', { timeout: 5000 }, async t => {
+  const f = fixture(t, undefined, 60_000, false)
+  const signal = new AbortController().signal
+  const result = await f.rt.startConfigured(f.root, 'please fix the parser', [], autoConfig, signal)
+  assert.equal(result.mode, 'auto')
+  // 关键回归：不再有「Swarm objective: … Assignments were created automatically…」这条插队消息
+  assert.deepEqual(f.coordinatorInbox, [])
+  const board = f.read()
+  assert.equal(board.phase, 'active')
+  assert.equal(board.members.some(member => member.name === 'left'), true)
+  // 说明改成系统提示片段，且注明规则名与「不要重复建队」
+  const note = f.rt.roundNote(f.root)
+  assert.match(note, /调试修复/)
+  assert.match(note, /do not create duplicate assignments/)
+})
+
+test('a finished round is replaced by the next message, a live one is not', { timeout: 5000 }, async t => {
+  const f = fixture(t)
+  const board = f.read()
+  const realNow = Date.now
+  try {
+    // 这一轮还在跑（刚建队，有 goal 帖）→ 拒绝
+    assert.throws(() => f.rt.open(f.root, 'another objective'), /A swarm is active/)
+    // 十分钟后：没有子会话在跑 → 允许新一轮接管旧的 active board
+    Date.now = () => realNow() + 10 * 60_000
+    const next = f.rt.open(f.root, 'another objective')
+    assert.notEqual(next.id, board.id)
+    assert.equal(f.read().objective, 'another objective')
+    assert.equal(f.read().phase, 'active')
+  } finally { Date.now = realNow }
 })

@@ -9,6 +9,31 @@
 
 import { LIMITS } from './config.js'
 
+/**
+ * A round is "live" while a child Session is actually running or the board saw
+ * activity within this window. The coordinator's own state cannot be used: it
+ * flips to `working` for every turn of the host conversation.
+ */
+export const LIVE_WINDOW_MS = 120_000
+
+/**
+ * Decide whether an existing board still owns the conversation.
+ *
+ * 0.7.2 及之前只判断 `phase === 'active'`：一轮没有收尾（协调者忘了 swarm_finish、
+ * 会话被压缩、用户直接关掉）就会把后面每一条消息都挡掉——「鲸群模式开着却再也没建队」。
+ * 现在只有真正还在跑的一轮才拦：有非协调者成员处于 working，或最近 LIVE_WINDOW_MS 内
+ * 还有动态。停摆的一轮直接让位给新一轮。
+ */
+export function boardIsLive(board, now = Date.now(), quietMs = 0) {
+  if (!board || board.phase !== 'active') return false
+  const members = Array.isArray(board.members) ? board.members : []
+  if (members.some(member => member.role !== 'coordinator' && member.state === 'working')) return true
+  const posts = Array.isArray(board.posts) ? board.posts : []
+  const at = Date.parse(posts.at(-1)?.at ?? '')
+  const window = Math.max(LIVE_WINDOW_MS, Number(quietMs) || 0)
+  return Number.isFinite(at) && now - at < window
+}
+
 /** The manual command prefix; an auto start must never consume its own guidance. */
 const MANUAL_PREFIX = '/swarm'
 
@@ -54,7 +79,8 @@ export class SwarmAutoStart {
     if (this.rt.ctx.agents.get(agent.id) !== agent) return
     if (agent.session?.header?.origin === 'subagent') return
     if (!this.mode.enabled(agent.session)) return
-    if (this.rt.board(agent)?.phase === 'active') return
+    // 停摆的上一轮不再拦截：否则模式开着也永远不会建队。
+    if (boardIsLive(this.rt.board(agent), Date.now(), this.rt.quietMs)) return
     const objective = objectiveOf(data)
     if (!objective || objective.startsWith(MANUAL_PREFIX)) return
     if (objective.length > LIMITS.objective) {

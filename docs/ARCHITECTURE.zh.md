@@ -174,9 +174,13 @@ SwarmRuntime.startConfigured
 1. 事件来自直接人类输入：`data.source.kind === 'user'`；
 2. 当前 Agent 是真实根会话，不是子会话；
 3. `agySwarmMode.enabled` 为真；
-4. 当前没有活动 board；
+4. 上一轮**还没在跑**：`boardIsLive(board)` 为假。判据只有两条——存在非协调者的 `working` 成员，或最近 `max(LIVE_WINDOW_MS=2 分钟, quietMs)` 内有帖子。0.7.2 及之前只判 `phase === 'active'`，于是「协调者忘了 swarm_finish / 会话被压缩 / 用户直接关掉」的一轮会把后续每条消息都挡掉，表现为「鲸群模式开着却再也不建队」；
 5. 文本非空、不以 `/swarm` 开头且不超过 50,000 字符；
 6. 同一根会话没有另一个在途 start。
+
+停摆的一轮不会先被「关闭」再建队，而是直接被新一轮的 `open` 记录取代（投影里仍是单 board）；`SwarmRuntime.open()` 使用同一条判据，所以手动 `/swarm` 也不会被停摆的一轮卡死。
+
+**注入方式**：自动建队**不再** `root.followup()` 一条 `Swarm objective: …` 的 user 消息（那会排在用户消息后面「插队」，真机反馈过两次）。用户消息本身就是目标；需要补的上下文（「本轮由规则 X 建队、成员已有简报、不要重复建队」）通过 `systemPrompt.section('agy-swarm:role')` 的协调者分支下发，随每次提示装配，不进会话记录。手动 `/swarm <任务>` 仍走 followup——命令文本不会进入模型上下文，必须显式交接。
 
 自动开班失败只写 Host warning，不打断原会话。关闭开关只阻止后续自动开班，不停止已开始的 board。
 

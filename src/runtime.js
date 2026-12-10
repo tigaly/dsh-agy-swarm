@@ -1,6 +1,7 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 
 import { EVENT, LEAD, MONITOR, byName, line, note, openBoard, plan, retire } from './board.js'
+import { boardIsLive } from './auto.js'
 import { resolveAutoAssignment } from './config.js'
 
 /**
@@ -40,6 +41,8 @@ export class SwarmRuntime {
     this.inflight = new Map()
     this.timers = new Map()
     this.epochs = new Map()
+    // 自动建队那一轮的说明：不再发一条 user 消息插队，而是作为系统提示的一部分交给协调者。
+    this.roundNotes = new Map()
     this.closed = false
   }
 
@@ -89,7 +92,15 @@ export class SwarmRuntime {
 
   open(root, objective) {
     if (this.ctx.subagents.rootOf(root) !== root) throw new Error('Start a swarm in its coordinator conversation.')
-    if (this.board(root)?.phase === 'active') throw new Error('A swarm is active. Use /swarm post or continue in this conversation.')
+    const active = this.board(root)
+    if (active?.phase === 'active') {
+      // 只有真正还在跑的一轮才拦；停摆的一轮（无子会话在跑、超过静默窗口）让位给新一轮。
+      if (boardIsLive(active, Date.now(), this.quietMs)) {
+        throw new Error('A swarm is active. Use /swarm post or continue in this conversation.')
+      }
+      this.ctx.logger.warn('agy-swarm: replacing idle active board ' + active.id + ' with a new round')
+    }
+    this.roundNotes.delete(root.id)
     if (!this.ctx.subagents.getProvider('spawn')) throw new Error('The profile needs the DSH in-process spawn provider.')
     const board = openBoard(root, objective)
     this.appendRecord(root.session, EVENT, { version: 1, rootId: root.id, boardId: board.id, open: board })
@@ -130,9 +141,11 @@ export class SwarmRuntime {
       delta.update = [...(delta.update ?? []), { id: root.id, cursor: board.posts.at(-1)?.no ?? 0 }]
       await this.publish(root, board.id, delta)
       signal.throwIfAborted()
+      // 自动建队不再 root.followup 一条 user 消息（那会排在用户消息后面「插队」）。
+      // 需要的上下文改用系统提示片段下发，见 tools.js 的 coordinator 策略。
       const names = assignment.rules.map(rule => rule.name).join(', ')
-      root.followup(createUserMessage({ source: GUIDANCE_SOURCE, content: [...attachments,
-        ...blocks(guidance(objective, `Assignments were created automatically by rules: ${names}. Coordinate the existing team; do not create duplicate assignments.`))] }))
+      this.roundNotes.set(root.id, `This round was staffed automatically by rules: ${names}. The workers and verifiers already have their briefs; `
+        + 'coordinate the existing team, do not create duplicate assignments, and use swarm_board to read the shared record.')
     } catch (error) {
       const current = this.current(root, board.id)
       if (current) this.close(root, current, { phase: 'stopped',
@@ -385,7 +398,13 @@ export class SwarmRuntime {
     await this.deliver(root, board.id)
   }
 
+  /** Coordinator-visible note for the current round ('' when none). */
+  roundNote(root) {
+    return root ? this.roundNotes.get(root.id) ?? '' : ''
+  }
+
   close(root, board, delta) {
+    this.roundNotes.delete(root.id)
     const update = board.members.filter(m => m.state !== 'killed').map(m => ({ id: m.id,
       state: delta.phase === 'stopped' && isChild(m) ? 'killed' : 'waiting' }))
     this.change(root, board.id, { ...delta, update })

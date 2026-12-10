@@ -144,7 +144,9 @@ test('concurrent messages share one in-flight start and a subagent turn starts n
   await Promise.all([first, second])
   assert.equal(f.log.filter(event => event.type === 'plugin:dsh-agy-swarm/change' && event.data?.open).length, 1,
     'only one board is opened')
-  assert.equal(f.inbox.length, 1)
+  // 自动建队不再往会话里插一条 user 消息（曾经排在用户消息后面「插队」）
+  assert.equal(f.inbox.length, 0)
+  assert.match(f.rt.roundNote(f.root), /API/)
   assert.deepEqual(f.board().members.filter(member => member.role === 'worker').map(member => member.name), ['api-worker'])
   const childOnly = new SwarmAutoStart({ rt: f.rt, mode: { enabled: () => true },
     config: () => ({ rules: [], autoAssign: true, quietMs: 60_000 }) })

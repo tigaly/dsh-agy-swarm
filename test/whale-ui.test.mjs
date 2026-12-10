@@ -119,7 +119,7 @@ test('右侧栏标签复用 SessionPage 窄栏形态并保持四页签与页签�
   const source = await readFile(clientUrl, 'utf8');
   // 两段式：类型 id 与正文插槽 key 必须一致，正文 component 就是 sidePanel 形态的 SessionPage。
   assert.match(source, /const WHALE_SIDE_TAB = Object\.freeze\(\{ id: `dsh-agy-swarm`, kind: `agy-swarm`, priority: `extension` \}\)/);
-  assert.match(source, /ctx\.slots\.inject\(`sidebar\.right\.pane\.tab`, \(\) => ctx\.slots\.register\(\{ name: `sidebar\.right\.pane\.tab`, key: WHALE_SIDE_TAB\.id, order: 100 \}, SwarmPaneBody\)\)/);
+  assert.match(source, /scope\.slots\.inject\(`sidebar\.right\.pane\.tab`, \(\) => scope\.slots\.register\(\{[\s\S]{0,60}name: `sidebar\.right\.pane\.tab`, key: WHALE_SIDE_TAB\.id, order: 100[\s\S]{0,40}\}, SwarmPaneBody\)\)/);
   assert.match(source, /React\.createElement\(SessionPage, \{ sessionId, useProjection, useTabInfo, sidePanel: true \}\)/);
   // 同一棵树：只切外壳类名，四页签/筛选/发帖/页签记忆不复制实现。
   assert.match(source, /className: `agy-swarm agy-session\$\{sidePanel \? ` is-side-panel` : ``\}`/);
@@ -150,9 +150,16 @@ test('右侧栏标签复用 SessionPage 窄栏形态并保持四页签与页签�
   const menuAction = source.slice(source.indexOf('function SidebarMenuAction('), source.indexOf('return { SettingsPage'));
   assert.doesNotMatch(rowAction, /h\(Style\)/, 'the row entry renders no style node');
   assert.doesNotMatch(menuAction, /h\(Style\)/, 'the menu entry renders no style node');
-  // 产品决定：apply 阶段拿不到右侧栏服务就不注册行入口。
-  assert.match(source, /const sideTabReadyAtApply = /);
-  assert.match(source, /if \(sideTabReadyAtApply\) \{/);
+  // 右栏整组（类型 + 正文 + 行/菜单入口）走 Cordis 服务等待：装配顺序变了也不会丢入口。
+  assert.match(source, /ctx\.inject\(\[`sidebarRight`, `sidebarRightTabs`\], scope => \{/);
+  assert.match(source, /const installSwarmSurfaces = scope => \{/);
+  // 注册后立刻读回校验（反向验证宿主真的接住了这个 id）。
+  assert.match(source, /const registered = tabs\.get\?\.\(WHALE_SIDE_TAB\.kind\)/);
+  assert.match(source, /did not keep the "\$\{WHALE_SIDE_TAB\.kind\}" type/);
+  // 没有 ctx.inject 的宿主有有界重试兜底，且失败会写日志。
+  assert.match(source, /if \(typeof ctx\.inject === `function`\) \{/);
+  assert.match(source, /else \{/);
+  assert.match(source, /right sidebar services did not appear within 2s/);
 
   const block = (selector) => {
     const match = new RegExp(`${selector.replace(/\./g, '\\.')}\\{[^}]*\\}`).exec(source);

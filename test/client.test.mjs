@@ -484,8 +484,8 @@ test('module registers settings, session conversation tab and legacy slots witho
   client.apply(ctx)
   assert.equal(dictionaries.length, 1)
   assert.equal(dictionaries[0][0], 'dsh-agy-swarm')
-  // 这个 ctx 没有右侧栏服务：按产品决定不注册会话行/菜单入口（宁可没有按钮，也不要死按钮）。
-  assert.equal(registrations.length, 8)
+  // 这个 ctx 没有右侧栏服务：按产品决定，整组「类型 + 正文 + 行/菜单入口」都不装。
+  assert.equal(registrations.length, 7)
   const bySlot = new Map()
   for (const item of registrations) {
     const entries = bySlot.get(item.injected) ?? []
@@ -493,6 +493,7 @@ test('module registers settings, session conversation tab and legacy slots witho
     bySlot.set(item.injected, entries)
   }
   const only = name => bySlot.get(name)?.[0]
+  assert.equal(bySlot.has('sidebar.right.pane.tab'), false, 'no pane body without the right sidebar')
   assert.equal(bySlot.has('sidebar.workspaces.session.row.action'), false, 'no row entry without the right sidebar')
   assert.equal(bySlot.has('sidebar.workspaces.session.menu.item'), false, 'no menu entry without the right sidebar')
   assert.equal(only('settings.section').id, 'agy-swarm')
@@ -506,10 +507,6 @@ test('module registers settings, session conversation tab and legacy slots witho
   assert.equal(only('conversation.view').label(), 'tab')
   // 主区视图保留，右侧栏是新增的第二入口，不是替换。
   assert.equal(bySlot.get('conversation.view').length, 1)
-  // 右侧栏正文插槽：key 必须等于类型 id（契约：id 同时是类型身份与正文 key）。
-  const pane = only('sidebar.right.pane.tab')
-  assert.equal(pane.key, 'dsh-agy-swarm')
-  assert.equal(pane.name, 'sidebar.right.pane.tab')
   assert.equal(only('conversation.chat.commandview').key, 'swarm')
   assert.equal(only('conversation.session.header.actions.subagent.footer').id, 'agy-swarm-live')
   assert.equal(only('conversation.session.panel.section').id, 'agy-swarm-panel')
@@ -580,40 +577,71 @@ function createSidebarHarness(options = {}) {
     window: { __ModuleLoader__: { load({ factory }) { client = factory(() => React) } } },
   }
   vm.runInNewContext(source, sandbox, { filename: clientPath })
-  const registrations = [], tabTypes = [], disposers = []
+  const registrations = [], tabTypes = [], disposers = [], pendingInjects = []
+  let servicesReady = options.lateServices !== true
+  const serviceOf = name => {
+    if (!servicesReady && (name === 'sidebarRight' || name === 'sidebarRightTabs')) return null
+    if (name === 'uiWorkspace') return {
+      openSession: id => {
+        calls.push(['openSession', id])
+        if (options.navigateOnOpen !== false) host.onScreen = id
+        if (options.adoptAfter !== undefined && host.adoptTimer === undefined) {
+          host.adoptTimer = setTimeout(() => { host.adopted = true }, options.adoptAfter)
+        }
+      },
+    }
+    if (name === 'sidebarRightTabs') {
+      if (options.tabsAvailable === false) return null
+      tabsCalls += 1
+      if (options.tabsLate && tabsCalls === 1) return null
+      return {
+        register: definition => { tabTypes.push(definition); return () => {} },
+        // 宿主注册表会同步读回（installSwarmSurfaces 用它做反向校验）。
+        get: kind => tabTypes.find(definition => definition.kind === kind),
+      }
+    }
+    if (name === 'sidebarRight') return sidebarRight
+    return null
+  }
   const ctx = {
     effect(callback) {
       const dispose = callback()
       if (typeof dispose === `function`) disposers.push(dispose)
       return dispose
     },
+    // Cordis 的服务等待语义：依赖齐备时立即激活，否则等宿主把服务补上。
+    inject(deps, callback) {
+      const scope = {
+        effect: create => ctx.effect(create),
+        get: serviceOf,
+        slots: ctx.slots,
+        logger: ctx.logger,
+      }
+      if (deps.every(name => serviceOf(name) !== null && serviceOf(name) !== undefined)) callback(scope)
+      else pendingInjects.push({ deps, callback, scope })
+      return () => {}
+    },
     locale: { register() {}, bind() { return key => key } },
     slots: {
-      inject(name, register) { registrations.push({ name, ...register() }) },
+      inject(name, register) {
+        const entry = { name, ...register() }
+        registrations.push(entry)
+        return () => { const index = registrations.indexOf(entry); if (index >= 0) registrations.splice(index, 1) }
+      },
       register(descriptor, component) { return { descriptor, component } },
     },
     remote: {},
-    get(name) {
-      if (name === 'uiWorkspace') return {
-        openSession: id => {
-          calls.push(['openSession', id])
-          if (options.navigateOnOpen !== false) host.onScreen = id
-          if (options.adoptAfter !== undefined && host.adoptTimer === undefined) {
-            host.adoptTimer = setTimeout(() => { host.adopted = true }, options.adoptAfter)
-          }
-        },
-      }
-      if (name === 'sidebarRightTabs') {
-        if (options.tabsAvailable === false) return null
-        tabsCalls += 1
-        if (options.tabsLate && tabsCalls === 1) return null
-        return { register: definition => { tabTypes.push(definition); return () => {} } }
-      }
-      if (name === 'sidebarRight') return sidebarRight
-      return null
-    },
+    logger: { warn() {} },
+    get: serviceOf,
   }
   client.apply(ctx)
+  // 测试用：模拟宿主在 apply 之后才把右栏服务补上，并激活等待中的 ctx.inject。
+  const activateServices = () => {
+    servicesReady = true
+    for (const pending of pendingInjects.splice(0)) {
+      if (pending.deps.every(name => serviceOf(name) !== null && serviceOf(name) !== undefined)) pending.callback(pending.scope)
+    }
+  }
   const findAll = (node, predicate, found = []) => {
     if (node === null || node === undefined || typeof node !== 'object') return found
     if (Array.isArray(node)) { for (const child of node) findAll(child, predicate, found); return found }
@@ -647,13 +675,16 @@ function createSidebarHarness(options = {}) {
     return rendered
   }
   return {
-    calls, attempts, events, values, tabTypes, registrations, findAll, entry, render, findButton, click,
+    calls, attempts, events, values, tabTypes, registrations, findAll, entry, render, findButton, click, activateServices,
     get openWhale() {
       const row = registrations.find(item => item.name === 'sidebar.workspaces.session.row.action')
       return row === undefined ? undefined : row.descriptor.inject().openWhale
     },
     disposeAll() { for (const dispose of disposers.splice(0)) dispose() },
-    paneBody: registrations.find(item => item.name === 'sidebar.right.pane.tab').component,
+    get paneBody() {
+      const pane = registrations.find(item => item.name === 'sidebar.right.pane.tab')
+      return pane === undefined ? undefined : pane.component
+    },
   }
 }
 
@@ -768,19 +799,45 @@ test('a delayed right-sidebar failure still surfaces in the open menu, and a del
   assert.equal(closedLater, 1, 'the deferred success closes the menu')
 })
 
-test('without the right-sidebar services at apply time no row or menu entry is registered', () => {
-  // 产品决定：apply 阶段就拿不到 sidebarRight/sidebarRightTabs 时，宁可不出现按钮，也不要死按钮。
+test('without the right-sidebar services the whole right-sidebar group stays unregistered', () => {
+  // 产品决定：拿不到 sidebarRight/sidebarRightTabs 时，整组「类型 + 正文 + 行/菜单入口」都不装，
+  // 宁可不出现按钮，也不要死按钮；服务之后才出现时由 ctx.inject 补装（见上一条用例）。
   for (const options of [{ sidebarRight: false }, { tabsAvailable: false }, { sidebarRight: false, tabsAvailable: false }]) {
     const harness = createSidebarHarness(options)
     const label = JSON.stringify(options)
     assert.equal(harness.registrations.some(item => item.name === 'sidebar.workspaces.session.row.action'), false, `no row entry: ${label}`)
     assert.equal(harness.registrations.some(item => item.name === 'sidebar.workspaces.session.menu.item'), false, `no menu entry: ${label}`)
-    // 主区视图与右栏正文照常注册：只有入口缺席。
+    assert.equal(harness.registrations.some(item => item.name === 'sidebar.right.pane.tab'), false, `no pane body: ${label}`)
+    assert.equal(harness.tabTypes.length, 0, `no tab type: ${label}`)
+    // 主区视图与设置页照常注册：只有右侧栏那一组缺席。
     assert.ok(harness.registrations.some(item => item.name === 'conversation.view'), `main view stays: ${label}`)
-    assert.ok(harness.registrations.some(item => item.name === 'sidebar.right.pane.tab'), `pane body stays: ${label}`)
   }
-  // 两个服务都缺时：与「只有右栏」相比只少入口，注册总数固定为 8。
-  assert.equal(createSidebarHarness({ sidebarRight: false, tabsAvailable: false }).registrations.length, 8)
+  // 两个服务都缺时：只剩 7 条与右侧栏无关的注册。
+  assert.equal(createSidebarHarness({ sidebarRight: false, tabsAvailable: false }).registrations.length, 7)
+})
+
+test('services appearing after apply still install the type, the pane body and both entries exactly once', () => {
+  // 真机 0.7.12 回归：插件装配顺序晚于右侧栏，一次性探测会让入口永久缺失。
+  // 现在由 ctx.inject 等待服务；这里模拟「apply 时两个服务都不在，之后才提供」。
+  const harness = createSidebarHarness({ lateServices: true, onScreen: 'session-A' })
+  assert.equal(harness.tabTypes.length, 0, 'nothing is installed while the services are absent')
+  assert.equal(harness.registrations.some(item => item.name === 'sidebar.workspaces.session.row.action'), false)
+  harness.activateServices()
+  const count = name => harness.registrations.filter(item => item.name === name).length
+  assert.equal(harness.tabTypes.length, 1, 'the type is registered once the services appear')
+  assert.equal(harness.tabTypes[0].id, 'dsh-agy-swarm')
+  assert.equal(count('sidebar.right.pane.tab'), 1, 'the pane body is registered once')
+  assert.equal(count('sidebar.workspaces.session.row.action'), 2, 'both row entries are registered')
+  assert.equal(count('sidebar.workspaces.session.menu.item'), 2, 'both menu entries are registered')
+  assert.deepEqual(harness.registrations.filter(item => item.name === 'sidebar.workspaces.session.row.action').map(item => item.descriptor.id),
+    ['agy-swarm-overview', 'agy-swarm-messages'])
+  // 入口真的能用：点击后打开右栏标签。
+  harness.click(harness.entry('sidebar.workspaces.session.row.action', 'agy-swarm-overview'), { sessionId: 'session-A' })
+  assert.deepEqual(harness.calls, [['openTab', 'agy-swarm']])
+  // 只装一次：再次触发激活（模拟重复 inject）不能再注册第二份。
+  harness.activateServices()
+  assert.equal(harness.tabTypes.length, 1)
+  assert.equal(count('sidebar.workspaces.session.row.action'), 2)
 })
 
 test('the plugin injects one stylesheet for its lifetime instead of one per session row', () => {

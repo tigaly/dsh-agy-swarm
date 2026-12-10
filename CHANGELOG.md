@@ -2,6 +2,7 @@
 
 > 关系图节点自 0.5.2 起为圆形；本文件 0.5.2 之前的条目只记录当时的实现，不代表现状。
 
+- 0.7.13：修复右侧栏入口在真机上不出现。0.7.12 在 `apply` 里一次性探测 `sidebarRight`/`sidebarRightTabs`，而插件装配顺序晚于右栏 → 行/菜单入口被永久跳过（正文插槽却已注册，所以只看到半个功能）。现在整组「类型 + 正文 + 行/菜单入口」由 `ctx.inject(['sidebarRight','sidebarRightTabs'], …)` 在服务就绪时安装，`ctx.inject` 不可用时退化为 50ms×40 有界重试并告警；注册后 `tabs.get(kind)` 读回校验；re-inject/热重载幂等。验证：`npm test` 221/206/0/15，`SWARM_PREVIEW_BROWSER_TEST=1 npm test` 221/221/0/0。
 - 0.7.12：把会话直达改成**右侧栏标签**（按用户实机反馈重做 F2），并按 0.7.11 增量评审修掉一批真问题。
   - F2 重做：`sidebarRightTabs.register` 注册「鲸群」标签类型 + `sidebar.right.pane.tab` 注册正文 + `sidebarRight.openTab` 打开；会话行图标/行菜单改为在**右栏**展开概览/讨论板/成员/关系图，正文复用同一棵 `SessionPage`（窄栏版式）。删掉了 0.7.11 里那套主区 View 切换（`viewBridges`/`selectView`/`activateWhale`/header 插槽注册）与 `#whale-pod/...` fragment 深链——前者在宿主里是空操作，后者桌面版没有地址栏。`sidebarRightTabs` 不存在时不注册入口，避免死按钮；冷会话按 `mounted` + `store adopt` 轮询重试，失败只提示不反向导航。
   - 设置保存不再清掉新策略：旧设置页提交时，未包含的字段取最新实时配置（显式 `[]` 仍可清空 `blockedModels`）。

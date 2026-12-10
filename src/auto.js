@@ -24,8 +24,10 @@ export const LIVE_WINDOW_MS = 120_000
  * 现在只有真正还在跑的一轮才拦：有非协调者成员处于 working，或最近 LIVE_WINDOW_MS 内
  * 还有动态。停摆的一轮直接让位给新一轮。
  */
-export function boardIsLive(board, now = Date.now(), quietMs = 0) {
+export function boardIsLive(board, now = Date.now(), quietMs = 0, pending = false) {
   if (!board || board.phase !== 'active') return false
+  // 还有投递/激活在途（例如正在等并发名额）→ 这一轮没停摆。
+  if (pending) return true
   const members = Array.isArray(board.members) ? board.members : []
   if (members.some(member => member.role !== 'coordinator' && member.state === 'working')) return true
   const posts = Array.isArray(board.posts) ? board.posts : []
@@ -80,7 +82,7 @@ export class SwarmAutoStart {
     if (agent.session?.header?.origin === 'subagent') return
     if (!this.mode.enabled(agent.session)) return
     // 停摆的上一轮不再拦截：否则模式开着也永远不会建队。
-    if (boardIsLive(this.rt.board(agent), Date.now(), this.rt.quietMs)) return
+    if (boardIsLive(this.rt.board(agent), Date.now(), this.rt.quietMs, this.rt.busy(agent))) return
     const objective = objectiveOf(data)
     if (!objective || objective.startsWith(MANUAL_PREFIX)) return
     if (objective.length > LIMITS.objective) {

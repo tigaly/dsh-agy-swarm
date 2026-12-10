@@ -19,6 +19,17 @@ function argsOf(value, allowed) {
   return value
 }
 
+/**
+ * 面板上的写操作必须钉住它当时显示的那一轮：请求只带 sessionId 时，宿主会命中「当前活动轮次」，
+ * 于是旧页面点「停止本轮」就会把刚开始的新一轮停掉（v0.7.8 评审 P1）。带上 boardId 后，
+ * 轮次已经换过就直接拒绝，让用户刷新面板。
+ */
+function assertRound(board, value) {
+  if (value === undefined || value === null || value === '') return
+  const boardId = text(value, 'boardId', 64)
+  if (boardId !== board.id) throw new Error('This panel is out of date: that round already ended. Reopen the Whale Pod panel.')
+}
+
 function text(value, field, max) {
   const result = nonblank(value, field)
   if (result.length > max) throw new Error(`${field} exceeds ${max} characters.`)
@@ -112,36 +123,44 @@ export class SwarmRemote {
   }
 
   async post(args) {
-    argsOf(args, ['sessionId', 'text'])
+    argsOf(args, ['sessionId', 'text', 'boardId'])
     const { root, board } = this.active(args.sessionId)
+    assertRound(board, args.boardId)
     const body = text(args.text, 'text', LIMITS.message)
+    // 并发发帖时「最后一帖」会变；帖号在同一次同步写入里就是 length+1，回执按它取帖。
+    const post = board.posts.length + 1
     await this.rt.publish(root, board.id, message(board, 'user', body))
-    return snapshot(this.rt.board(root))
+    return { ...snapshot(this.rt.board(root)), post }
   }
 
   async tell(args) {
-    argsOf(args, ['sessionId', 'name', 'text'])
+    argsOf(args, ['sessionId', 'name', 'text', 'boardId'])
     const { root, board } = this.active(args.sessionId)
+    assertRound(board, args.boardId)
     const name = text(args.name, 'name', 32)
     const body = text(args.text, 'text', LIMITS.message)
     const member = byName(board, name)
     if (member.role === 'coordinator') {
       // 协调者没有「私有通道」——它读的就是这块板。给它的定向留言落成板上的定向帖，
       // 由正常投递链异步交给它，其他人也能在时间线上看到（人是发起者：user）。
+      const post = board.posts.length + 1
       await this.rt.publish(root, board.id, { posts: [note('user', [member.name], 'post', body)] })
-      return snapshot(this.rt.board(root))
+      return { ...snapshot(this.rt.board(root)), post }
     }
     if (!['worker', 'verifier'].includes(member.role) || !member.started || member.state === 'killed') {
       throw new Error('Select a started member that has not been removed.')
     }
-    await this.ctx.subagents.prompt({ requestId: randomUUID(), childSessionId: member.id, delivery: 'steer',
-      content: [{ type: 'text', text: body }] })
-    return { ok: true }
+    // 宿主的 prompt(request, signal) 需要第二个参数 AbortSignal：漏传时真实宿主抛 TypeError，
+    // 收件数为 0（v0.7.8 评审 P1）。
+    const receipt = await this.ctx.subagents.prompt({ requestId: randomUUID(), childSessionId: member.id,
+      delivery: 'steer', content: [{ type: 'text', text: body }] }, new AbortController().signal)
+    return { ok: true, ...(receipt?.messageId ? { messageId: receipt.messageId } : {}) }
   }
 
   async revise(args) {
-    argsOf(args, ['sessionId', 'name', 'brief'])
+    argsOf(args, ['sessionId', 'name', 'brief', 'boardId'])
     const { root, board } = this.active(args.sessionId)
+    assertRound(board, args.boardId)
     const name = text(args.name, 'name', 32)
     const brief = text(args.brief, 'brief', LIMITS.brief)
     await this.rt.publish(root, board.id, revise(board, 'user', byName(board, name), brief))
@@ -149,16 +168,18 @@ export class SwarmRemote {
   }
 
   async removeMember(args) {
-    argsOf(args, ['sessionId', 'name'])
+    argsOf(args, ['sessionId', 'name', 'boardId'])
     const { root, board } = this.active(args.sessionId)
+    assertRound(board, args.boardId)
     const name = text(args.name, 'name', 32)
     await this.rt.remove(root, board, name)
     return snapshot(this.rt.board(root))
   }
 
   async stop(args) {
-    argsOf(args, ['sessionId'])
+    argsOf(args, ['sessionId', 'boardId'])
     const { root, board } = this.active(args.sessionId)
+    assertRound(board, args.boardId)
     this.rt.close(root, board, { phase: 'stopped', posts: [note('user', [], 'finish', '用户停止了本轮 Whale Pod。')] })
     if (root.status === 'running') root.cancel({ kind: 'user' })
     return snapshot(this.rt.board(root))

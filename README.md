@@ -7,7 +7,7 @@
 使用已配置模型、可以正常对话的 DSH Web profile。将发布包复制到目标机器，在包所在目录执行下列命令，然后重新打开对应的 DSH 会话。插件和浏览器入口均随包提供，安装阶段无需编译。[DSH 插件打包与安装](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/docs/user/develop/basic/publish.zh.md)
 
 ```sh
-dsh plugin --profile web add ./dsh-agy-swarm-0.7.9.tgz
+dsh plugin --profile web add ./dsh-agy-swarm-0.7.10.tgz
 dsh --profile web --dump-config
 dsh --profile web
 ```

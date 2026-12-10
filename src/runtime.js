@@ -95,7 +95,7 @@ export class SwarmRuntime {
     const active = this.board(root)
     if (active?.phase === 'active') {
       // 只有真正还在跑的一轮才拦；停摆的一轮（无子会话在跑、超过静默窗口）让位给新一轮。
-      if (boardIsLive(active, Date.now(), this.quietMs)) {
+      if (boardIsLive(active, Date.now(), this.quietMs, this.busy(root))) {
         throw new Error('A swarm is active. Use /swarm post or continue in this conversation.')
       }
       this.ctx.logger.warn('agy-swarm: replacing idle active board ' + active.id + ' with a new round')
@@ -151,6 +151,8 @@ export class SwarmRuntime {
       delta.update = [...(delta.update ?? []), { id: root.id, cursor: board.posts.at(-1)?.no ?? 0 }]
       await this.publish(root, board.id, delta)
       signal.throwIfAborted()
+      // 投递等待期间用户可能已经停止/换轮：这时不能再往协调者补旧任务提示（v0.7.8 评审 P1）。
+      if (!this.current(root, board.id)) return { board: this.board(root), mode: 'auto' }
       // 自动建队不再 root.followup 一条 user 消息（那会排在用户消息后面「插队」）。
       // 需要的上下文改用系统提示片段下发，见 tools.js 的 coordinator 策略。
       const names = assignment.rules.map(rule => rule.name).join(', ')
@@ -411,6 +413,18 @@ export class SwarmRuntime {
     this.change(root, board.id, retire(board, m))
     this.cancelMember(root, board.id, m)
     await this.deliver(root, board.id)
+  }
+
+  /**
+   * 这一轮还有投递/激活在途（可能正在等宿主的并发名额）。自动建队与 open()
+   * 判断「是否停摆」时必须算上它，否则等待名额的简报会被新一轮顶掉（v0.7.8 评审 P2）。
+   */
+  busy(root) {
+    const board = this.board(root)
+    if (!board) return false
+    const prefix = board.id + '/'
+    for (const key of this.inflight.keys()) if (key.startsWith(prefix)) return true
+    return false
   }
 
   /** Coordinator-visible note for the current round ('' when none). */

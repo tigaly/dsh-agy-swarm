@@ -17,7 +17,7 @@ function fixture(t, options = {}) {
   const root = { id: 'root', session, status: 'idle', model: { current: () => ({ provider: 'test', model: 'base' }) },
     steer() {}, followup() {}, cancel: reason => cancels.push(reason) }
   const child = { id: 'child', session: { header: { id: 'child', origin: 'subagent', parentSession: 'root' } } }
-  const cancels = [], prompts = [], edits = [], starts = []
+  const cancels = [], prompts = [], signals = [], edits = [], starts = []
   let seq = 0
   let state = projection.init(session.header, 0)
   state = projection.apply(state, { seq: seq++, type: 'subagent/model-selection-policy', data: {
@@ -44,7 +44,7 @@ function fixture(t, options = {}) {
       async startActivation(spec) { starts.push(spec); return { childId: spec.childId,
         result: Promise.resolve({ stopReason: 'completed' }), dispose: async () => {} } },
       async sendMessage() { return 'accepted' },
-      async prompt(request) { prompts.push(request); return { ok: true } },
+      async prompt(request, signal) { prompts.push(request); signals.push(signal); return { messageId: 'm-1' } },
       interrupt() {},
     },
   }
@@ -55,7 +55,7 @@ function fixture(t, options = {}) {
   const rt = new SwarmRuntime(ctx, { stateOf: () => state }, currentConfig.quietMs, write)
   const remote = new SwarmRemote(ctx, rt, () => currentConfig, next => { currentConfig = next; rt.quietMs = next.quietMs })
   t.after(() => rt.dispose())
-  return { remote, rt, root, edits, prompts, starts, cancels, getConfig: () => currentConfig }
+  return { remote, rt, root, edits, prompts, signals, starts, cancels, getConfig: () => currentConfig }
 }
 
 test('Service wrapper binds the frozen typertRemote in its constructor and delegates every endpoint', async () => {
@@ -159,7 +159,8 @@ test('post, tell, revise, removeMember and stop operate on the authenticated act
   const posted = await f.remote.post({ sessionId: 'root', text: '@alpha please check the tests' })
   assert.deepEqual(posted.board.posts.at(-1).to, ['alpha'])
   const told = await f.remote.tell({ sessionId: 'root', name: 'alpha', text: 'direct detail' })
-  assert.deepEqual(told, { ok: true })
+  assert.equal(told.ok, true)
+  assert.equal(told.messageId, 'm-1')
   // 给协调者的「定向消息」没有私有通道：落成板上的定向帖（发起者是 user），由投递链异步交给它
   const toLead = await f.remote.tell({ sessionId: 'root', name: 'coordinator', text: 'please review the ranking first' })
   const leadPost = toLead.board.posts.at(-1)
@@ -189,4 +190,54 @@ test('saveConfig reports an unavailable editor or plugin entry without changing 
   const noEntry = fixture(t, { entry: null, config: autoConfig() })
   await assert.rejects(noEntry.remote.saveConfig({ config: autoConfig() }), /cannot be saved/)
   assert.equal(noEntry.edits.length, 0)
+})
+
+// v0.7.8 评审 P1：宿主 prompt(request, signal) 的第二参数是 AbortSignal，漏传会在真机抛 TypeError。
+test('direct messages pass an AbortSignal and return the host message id', async t => {
+  const f = fixture(t, { config: autoConfig() })
+  const started = await f.remote.start({ sessionId: 'root', objective: 'Fix API' })
+  const alpha = started.board.members.find(member => member.name === 'alpha')
+  const told = await f.remote.tell({ sessionId: 'root', name: 'alpha', text: 'please re-run the failing case' })
+  assert.equal(f.signals.length, 1)
+  assert.ok(f.signals[0] instanceof AbortSignal, '必须把 AbortSignal 作为第二个参数传给宿主 prompt')
+  assert.equal(f.signals[0].aborted, false)
+  assert.equal(told.ok, true)
+  assert.equal(told.messageId, 'm-1')
+  assert.equal(f.prompts[0].childSessionId, alpha.id)
+})
+
+// v0.7.8 评审 P1：旧面板的写操作不能作用到新一轮。
+test('a stale panel cannot stop or mutate a newer round', async t => {
+  const f = fixture(t, { config: autoConfig() })
+  const first = await f.remote.start({ sessionId: 'root', objective: 'Fix API' })
+  const stale = first.board.id
+  await f.remote.stop({ sessionId: 'root', boardId: stale })
+  const second = await f.remote.start({ sessionId: 'root', objective: 'Fix API again' })
+  assert.notEqual(second.board.id, stale)
+  for (const call of [
+    () => f.remote.stop({ sessionId: 'root', boardId: stale }),
+    () => f.remote.revise({ sessionId: 'root', name: 'alpha', brief: 'new brief', boardId: stale }),
+    () => f.remote.removeMember({ sessionId: 'root', name: 'alpha', boardId: stale }),
+    () => f.remote.post({ sessionId: 'root', text: 'late note', boardId: stale }),
+    () => f.remote.tell({ sessionId: 'root', name: 'alpha', text: 'late note', boardId: stale }),
+  ]) await assert.rejects(call, /out of date/)
+  assert.equal(f.rt.board(f.root).phase, 'active', '新一轮不能被旧面板停掉')
+  // 同一轮次带上当前 boardId 仍然可用
+  const ok = await f.remote.stop({ sessionId: 'root', boardId: second.board.id })
+  assert.equal(ok.board.phase, 'stopped')
+})
+
+// v0.7.8 评审 P2：并发发帖时回执要按本帖编号取帖，而不是「最后一帖」。
+test('post returns its own new post number', async t => {
+  const f = fixture(t, { config: autoConfig() })
+  const started = await f.remote.start({ sessionId: 'root', objective: 'Fix API' })
+  const before = started.board.posts.length
+  const first = await f.remote.post({ sessionId: 'root', text: '@alpha left one' })
+  const second = await f.remote.post({ sessionId: 'root', text: '@alpha right two' })
+  assert.equal(first.post, before + 1)
+  assert.equal(second.post, before + 2)
+  const byNo = no => f.rt.board(f.root).posts.find(post => post.no === no)
+  assert.equal(byNo(first.post).text, '@alpha left one')
+  assert.equal(byNo(second.post).text, '@alpha right two')
+  assert.deepEqual(byNo(first.post).to, ['alpha'])
 })

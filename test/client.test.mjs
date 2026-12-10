@@ -1116,3 +1116,28 @@ test('the overview only shows the objective when it adds information beyond the 
   assert.equal(pure.objectiveTailOf('', '只有目标'), '只有目标')
   assert.equal(pure.objectiveTailOf('只有标题', ''), '')
 })
+
+// v0.7.8 评审 P2：报告重交后，旧评审不能继续算「已通过」。
+test('a review only counts for the report it reviewed', () => {
+  const worker = { id: 'w1', name: 'tester', role: 'worker', brief: 'Test packages', state: 'waiting',
+    started: true, cursor: 0, report: 6, verdict: 'pending', reviewer: 'verifier' }
+  const posts = [
+    { no: 1, at: '2026-12-10T00:00:00Z', from: 'coordinator', to: ['tester'], kind: 'brief', text: 'Test packages' },
+    { no: 4, at: '2026-12-10T00:01:00Z', from: 'tester', to: ['verifier'], kind: 'report', text: 'first delivery' },
+    { no: 5, at: '2026-12-10T00:02:00Z', from: 'verifier', to: ['coordinator'], kind: 'review', text: '@tester #4 [pass] ok' },
+    { no: 6, at: '2026-12-10T00:03:00Z', from: 'tester', to: ['verifier'], kind: 'report', text: 'second delivery' },
+  ]
+  const stale = pure.worklineFor(worker, posts)
+  assert.equal(stale.passed, false, '评审针对 #4，新报告 #6 不能沿用「已通过」')
+  assert.equal(stale.done, 2, '只算简报 + 最新报告')
+  // 新报告的新评审才算数
+  const fresh = pure.worklineFor(worker, [...posts,
+    { no: 7, at: '2026-12-10T00:04:00Z', from: 'verifier', to: ['coordinator'], kind: 'review', text: '@tester #6 [pass] ok' }])
+  assert.equal(fresh.done, 4)
+  assert.equal(fresh.passed, true)
+  // 返工评审（发给执行者）对当前报告有效，但不算通过
+  const changes = pure.worklineFor(worker, [...posts,
+    { no: 7, at: '2026-12-10T00:04:00Z', from: 'verifier', to: ['tester'], kind: 'review', text: '@tester #6 [changes] fix it' }])
+  assert.equal(changes.done, 3)
+  assert.equal(changes.passed, false)
+})

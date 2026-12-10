@@ -3,7 +3,7 @@
 > 关系图节点自 0.5.2 起为圆形；本文件 0.5.2 之前的条目只记录当时的实现，不代表现状。
 
 - 0.7.9：头像出处与致谢口径修正（纯文档/注释，无运行时行为变化）。
-  - `README.md` 头像段落改为致谢 `chen-006/meow-ai-arena` 与项目作者、说明用它的 11 张立绘作为界面角色头像；删除「用户转述的私下授权」与另一仓库（DeepSeek-chan）的提及。
+  - `README.md` 头像段落改为致谢 `chen-006/meow-ai-arena` 与项目作者、说明用它的 11 张立绘作为界面角色头像；不再保留旧版对素材许可的推断式表述，也不再提及与本插件无关的另一个仓库。
   - 明确边界：上游该目录的 `NOTICE.md` 声明这些往期形象**不适用**其仓库级 MIT（大部分形象来自 B 站 ZipZipPipe），本插件只作界面内头像展示、不另行授权；新增随包分发 `assets/avatars/NOTICE.md`（上游中英文原文 + 派生说明）。
   - `docs/avatars-zh.md` 第二节由「用户授权」重写为「来源与使用边界」；`docs/HANDOFF.zh.md` 第 6 条与 C1/C9 同步。
   - 清掉随包发布的残留授权断言：`lib/avatar.js` / `lib/client.js` 头部注释、`CHANGELOG.md` 0.5.0 条目、`tools/preview/avatar-sheet.mjs` 标题。

@@ -180,7 +180,8 @@ test('内联位图是真 256×256 WebP，单张 ≤25KB、合计 ≤300KB', () =
 
 test('assets/avatars 与内联位图逐字节一致，且没有多余素材', async () => {
   const files = (await readdir(ASSET_DIR)).sort();
-  assert.deepEqual(files, AVATAR_VARIANTS.map((variant) => `${variant.key}.webp`).sort(), 'assets 里只能有正在使用的 11 张图');
+  const expectedFiles = ['NOTICE.md', ...AVATAR_VARIANTS.map((variant) => `${variant.key}.webp`)].sort();
+  assert.deepEqual(files, expectedFiles, 'assets 里只能有正在使用的 11 张图和随包 NOTICE.md');
   for (const variant of AVATAR_VARIANTS) {
     const onDisk = await readFile(new URL(`${variant.key}.webp`, ASSET_DIR));
     const inline = Buffer.from(AVATAR_BITMAPS[variant.key], 'base64');

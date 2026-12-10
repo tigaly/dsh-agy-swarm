@@ -215,7 +215,7 @@ for a in atts:
 3. **紧凑布局的 0.5px / 空盒重叠仍待处理。** 现有几何断言含 0.5px 容差，紧凑节点的外接空盒/边缘仍可能出现观感重叠；“数值测试通过”不能关闭这个视觉项。修时同时检查节点圆、foreignObject、标签与相邻节点，不只放宽 tolerance。
 4. **恢复可能重投同帖号。** 对端接受与 cursor 提交之间存在崩溃窗口；按帖号去重并核查实际文件副作用。
 5. **关键词不是语义理解。** 多规则会并集派队，无排除词/优先级/命中即停；无命中时还要等协调者实际分派。
-6. **头像权利链需保管。** 当前记录是用户转述的私下授权，仓库没有独立授权文件；公开再分发前应确认授权证据。
+6. **旧头像不适用上游仓库级 MIT。** 当前 11 张 WebP 源自 `ctf/renderer/assets/avatars/`，上游该目录 NOTICE 明确将旧头像排除在 MIT 之外。必须保留 `docs/avatars-zh.md` 与随包 `assets/avatars/NOTICE.md` 的真实出处和使用限制，不得把顶层 `art/` 新形象的 MIT 许可套用到旧头像。
 7. **清理尚未执行。** 废弃文档、旧 dist、`.artifacts/`、worktree 与 `N:` 临时产物必须等只读清单和用户确认后按项处理，本轮未删除任何文件。完整旧盘点在 `.artifacts/docs-inventory.md`；它自身是被忽略的待归档证据，且其中“lockfile 仍引用 0.3.1/0.6.3”的版本事实已过时，以第 1 节的实时复核为准。
 
 ### 8.1 待用户逐项判断的清理清单（2026-12-10 刷新）
@@ -224,7 +224,7 @@ for a in atts:
 
 | 编号 | 对象 | 建议与用户需要决定的事 |
 | --- | --- | --- |
-| C1 | 历史文档：`docs/team-config-audit-zh.md`、`whale-pod-ui-zh.md`、`ui-parity-zh.md`，以及 `preview.md` 的旧实测段 | **归档而非直接删。** 选择留原位加历史横幅，或移到 `docs/history/` 并修链接；`avatars-zh.md` 的授权链和 `preview.md` 的现行操作说明必须保留。 |
+| C1 | 历史文档：`docs/team-config-audit-zh.md`、`whale-pod-ui-zh.md`、`ui-parity-zh.md`，以及 `preview.md` 的旧实测段 | **归档而非直接删。** 选择留原位加历史横幅，或移到 `docs/history/` 并修链接；`avatars-zh.md` 的来源与使用边界和 `preview.md` 的现行操作说明必须保留。 |
 | C2 | `.artifacts/r4`、`r41`、`r50`、`r52`–`r58`、`r60`–`r73`：24 个旧截图目录、约 42 个文件 | 可优先批准删除，先保留仍需的回归对照；不要顺带删当前 `.artifacts/preview/`、debugger 三份日志和 `docs-inventory.md`。 |
 | C3 | 8 个 clean 且 HEAD 已入 master 的 D 盘 worktree：`wt-art`、`wt-art2`、`wt-polish`、`wt-team`、`wt-ui2`、`wt-ui5`、`wt-ux`、`wt-verify` | 确认无会话占用后用 `git worktree` 流程移除；已合并的本地分支是否另删是独立决定。 |
 | C4 | 4 个 dirty worktree：`wt-audit`（4 路径）、`wt-preview`（6）、`wt-team2`（5）、`wt-ui`（2） | **当前不删。** 先导出补丁并逐项评审未提交差异，再由用户决定合并、归档或放弃；分支已合并不代表未提交内容无价值。 |
@@ -232,7 +232,7 @@ for a in atts:
 | C6 | 可再生浏览器/视觉临时产物：`agy-swarm-edge`（约 448 MiB）、`edge-agy-*`（约 193 MiB）、13 个随机 `swarm-preview-*`（约 87 MiB）、`agy-visual`（约 36 MiB）及旧 DOM/log/PNG | 删除当刻先查 Edge/CDP 进程，按明确路径分批处理；**`N:\pi-tmp\swarm-preview-deps`（约 5 MiB）是预览依赖自动探测来源，保留。** |
 | C7 | 16 个旧 tgz：根目录 0.1.0；N 盘 0.2.0/0.2.1；dist 的 0.3.1、0.4.1/0.4.2、0.5.0–0.5.7、0.6.0/0.6.1 | 先确认 GitHub/Confluence 是否有 durable archive、核对文件名/hash 及所有 profile 引用，再删本地副本。保留当前 0.6.4、外部附件核对前的 0.6.3，以及用户真机验收前的 0.6.2 回滚包。 |
 | C8 | 验证证据与备份：`N:\verify-probes`、关键 PNG/JSON/diff/patch、`.artifacts/docs-inventory.md`、`agy-swarm-backup`、choice-ui 备份、`installed-pre-020`、`agy-upstream-040` | 先选 durable 归档位置和回滚保留窗口，再清理本地过程副本；不能把“Git 有源码历史”当成 tgz/截图已有归档。 |
-| C9 | `N:\art-ref`、`N:\art2` 头像源素材与授权相关材料 | 由维护者选择**私有合规归档**；不作为普通垃圾，也不直接放进公开附件。公开再分发前仍需确认授权证据。 |
+| C9 | `N:\art-ref`、`N:\art2` 头像源素材与来源记录 | 由维护者选择**合规归档**；不作为普通垃圾，也不直接放进公开附件。公开再分发前仍需核对上游 NOTICE 与各原作者要求。 |
 | C10 | 临时 probe / ASAR / test 脚本和 merge-check 输出 | 若仍是唯一复现入口，先收编到正式工具或归档；确认已由正式工具与文档取代后才删除。 |
 
 清理范围只覆盖已点名且明确关联本项目的条目；其他项目、npm/pnpm 缓存、认证目录和系统目录均未获审计或删除授权。

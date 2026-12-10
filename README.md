@@ -7,7 +7,7 @@
 使用已配置模型、可以正常对话的 DSH Web profile。将发布包复制到目标机器，在包所在目录执行下列命令，然后重新打开对应的 DSH 会话。插件和浏览器入口均随包提供，安装阶段无需编译。[DSH 插件打包与安装](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/docs/user/develop/basic/publish.zh.md)
 
 ```sh
-dsh plugin --profile web add ./dsh-agy-swarm-0.7.8.tgz
+dsh plugin --profile web add ./dsh-agy-swarm-0.7.9.tgz
 dsh --profile web --dump-config
 dsh --profile web
 ```
@@ -103,7 +103,7 @@ Web 端为 RC 注册子代理列表底部插槽，为 Alpha 注册会话面板�
 
 当前头像由 `lib/avatar.js` 生成自包含 SVG：正常路径使用 11 张 256×256 内联 WebP（DeepSeek 固定为协调者，其余 10 个角色按成员名经 FNV-1a 稳定分配），没有运行时网络请求；位图缺失或显式 `fallback` 时退回矢量 chibi。退出成员使用灰度和虚线。`assets/avatars/` 与内联 base64 由测试逐字节核对，修改 `lib/avatar.js` 后必须运行 `node tools/sync-avatar.mjs --write` 同步到 `lib/client.js`。
 
-位图素材来自 [chen-006/meow-ai-arena](https://github.com/chen-006/meow-ai-arena) 的 `ctf/renderer/assets/avatars/`。这些图片不在该仓库 MIT 许可范围内；本仓库记录的是用户转述的私下授权，并未附带可独立核验的授权文件，因此素材不随插件代码再次许可。再分发、替换或新增第三方素材前应重新确认权利链，并更新 [头像素材与授权记录](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/avatars-zh.md)。[YJackie-Li/DeepSeek-chan](https://github.com/YJackie-Li/DeepSeek-chan) 的模型与立绘未内嵌到当前插件。
+感谢 [chen-006/meow-ai-arena](https://github.com/chen-006/meow-ai-arena) 及项目作者分享的角色立绘，本项目使用其中 `ctf/renderer/assets/avatars/` 的 11 张立绘作为界面角色头像。按该目录 [上游 NOTICE](https://github.com/chen-006/meow-ai-arena/blob/main/ctf/renderer/assets/avatars/NOTICE.md) 的说明，这些往期形象不在该仓库的 MIT 许可范围内，这里仅用于插件界面内的头像展示、不随插件代码再许可；出处、限制与致谢随包附在 [`assets/avatars/NOTICE.md`](assets/avatars/NOTICE.md)，素材处理与头像分配详见 [头像素材说明](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/avatars-zh.md)。
 
 对照图用 `node tools/preview/avatar-sheet.mjs` 生成。头像只是展示资源，不参与模型路由或成员身份鉴权。
 
@@ -178,7 +178,7 @@ Web 端为 RC 注册子代理列表底部插槽，为 Alpha 注册会话面板�
 
 ## 0.5.0 变更
 
-- **头像换成真实角色立绘**：采用 `chen-006/meow-ai-arena` 的 11 张模型拟人化头像（DeepSeek / Kimi / GLM / Opus / Sonnet / Sol / Astra / Fable / MiMo / 千问 / 豆包），经作者授权，压缩为 256px WebP（全套 160KB）内联进插件；协调者固定 DeepSeek，其余按名字哈希稳定分配，退出成员自动灰度。详见 `docs/avatars-zh.md`。
+- **头像换成真实角色立绘**：采用 `chen-006/meow-ai-arena` 的 11 张模型拟人化头像（DeepSeek / Kimi / GLM / Opus / Sonnet / Sol / Astra / Fable / MiMo / 千问 / 豆包），压缩为 256px WebP（全套 160KB）内联进插件；协调者固定 DeepSeek，其余按名字哈希稳定分配，退出成员自动灰度。详见 `docs/avatars-zh.md`。
 - 节点头像保持圆形且**严格不越界**：独立探针在 `ry=26..500 × 1..9 人` 共 5 万+ 圆上按 720 点采样，最大越界 0.000px、两两重叠 0 对；单人占短边 0.699，双人并排 0.516（当时节点形状的几何上限）。
 
 ## 0.4.2 变更

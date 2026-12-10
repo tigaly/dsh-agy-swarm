@@ -138,7 +138,7 @@ function buildHtml() {
   .swatch { display: inline-flex; align-items: center; gap: 5px; }
 </style></head>
 <body>
-  <h1>鲸群头像对照表 · chen-006/meow-ai-arena 授权素材</h1>
+  <h1>鲸群头像对照表 · chen-006/meow-ai-arena 角色立绘（出处与限制见 NOTICE）</h1>
   <p class="hint">每行一个角色；中间是 24 / 32 / 48 / 64 / 96px 五档实际尺寸、圆形节点内缩 70% 裁切与退出态（灰度 + 虚线）。上面深色、下面浅色；头像按应用内的圆角裁切显示。</p>
   <div class="bgwrap">${table('dark')}</div>
   ${table('light')}

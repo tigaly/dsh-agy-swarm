@@ -1,8 +1,8 @@
-# 鲸群头像：授权角色立绘（内联 WebP）
+# 鲸群头像：角色立绘来源与处理（内联 WebP）
 
-本文记录 `lib/avatar.js` 这套头像的素材来源、授权依据、处理流水线与体积约束。
+本文记录 `lib/avatar.js` 这套头像的素材来源、使用边界、处理流水线与体积约束。
 目标是解决用户反馈「icon 头像太丑了」：之前那版是手绘矢量 chibi，虽然自包含但一眼就是「自己画的」；
-现在换成两个授权仓库里的真实角色立绘。
+现在使用 [chen-006/meow-ai-arena](https://github.com/chen-006/meow-ai-arena) 的角色立绘。
 
 ## 一、结论先看
 
@@ -10,35 +10,33 @@
 |---|---|
 | 变体数 | 11（1 个协调者 + 10 个成员） |
 | 素材来源 | `chen-006/meow-ai-arena` → `ctf/renderer/assets/avatars/*.png`（11 张全部使用） |
-| 授权 | 作者已授权本插件使用，用户在会话中书面确认（见第二节原文） |
+| 使用边界 | 上游该目录的 NOTICE 明确旧头像不适用 MIT；保留出处和限制，详见第二节 |
 | 落盘 | `assets/avatars/<key>.webp`，256×256 WebP q80，合计 **152,908 字节**（约 149KB） |
 | 单张 | 7,802 – 17,650 字节（都 ≤ 25KB） |
 | 内联 | `lib/avatar.js` 里的 base64 表，共 203,896 字符（约 199KB） |
 | 运行期 | 零网络请求、零文件读取、零依赖：`avatarSvg()` 返回的 SVG 自包含 |
 
-## 二、素材来源与授权
+## 二、来源与使用边界
 
-### 2.1 用户授权（唯一授权依据）
+### 2.1 上游出处与 NOTICE 原文
 
-用户在本轮反馈里的原话：
+感谢 [chen-006/meow-ai-arena](https://github.com/chen-006/meow-ai-arena) 及项目作者分享角色立绘。本插件使用的 11 张源图全部来自上游 `ctf/renderer/assets/avatars/`，压缩为 WebP 后作为界面角色头像；角色与源文件对应关系见下表。
 
-> icon 头像直接从这两个 https://github.com/chen-006/meow-ai-arena 和
-> https://github.com/YJackie-Li/DeepSeek-chan 仓库里拿，我和作者私下要到授权了，你放心用吧
+上游 [ctf/renderer/assets/avatars/NOTICE.md](https://github.com/chen-006/meow-ai-arena/blob/main/ctf/renderer/assets/avatars/NOTICE.md) 的中文原文如下（2026-12-10 回读）：
 
-即：用户已与作者私下取得授权，并明确要求直接使用这两个仓库里的图。
-本插件据此内嵌素材；`meow-ai-arena` 自带的 `NOTICE.md`（原文见下）要求「在别处使用请先征得原作者同意」，
-这条要求已由用户的授权说明满足。
-
-素材出处（`ctf/renderer/assets/avatars/NOTICE.md` 原文节选）：
-
-> - Opus、DeepSeek、Kimi、GLM、千问、Gemini、Grok 的形象来自 B 站博主 ZipZipPipe。
->   其中 DeepSeek 的鲸鱼娘是基于上善无形原创角色的二创。
+> # 头像出处（这些图片不适用 MIT）
+>
+> 这个目录里的头像是往期视频里用的角色形象，随渲染器原样附带，只为了能渲出和当时一样的画面。
+>
+> - Opus、DeepSeek、Kimi、GLM、千问、Gemini、Grok 的形象来自 B 站博主 [ZipZipPipe](https://space.bilibili.com/4168597)。其中 DeepSeek 的鲸鱼娘是基于上善无形原创角色的二创（[原作来源](https://b23.tv/3dNz55h)）。
 > - 豆包用的是官方公开的形象。
 > - 其余由节目组制作；其中 Astra 的形象设计来自 B 站 小叶子XIYZ。
-> - **这些图片不在本仓库的 MIT 许可范围内。**……要在别处使用，请先征得原作者同意。
+>
+> **这些图片不在本仓库的 MIT 许可范围内。** ZipZipPipe 不同意他的形象出现在带商业推广的视频里；要在别处使用，请先征得原作者同意。渲染器的代码仍然是 MIT。
+>
+> 从第 10 集起节目换了一套新形象，那一套在仓库顶层的 [art/](https://github.com/chen-006/meow-ai-arena/tree/main/art)，是 MIT 的，可以放心用。想换头像：把同名的 png 放进这个目录即可。
 
-本插件使用的 11 张图**全部**来自该目录，作者：ZipZipPipe / 上善无形（DeepSeek 鲸鱼娘原作）/ 小叶子XIYZ（Astra）/
-豆包官方 / 节目组其余角色。渲染器代码是 MIT，头像本身按「作者授权使用」处理，不随插件再许可。
+上述限制适用于本插件使用的旧头像。上游顶层 `art/` 新形象的 MIT 许可不能反向覆盖旧目录，本插件也不对这 11 张头像另行授予 MIT 许可。再分发时必须保留真实出处与使用限制，并遵守上游 NOTICE 中各原作者的要求；随包副本见 [assets/avatars/NOTICE.md](../assets/avatars/NOTICE.md)。
 
 ### 2.2 角色清单
 
@@ -57,20 +55,6 @@
 | 10 | `doubao` | 豆包 | `豆包.png` | 7,802 | 紫 |
 
 「兜底调色板」只在位图缺失时用（见第六节），按角色主色相近似分配，不影响正常显示。
-
-### 2.3 为什么没有用 `DeepSeek-chan` 的图
-
-第二个仓库也按用户授权评估过，结论是**它的交付物不适合当图标**：
-
-- 仓库本体是 Live2D 模型包：`大肥鱼.moc3`（16MB）、5 张 4096×4096 贴图（1–18MB）、`motion3`/`exp3` 动作表情。
-- 唯一的平面图是 `大肥鱼.png`（852×852，682KB），是**立绘**而非头像：半身、透明底、头身比例按插画走。
-- 实测把它按 24 / 32 / 48 / 64px 取景比对（见 `docs` 里的记录）：小尺寸下五官糊成一片，且风格（精细赛璐璐立绘）
-  与 meow 那套 chibi 头像并排时明显不是一套，`qwen`/`doubao` 之外再混一个精细立绘会让整排头像看起来很乱。
-- 更关键的是，`大肥鱼.png` 的角色就是 DeepSeek 鲸鱼娘，与 `DeepSeek.png` 同一个人，做成第 12 个变体只会让
-  「两个蓝发鲸鱼娘」同时出现在成员列表里，制造歧义。
-
-所以最终只用 meow 那 11 张（正好 1 协调者 + 10 成员），`DeepSeek-chan` 仅作为参考与备选未落盘。
-如果以后想要「精细立绘版协调者」，把它裁成头像后放进 `assets/avatars/` 并加一条变体即可。
 
 ## 三、处理流水线（可复现）
 

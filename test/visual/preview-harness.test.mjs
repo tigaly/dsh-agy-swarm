@@ -576,8 +576,12 @@ test('real Edge circular node avatars are non-overlapping and inside the node', 
           for (const child of fit?.children ?? []) {
             assert.ok(child.scroll <= child.client + 1, `label child clipped: ${child.className} scroll=${child.scroll} client=${child.client}`);
           }
-          // 标题与进度文字必须离开节点边线（约 4px 视觉间距）。
-          assert.ok(node.titleTop !== null && node.titleTop >= node.hex.bottom + 4, `title text touches the node edge: ${JSON.stringify({ titleTop: node.titleTop, hex: node.hex })}`);
+          // 名称必须紧跟在头像下方（>= 4px 间距、且不再隔着头像外那半个节点的空白）。
+          // 节点圆本身无描边，视觉边界就是头像本身，所以和头像底边比，不和外接盒比。
+          assert.ok(node.titleTop !== null && node.block && node.titleTop >= node.block.bottom + 4,
+            `title text overlaps the avatar: ${JSON.stringify({ titleTop: node.titleTop, block: node.block })}`);
+          assert.ok(node.titleTop !== null && node.block && node.titleTop - node.block.bottom <= 24,
+            `avatar and name are too far apart (${Math.round(node.titleTop - node.block.bottom)}px): ${JSON.stringify({ titleTop: node.titleTop, block: node.block })}`);
           assert.ok(node.circles.length >= 1 && node.circles[0].width >= 55, `avatar rendered only ${node.circles[0]?.width}px wide in a ${node.hex.width}px node`);
         }
       },

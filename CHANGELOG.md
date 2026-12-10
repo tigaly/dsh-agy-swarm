@@ -2,6 +2,15 @@
 
 > 关系图节点自 0.5.2 起为圆形；本文件 0.5.2 之前的条目只记录当时的实现，不代表现状。
 
+- 0.7.11：模型准入、会话直达入口与可复现交付链（F1 + F2 + R7 + R8 + R9 同树交付）。
+  - F1 模型黑名单：新增 `blockedModels: string[]`（最多 64 条），一行一条 `provider/model`；按第一个 `/` 分隔并 trim 两段，model 内可继续含 `/`，大小写敏感精确匹配，不支持 provider-only 或通配。规则保存在归一化阶段拒绝命中项；手动/自动建队、首次/恢复激活、已启动成员续投递、Web `tell`、`/swarm tell`、插件换模和冷恢复选模均检查有效路由（含继承协调者路由），投影与 live 路由任一命中即拒，不静默替换模型。异步模型校验后按最新配置复检，公开投递在 flush 后使用同一份 fresh 成员快照，关闭校验期间改配置与新旧快照混用的 TOCTOU 绕过。
+  - F1 运行边界：`running` 的公开当前回合不 retroactively 打断，不投递、不推进 cursor、不发新帖，下一次投递/激活才拦；新的 `tell` 私信无论 waiting/running 都先过策略。原生 `model/selection` 写入仅记录偏好、本身不拦，不宣称覆盖宿主原生所有即时切模路径。
+  - F1 每轮人数上限：新增 `maxWorkersPerRound`（整数 1–32，默认 8），统计未移除 worker 与本批新增 worker；超限整批拒绝且不会先启动半支队伍。设置页提供黑名单与上限输入、校验及 Host 错误提示。
+  - F2 会话直达：工作区侧边栏的会话行图标和会话菜单均可直接打开「鲸群概览」或「鲸群讨论板」；新增 `#whale-pod/<tab>/<sessionId>` fragment 深链，支持 `overview/messages/members/graph` 及 `board/discussion` 别名。每个会话用 `localStorage` 的 `agy-swarm:tab:<sessionId>` 恢复上次页签，坏值回退概览；未改投影协议或 Remote 端点。
+  - R7 可复现检查：提交 npm `package-lock.json`；测试 loader 优先使用锁定的本地 devDependencies，并支持显式 RC/Alpha runtime 入口，移除个人临时路径依赖。新增 `npm run release:check` 通道身份检查与 RC/Alpha 矩阵，未提供 runtime 的通道明确 `SKIP`，不伪装通过；干净验收使用含 `.git` 的 clone/worktree。真实 Edge 的「回到最新」统一等待滚动稳定且确实到底，取代固定 sleep。
+  - R8 组队预演：`tools/simulate-team.mjs` 改为只读 CLI，支持 JSON/YAML 配置、默认 desktop profile、`--text`、`--json`、`--out`、`--dsh-home` 与协调者路由覆盖；复用生产匹配和 plan，零 Host/模型调用，稳定输出不含 UUID/时间戳。超限保留完整名单并标记 `overLimit` / `limit.overflowWorkers`，未命中正常输出 followup；worker 与协调者黑名单都复用生产校验，root 命中时与真实建队一致拒绝。
+  - R9 PR 验收单：新增 `tools/acceptance.mjs`、`test/acceptance.test.mjs` 与 `docs/ACCEPTANCE.zh.md`。从一轮 board JSON 或 `{ "board": ... }` 导出稳定 Markdown，包含目标、轮次时间、成员路由、逐成员报告、命令结果、指定 verifier 的返工/最终 pass、风险与数据缺口；支持 `--demo`、`--print-schema` 和 `--out`，不连接 Host 或重跑证据命令。
+  - 集成验证：2026-12-10 最终工作树 `npm test` 为 **192 tests / 178 pass / 0 fail / 14 skipped**；`SWARM_PREVIEW_BROWSER_TEST=1 npm test` 为 **192 tests / 192 pass / 0 fail / 0 skipped**。RC 包通道已实测，Alpha 未实测，不声称 RC/Alpha 真宿主矩阵已全部执行。
 - 0.7.10：按 0.7.8 外部评审修掉 3 个 P1 与 3 个 P2（清单见 `docs/REVIEW-ACTIONS.md`）。
   - P1 定向消息：宿主 `subagents.prompt(request, signal)` 的第二个参数是 `AbortSignal`，原先漏传，真实宿主抛 `TypeError`、收件数 0。现在传入一次性 controller 的信号，并把宿主返回的 `messageId` 透出。
   - P1 跨轮次停止：`post`/`tell`/`revise`/`removeMember`/`stop` 增加可选 `boardId`（客户端自动带上当前面板显示的轮次），与当前轮不一致直接拒绝——旧面板再也停不掉新一轮。

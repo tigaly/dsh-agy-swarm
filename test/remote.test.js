@@ -52,7 +52,7 @@ function fixture(t, options = {}) {
     state = projection.apply(state, { seq: seq++, type, ignorable: true, data: structuredClone(data) })
   }
   let currentConfig = normalizeConfig(options.config)
-  const rt = new SwarmRuntime(ctx, { stateOf: () => state }, currentConfig.quietMs, write)
+  const rt = new SwarmRuntime(ctx, { stateOf: () => state }, currentConfig.quietMs, write, () => currentConfig)
   const remote = new SwarmRemote(ctx, rt, () => currentConfig, next => { currentConfig = next; rt.quietMs = next.quietMs })
   t.after(() => rt.dispose())
   return { remote, rt, root, edits, prompts, signals, starts, cancels, getConfig: () => currentConfig }
@@ -79,11 +79,15 @@ test('options, models and modelInfo expose real catalogs with validated argument
   assert.equal(options.taskTypes.length, 8)
   assert.equal(options.roles.length, 10)
   assert.equal(options.teamTemplates.length, 6)
+  assert.deepEqual(options.blockedModels, [])
+  assert.equal(options.maxWorkersPerRound, 8)
   assert.ok(options.roles.every(role => role.alias && role.brief.zh && role.brief.en))
   options.providers[0].name = 'mutated'
   options.roles[0].alias = 'mutated'
+  options.blockedModels.push('mutated/model')
   assert.equal((await f.remote.options({})).providers[0].name, 'Test provider')
   assert.equal((await f.remote.options({})).roles[0].alias, 'developer')
+  assert.deepEqual((await f.remote.options({})).blockedModels, [])
   const models = await f.remote.models({ provider: 'test' })
   assert.deepEqual(models.models.map(model => model.id), ['base', 'fast'])
   assert.deepEqual(await f.remote.models({ provider: 'missing' }), { provider: 'missing', models: [] })
@@ -119,19 +123,28 @@ test('saveConfig uses the plugin entry, preserves existing editor fields and aff
   const initial = f.remote.config({})
   initial.config.rules.push({ name: 'mutating a snapshot must not persist' })
   assert.equal(f.getConfig().rules.length, 0)
-  const saved = await f.remote.saveConfig({ config: autoConfig() })
+  const requested = { ...autoConfig(), blockedModels: [' gateway/moma/kimi-k3.1-pro '], maxWorkersPerRound: 4 }
+  const saved = await f.remote.saveConfig({ config: requested })
   assert.equal(saved.config.quietMs, 60_000)
+  assert.deepEqual(saved.config.blockedModels, ['gateway/moma/kimi-k3.1-pro'])
+  assert.equal(saved.config.maxWorkersPerRound, 4)
   assert.equal(f.rt.quietMs, 60_000)
   assert.equal(f.edits.length, 1)
   assert.equal(f.edits[0].entry, 'plugin-entry')
   assert.equal(f.edits[0].next.legacy, 'preserve-me')
   assert.deepEqual(f.getConfig(), saved.config)
+  assert.deepEqual(f.remote.config({}).config, saved.config)
+  const options = await f.remote.options({})
+  assert.deepEqual(options.blockedModels, ['gateway/moma/kimi-k3.1-pro'])
+  assert.equal(options.maxWorkersPerRound, 4)
   const started = await f.remote.start({ sessionId: 'root', objective: 'Fix API now' })
   assert.equal(started.mode, 'auto')
   assert.equal(started.board.members.some(member => member.name === 'alpha'), true)
   assert.throws(() => f.remote.config({ extra: true }), /Unexpected endpoint argument/)
   await assert.rejects(f.remote.saveConfig({}), /config is required/)
   await assert.rejects(f.remote.saveConfig({ config: { quietMs: -1 } }), /quietMs/)
+  await assert.rejects(f.remote.saveConfig({ config: { ...autoConfig(), blockedModels: ['test/fast'] } }),
+    /Model test\/fast is blocked for this Whale Pod/)
   assert.equal(f.edits.length, 1)
 })
 
@@ -204,6 +217,23 @@ test('direct messages pass an AbortSignal and return the host message id', async
   assert.equal(told.ok, true)
   assert.equal(told.messageId, 'm-1')
   assert.equal(f.prompts[0].childSessionId, alpha.id)
+})
+
+test('Web tell rejects a newly blocked member route without prompting, while allowing the same route before policy changes', async t => {
+  const f = fixture(t, { config: autoConfig() })
+  const started = await f.remote.start({ sessionId: 'root', objective: 'Fix API' })
+  const member = started.board.members.find(item => item.name === 'alpha')
+  const allowed = await f.remote.tell({ sessionId: 'root', name: 'alpha', text: 'allowed detail' })
+  assert.equal(allowed.messageId, 'm-1')
+  assert.equal(f.prompts.length, 1)
+  await f.remote.saveConfig({ config: { ...autoConfig(), rules: [], blockedModels: ['test/fast'] } })
+  await assert.rejects(f.remote.tell({ sessionId: 'root', name: 'alpha', text: 'blocked detail' }), {
+    message: 'Model test/fast is blocked for this Whale Pod. Remove it from blockedModels or pick another model.',
+  })
+  assert.equal(f.prompts.length, 1, 'the blocked call adds no Host prompt')
+  const current = f.rt.board(f.root).members.find(item => item.id === member.id)
+  assert.equal(current.state, 'waiting')
+  assert.equal(current.cursor, member.cursor)
 })
 
 // v0.7.8 评审 P1：旧面板的写操作不能作用到新一轮。

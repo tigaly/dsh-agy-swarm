@@ -23,14 +23,13 @@
 
 | # | 事项 | 说明 |
 | --- | --- | --- |
-| R7 | 可复现的发布检查 | 提交锁文件、干净检出即可跑测试；RC/Alpha 矩阵；滚动断言等动画稳定（当前 3 条「回到最新」用例在真实 Edge 下偶发失败） |
-| R8 | 组队预演 + 每轮人数上限 | 复用 `tools/simulate-team.mjs`，预演零模型调用、与实际建队一致 |
-| R9 | 导出可贴 PR 的验收单 | 按轮导出目标/改动/命令结果/具名验证者/返工项 |
-| F1 | 模型黑名单 | 配置项 + 校验入口（用户新需求） |
-| F2 | 侧边栏直接打开鲸群概览/讨论板 | 导航入口 + 记忆上次页签（用户新需求） |
+| R7 ✅0.7.11 | 可复现的发布检查 | `package-lock.json` + 可移植 `tools/test-loader.mjs` + `tools/release-check.mjs`；含 `.git` 的干净 clone/worktree 可跑测试；RC/Alpha 分通道记录，缺失 runtime 明确 SKIP；「回到最新」共用滚动稳定等待 |
+| R8 ✅0.7.11 | 组队预演 + 每轮人数上限 | `tools/simulate-team.mjs` + `test/simulate.test.mjs` + `docs/simulate.md`；复用生产匹配与 plan，预演零 Host/模型调用、与实际建队一致，超限完整呈现且不裁剪名单；root 黑名单同样拒绝（#106） |
+| R9 ✅0.7.11 | 导出可贴 PR 的验收单 | `tools/acceptance.mjs` + `test/acceptance.test.mjs` + `docs/ACCEPTANCE.zh.md`；按轮导出目标/改动/命令结果/具名验证者/返工项/风险与数据缺口（#81） |
+| F1 ✅0.7.11 | 模型黑名单 | `blockedModels` 精确匹配 + `maxWorkersPerRound`；建队/启动/续投/tell/插件换模/恢复激活拦截，含继承路由、异步策略复检与 fresh 快照；设置页提示（#124） |
+| F2 ✅0.7.11 | 侧边栏直接打开鲸群概览/讨论板 | 会话行与菜单入口 + `#whale-pod/<tab>/<sessionId>` 深链 + `agy-swarm:tab:<sessionId>` 页签记忆；不改投影协议（#123） |
 
 ## 四、排期
 
 1. 0.7.10：R1–R6 已全部落地（P1 三连 + P2 三连）。
-3. 0.7.12：F1 + F2（小而独立，先交付用户可见价值）。
-4. 之后：R7 → R8 → R9，按需合并进补丁版。
+2. 0.7.11：F1 + F2 + R7 + R8 + R9 在同一工作树交付，五项均已独立验收通过，并完成含真实 Edge 的统一集成验证；未发布未经整体验证的 0.7.11/0.7.12 中间拆分版。

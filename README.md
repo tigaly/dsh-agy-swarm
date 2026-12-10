@@ -7,7 +7,7 @@
 使用已配置模型、可以正常对话的 DSH Web profile。将发布包复制到目标机器，在包所在目录执行下列命令，然后重新打开对应的 DSH 会话。插件和浏览器入口均随包提供，安装阶段无需编译。[DSH 插件打包与安装](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/docs/user/develop/basic/publish.zh.md)
 
 ```sh
-dsh plugin --profile web add ./dsh-agy-swarm-0.7.10.tgz
+dsh plugin --profile web add ./dsh-agy-swarm-0.7.11.tgz
 dsh --profile web --dump-config
 dsh --profile web
 ```
@@ -24,18 +24,33 @@ dsh --profile web
 - **团队与角色**：提供精简协作、前后端协同、前端体验、质量交付、文档调研、维护优化六种模板。成员卡片可通过下拉菜单添加或更换 frontend、backend、tester、reviewer、docs、researcher、security 等角色；重名角色自动使用 `frontend-2`、`reviewer-3` 等确定性别名。切换角色保留已填写的别名和职责，仅给空字段补默认值；需要恢复模板文案时使用明确的「重置为角色默认」。
 - **真实模型目录**：Provider、模型、推理强度均来自 Host `llm` 服务，模型随 Provider 联动，推理强度随所选模型的 capability 更新，并保留「模型默认」。「应用到全部成员」是显式批量操作；成员路由不一致时显示多个值并等待重新选择，不会把首个成员的旧值静默套给全组。Provider 目录失败时仍显示任务、模板、已有规则和高级字段，可局部重试并保存无关修改；已保存但目录不存在的旧路由作为不可用当前值原样保留。
 - **高级自定义**：规则的名称、匹配方式、自定义关键词，以及成员别名、完整职责、通信组、工作目录都收纳在详情区域。模型与推理强度在真正建队前仍由 DSH 校验。
+- **模型黑名单**：`blockedModels` 一行一条 `provider/model`，最多 64 条。整体及斜杠两侧会 trim，按**第一个** `/` 分隔 provider 与 model，model 内可继续含 `/`；大小写敏感、精确相等，不支持 provider-only、前缀或通配符。例如 `gateway/moma/kimi-k3.1-pro` 只匹配 `{ provider: "gateway", model: "moma/kimi-k3.1-pro" }`，不会匹配同名模型的另一个 provider。规则中的 worker 命中时整份配置拒绝保存。已被拉黑的路由在插件所有唤醒/换模落点都会拒绝：首次激活、恢复激活、已启动成员续投递、Web 私信 `tell`、`/swarm tell`、插件换模和冷恢复选模共 7 处；投影与 live 路由任一命中即拒，不做静默替换。异步模型校验结束后会按最新配置复检，公开投递在 flush 后使用同一份最新成员快照判断并激活，避免校验期间改配置或新旧快照混用绕过策略。
+- **每轮人数上限**：`maxWorkersPerRound` 是 1–32 的整数，默认 8，统计本轮未移除的 worker（含等待、暂停和已通过但尚未移除者）加上本批新增 worker；协调者、监控者和 verifier 不计入。超限整批拒绝，在写入队伍或启动任何 worker 前失败，不会先创建半支队伍。
 - **保存与恢复**：保存前执行字段级校验，错误摘要可定位并自动展开对应详情。保存以请求时的快照为准；保存期间继续编辑的内容不会被旧响应覆盖。切换 zh/en 只重新本地化静态目录，不重新加载或覆盖脏草稿。切换设置栏目或关闭再打开时，模块级存储会恢复未保存的配置并显示提示，异步 config/options 响应不会覆盖它。脏草稿重置需要确认，页面卸载前会提示未保存修改；重置或完整成功保存会清除待恢复草稿。
 - **可访问性与窄屏**：任务、模板、角色和路由均可键盘操作，表单错误关联 `aria-invalid` / `aria-describedby`；任务和模板在 ≤680px 改为单列，长英文在 320/375px 下换行。每批最多四名 worker 共用一名独立验证者；未显式指定验证者路由时，验证者继承协调者路由，而不是继承某个 worker 的路由。
 
 ### 旧配置迁移
 
-旧版 `rules[].keywords` 和 `rules[].workers[]` 可直接读取，自动匹配仍只依据关键词和 workers，不依赖 UI 元数据。新版会持久化可选的 `rules[].taskTypes: string[]` 与 `rules[].workers[].role: string`，用于恢复选择状态；旧配置缺少这些字段时，页面按关键词和别名只读推断显示。保存后保留显式选择及自定义关键词，不要求手工迁移。
+旧版 `rules[].keywords` 和 `rules[].workers[]` 可直接读取，自动匹配仍只依据关键词和 workers，不依赖 UI 元数据。新版会持久化可选的 `rules[].taskTypes: string[]` 与 `rules[].workers[].role: string`，用于恢复选择状态；旧配置缺少这些字段时，页面按关键词和别名只读推断显示。缺少 `blockedModels` 时默认空列表，缺少 `maxWorkersPerRound` 时默认 8。保存后保留显式选择及自定义关键词，不要求手工迁移。
+
+公开投递遇到正在 `running` 的当前回合时不会 retroactively 打断成员：不投递、不推进 cursor、不发新帖，等下一次投递/激活时才执行黑名单拦截；无论 waiting 还是 running，新的 `tell` 私信也都先过策略。宿主原生 UI 的 `model/selection` **写入不拦**，它只记录偏好，因此不能宣称「所有切模路径都拦截」；宿主原生对已经运行成员的即时切模不在本插件策略覆盖范围内。但上述 7 处插件唤醒/换模落点都会拒绝被拦路由，不能因为界面已显示某个模型就把它当作已获准入。
 
 匹配是大小写不敏感的字面量子串匹配：`any` 命中任一词，`all` 要求全部词命中；多条规则命中时按顺序合并全部 worker，不支持排除词、正则、优先级或“命中后停止”。`taskTypes` 和 `role` 只恢复设置页选择，不参与运行时匹配。无命中或关闭自动组队时，只先建立协调者与监控者，再由协调者规划分工；“Whale Pod 已启动”本身不代表已经创建 worker。
 
 ## 会话里的鲸群详情
 
 在会话上方的「对话｜轨迹｜鲸群」中选择 **鲸群**。该页按当前主会话隔离显示目标、阶段、成员角色与模型、任务简报、运行状态、待验收/已通过数量以及完整通信；支持按成员和关键词筛选、定位帖子、查看提及关系图，并可公开发帖、定向消息、修改简报、移除成员或停止本轮。切换会话或新一轮鲸群时，未发送的草稿不会串到其他会话或消息板。
+
+工作区侧边栏的会话行提供「打开鲸群概览」「打开鲸群讨论板」两个图标，会话菜单也提供同名的文字入口，可直接打开主会话并定位对应页签，不必先进入鲸群再切换。四个内部页签仍是 `overview`、`messages`、`members`、`graph`。
+
+也可用浏览器 fragment 深链（以下端口仅为本机示例，把端口和 `session-123` 换成实际 Web 地址与主会话 ID）：
+
+```text
+http://127.0.0.1:63472/#whale-pod/overview/session-123
+http://127.0.0.1:63472/#whale-pod/messages/session-123
+```
+
+规范形式为 `#whale-pod/<tab>/<URL 编码后的 sessionId>`；`members`、`graph` 也可用于深链，`board`、`discussion` 是 `messages` 的别名。fragment 不会发送给 HTTP 服务器，非法或缺少参数的深链会被忽略。每个会话的上次页签保存在 `localStorage` 的 `agy-swarm:tab:<sessionId>`，刷新后恢复；存储不可用或值非法时回退到概览。切换页签使用 `history.replaceState` 更新 fragment，不新增浏览器历史记录。入口与页签记忆只使用现有 View/Session 和浏览器状态，不改 `agySwarm` / `agySwarmMode` 投影协议或 Remote 端点。
 
 ## 跑一轮 Whale Pod
 
@@ -79,6 +94,7 @@ dsh --profile web
 - [架构设计](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/ARCHITECTURE.zh.md)：Host/Client 分层、Session 投影、投递与验收状态机、Remote 契约和图形不变量。
 - [交接与发布 SOP](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/HANDOFF.zh.md)：当前发布位、安装/回滚、GitHub/Confluence 发布、已知坑和未完成项。
 - [异机验收](TESTING.md) · [离线 UI 预览](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/preview.md) · [头像素材说明](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/avatars-zh.md)。
+- [组队预演](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/simulate.md) · [PR 验收单导出](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/ACCEPTANCE.zh.md)：只读配置预演、board JSON 输入契约、稳定 Markdown 输出与各自限制。
 
 ## 实现与官方接口
 
@@ -112,6 +128,34 @@ Web 端为 RC 注册子代理列表底部插槽，为 Alpha 注册会话面板�
 开发交付以两个发布标签的公开接口为基准。模型调用、宿主加载、界面和重启恢复由目标机器验收。自动化用例与预览工具**不在发布包内**（`package.json` 的 `files[]` 不含 `test/`、`tools/`），需要从源码仓库运行；包内只有运行时需要的代码、头像资源与两份说明。[异机验收说明](TESTING.md)
 
 消息板与 DSH 收件箱分别持久化。如果进程在收件箱接受消息之后、游标落盘之前异常退出，恢复时可能再次投递同一帖。重放保留原帖号，验证者签收的是该帖号对应的交付版本。DSH 在恢复的子会话结束时也可能发送原生结束通知，验收记录以消息板上的具名结论为准。
+
+## 组队预演：先看计划，再决定是否建队
+
+在**源码仓库**根目录运行，缺省只读 `$DSH_HOME/profiles/desktop/cordis.patch.yml`（`DSH_HOME` 缺省为 `D:\DSH_HOME`）：
+
+```sh
+node tools/simulate-team.mjs --text "配置页面很丑，很多按钮位置不对"
+node tools/simulate-team.mjs --config ./swarm.json --text "修复 API" --json --out ./preview.json
+node tools/simulate-team.mjs --text "修复 API" --coordinator test/base --effort max
+```
+
+预演复用生产 `resolveAutoAssignment()`、`openBoard()` 和 `plan()`，不启动 Host 或子 agent、不查询模型目录、不访问网络。输出命中规则与关键词、成员角色和完整路由、预计人数、verifier 及人数上限；`--json` 字段稳定且不包含随机 UUID 或时间戳。`--dsh-home` 可覆盖默认 profile 定位，`--coordinator provider/model --effort <值>` 可覆盖静态配置里的协调者继承路由。
+
+超过 `maxWorkersPerRound` 时退出 1，仍输出完整计划和 `limit.overflowWorkers`，对应成员标记 `overLimit`，不会裁剪名单；未命中规则是正常的 `followup`，退出 0。worker 显式路由由生产 `normalizeConfig()` 检查，协调者路由在 `openBoard()` 前复用生产 `assertRouteAllowed()` 检查；命中黑名单时输出结构化错误并退出 1，不生成看似可启动的成员计划，CLI 参数错误退出 2。YAML 只支持文档列出的配置子集，完整宿主组合配置可先导出 JSON。预演只表示初始建队计划，不预测动态 assign/remove、并发排队、暂停或模型故障。详见 [组队预演说明](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/simulate.md)。
+
+## 导出可贴进 PR 的验收单
+
+在**源码仓库**根目录运行下列命令，输入一轮 board JSON 或 Remote 的 `{ "board": ... }` 包装快照：
+
+```sh
+node tools/acceptance.mjs --board board.json --out acceptance.md
+node tools/acceptance.mjs --demo
+node tools/acceptance.mjs --print-schema
+```
+
+Markdown 包含目标原文、轮次 ID 与帖子时间、成员路由和状态、逐成员报告、独立验证者的返工与最终通过、未完成项、风险及数据缺口。报告中的 `变更文件：`、`命令与结果：`、`风险：` 等明确标签会进入摘要，未标注内容仍保留在报告原文中，不会被猜测成文件或命令。同一输入的输出稳定，无导出时刻或 ANSI 颜色。
+
+工具只整理已有证据，不直接读取 DSH Session，也不重跑命令或代替独立验证。缺字段时显示 `—` 并列出数据缺口；非法 JSON、冲突参数及覆盖输入文件会非零退出。完整输入契约与实际输出样例见 [PR 验收单导出](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/ACCEPTANCE.zh.md)。
 
 ## 0.6.3 变更
 

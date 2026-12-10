@@ -1,24 +1,28 @@
 # Whale Pod 交接与发布 SOP
 
-> 文档发布基线：`dsh-agy-swarm` **0.7.10**，`master@7585f90`（tag `v0.7.10`；按 0.7.8 外部评审修 3 个 P1 + 3 个 P2）
+> 文档基线：`dsh-agy-swarm` **0.7.11 本地发版候选**（F1 + F2 + R7 + R8 + R9 同树交付；最终 commit/tag/GitHub Release/Confluence 待 coordinator 回贴）。
+>
+> 上一已发布基线：**0.7.10**，`master@7585f90`（tag `v0.7.10`）。
 >
 > 源码：`D:\pi\dsh-agy-swarm`
 >
 > 上游：[GitHub `tigaly/dsh-agy-swarm`](https://github.com/tigaly/dsh-agy-swarm)
 >
 > 架构依据：[ARCHITECTURE.zh.md](ARCHITECTURE.zh.md)
+>
+> 候选验证：`npm test` 为 **192 tests / 178 pass / 0 fail / 14 skipped**；`SWARM_PREVIEW_BROWSER_TEST=1 npm test` 为 **192 tests / 192 pass / 0 fail / 0 skipped**。Alpha 真宿主通道未实测，不把 RC 结果当作 Alpha 通过。
 
 ## 1. 当前状态与发布位
 
 | 项 | 当前事实 | 接手后先做什么 |
 | --- | --- | --- |
-| 版本 | `package.json` 为 **0.7.10**。相对 0.7.9：按外部评审修 P1/P2（清单与排期见 `docs/REVIEW-ACTIONS.md`，已全部打勾）。更早相对 0.7.8：概览头部不再重复印同一段目标文字。 | 若内容变化，先决定是修补文档重打包，还是 bump 新版本；不要发布“同版本不同字节”却不给 hash。 |
-| Git | 代码提交 `7585f90` 已推到 `origin/master`，远端 tag `v0.7.10` 指向它；上一个基线 `v0.7.9`=`9124c35`、`v0.7.8`=`63e9a21`。 | `git status --short --branch`，再核对 `git rev-parse HEAD origin/master` 与 `git ls-remote --tags origin v0.7.10 v0.7.9`。 |
-| GitHub Release | `v0.7.10` 已发布，资产 `dsh-agy-swarm-0.7.10.tgz` 为 `608,033` B，公布 SHA-256 与本地文件同为 `582bc4c0…9e5355`。创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 改动后不要复用同名 tag/资产：重新打包并 bump 版本，再 `gh release view v0.7.10` 复核现状。 |
-| 本地包 | `dist/dsh-agy-swarm-0.7.10.tgz` 的 SHA-256 为 `582bc4c0…9e5355`，desktop manifest 指向它；`dist/` 被 gitignore。 | 改完文档先 `tools/install-local.sh` 重打包，再同步 Release 与 Confluence 附件，保证各处字节一致。 |
-| Confluence | 交接记录页面 **461473105**（`http://conf.cmss.com/pages/viewpage.action?pageId=461473105`），本轮更新到 **v18**；附件为 0.7.10 包 + README/TESTING/CHANGELOG/ARCHITECTURE/HANDOFF/REVIEW-ACTIONS。 | 发布前 `get` 回读当前版本、正文和附件；不要写死版本号，更新后立刻 `verify --hash`。 |
-| Desktop profile | desktop `package.json` 与 `pnpm-lock.yaml` 均已指向 **0.7.10**；`tools/install-local.sh` 会改写 manifest 的 `file:` spec，但不会自动同步 lockfile。 | 同时核对 `$DSH_HOME/profiles/<profile>/package.json`、lockfile 与 `node_modules/`；以后安装后在 profile 目录用包管理器同步 lockfile，不能只替换安装目录。 |
-| 用户验收 | 自动化通过不等于真机观感已验收；0.7.5～0.7.10 的宿主端修复需要重启 DSH 才生效（本轮已多次遇到“以为重启了但进程没换”）。 | 重启后核对：进程 StartTime 是新的、GUI 端口变化、`设置 → 鲸群` 与面板正常。 |
+| 版本 | `package.json` 为 **0.7.11**。F1 模型黑名单与人数上限、F2 会话直达、R7 可复现检查、R8 组队预演、R9 PR 验收单同树交付；`docs/REVIEW-ACTIONS.md` 五项均已有独立 pass。 | README 位于 tgz 内，文档变更后必须重新 pack；不要复用文档修改前计算的字节数或 hash。 |
+| Git | 0.7.11 最终 commit 与 tag：**TODO，待 coordinator 推送后填写**。上一已发布提交为 `7585f90` / `v0.7.10`。 | 回贴后核对 `git rev-parse HEAD origin/master`、`git ls-remote --tags origin v0.7.11`，再更新本行与页首基线。 |
+| GitHub Release | 0.7.11 Release、资产与发布状态：**TODO，待 coordinator 创建并回读**。创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 不得把本地候选包写成已发布；创建后用 `gh release view v0.7.11` 核对 tag、资产字节数和 SHA-256。 |
+| 本地包 | 最终发版包为 `dist/dsh-agy-swarm-0.7.11.tgz`，**617,752 B**，SHA-256 `9af703086f45853f85d6e725f03abd1ae4fc7a505bd49af61c00dfa124c7b0d1`（coordinator #143；旧候选包数值作废）。`dist/` 被 gitignore。 | Release、Confluence 与 profile 必须使用同一组字节/hash；上传或安装后回读核对，不再改动包内 README/TESTING。 |
+| Confluence | 页面仍为 **461473105**（`http://conf.cmss.com/pages/viewpage.action?pageId=461473105`）；0.7.11 正文版本号与附件清单：**TODO，待 coordinator 更新后填写**。 | 发布前 `get` 回读当前版本，更新后立刻 `verify --hash`；附件应包含 0.7.11 包及最终 README/TESTING/CHANGELOG/ARCHITECTURE/HANDOFF/REVIEW-ACTIONS。 |
+| Desktop profile | coordinator #129 确认 desktop `package.json` spec 指向 0.7.11 tgz、锁文件已同步；#143 确认 **617,752 B / `9af70308…c7b0d1` 的最终包已重新装进 desktop**。 | 核对 `$DSH_HOME/profiles/<profile>/package.json`、lockfile、`node_modules/` 与上述最终 tgz hash；重启后按 TESTING 验收，不把安装成功等同于 GUI 已验收。 |
+| 用户验收 | 自动化与真实 Edge 全绿不替代真机观感验收；0.7.5～0.7.11 的宿主端修复需要重启 DSH 才生效。 | 安装最终包并重启后核对进程 StartTime、GUI 地址、`设置 → 鲸群`、两个侧边栏入口、深链与面板页签恢复。 |
 
 本仓库没有自动 `npm publish` 流程。当前发布路径是：源码检查 → 本地 tgz → profile 真机验收 → GitHub Release 资产 → Confluence 正文与附件 → 回读验收。
 
@@ -31,6 +35,8 @@
 - Agent 工具与 Remote：`src/tools.js`、`src/remote.js`、`src/service.js`、两处 typert。
 - Client：`lib/client.js`；头像：`lib/avatar.js` + `assets/avatars/`。
 - 离线浏览器：`tools/preview/`；本地安装：`tools/install-local.sh`。
+- 组队预演：`tools/simulate-team.mjs` + `docs/simulate.md`；只读 JSON/YAML/profile，复用生产匹配与 plan，不启动 Host/子 agent。
+- PR 验收单：`tools/acceptance.mjs` + `docs/ACCEPTANCE.zh.md`；输入 board JSON，输出稳定 Markdown，不连接 Host 或重跑证据命令。
 
 常用命令（在仓库根目录）：
 
@@ -40,6 +46,8 @@ npm run check
 node tools/sync-avatar.mjs
 npm test
 SWARM_PREVIEW_BROWSER_TEST=1 node --test test/visual/preview-harness.test.mjs
+node --test test/acceptance.test.mjs
+node tools/acceptance.mjs --demo
 npm pack --dry-run --ignore-scripts --json
 ```
 

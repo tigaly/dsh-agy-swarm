@@ -56,7 +56,7 @@ test('package exposes typert and installs the Remote client API without changing
 })
 
 test('exported Cordis Config schema supplies defaults and enforces normalized rules', () => {
-  assert.deepEqual(new Config({}), { quietMs: 30_000, autoAssign: true, rules: [] })
+  assert.deepEqual(new Config({}), { quietMs: 30_000, autoAssign: true, blockedModels: [], maxWorkersPerRound: 8, rules: [] })
   const config = new Config({ rules: [{ name: 'API', taskTypes: ['backend'], keywords: ['api'], workers: [
     { name: 'api-worker', role: 'backend', brief: 'Fix API', provider: 'test', model: 'base' },
   ] }] })
@@ -69,6 +69,14 @@ test('exported Cordis Config schema supplies defaults and enforces normalized ru
   assert.throws(() => new Config({ rules: [{ name: 'Bad', keywords: ['x'], workers: [
     { name: 'coordinator', brief: 'bad', provider: 'test', model: 'base' },
   ] }] }), /reserved swarm name/)
+})
+
+test('Cordis Config preserves model policies and rejects zero worker capacity', () => {
+  const config = new Config({ blockedModels: [' gateway/moma/kimi-k3.1-pro '], maxWorkersPerRound: 12 })
+  assert.deepEqual(config.blockedModels, ['gateway/moma/kimi-k3.1-pro'])
+  assert.equal(config.maxWorkersPerRound, 12)
+  assert.throws(() => new Config({ maxWorkersPerRound: 0 }))
+  assert.throws(() => new Config({ blockedModels: Array.from({ length: 65 }, (_, index) => `test/m${index}`) }))
 })
 
 test('the shipped client mirrors the Host endpoint list and reads the mode projection key', async () => {

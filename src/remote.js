@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { byName, message, nonblank, note, revise } from './board.js'
 import { LIMITS, copyConfig, normalizeConfig } from './config.js'
 import { configurationOptions } from './options.js'
@@ -84,7 +83,7 @@ export class SwarmRemote {
 
   async options(args) {
     argsOf(args, [])
-    const options = configurationOptions()
+    const options = configurationOptions(this.getConfig())
     if (typeof this.ctx.llm?.listProviders !== 'function') return { ...options, providers: [], providerError: 'The Host LLM catalog is unavailable.' }
     try {
       const providers = await this.ctx.llm.listProviders()
@@ -152,8 +151,7 @@ export class SwarmRemote {
     }
     // 宿主的 prompt(request, signal) 需要第二个参数 AbortSignal：漏传时真实宿主抛 TypeError，
     // 收件数为 0（v0.7.8 评审 P1）。
-    const receipt = await this.ctx.subagents.prompt({ requestId: randomUUID(), childSessionId: member.id,
-      delivery: 'steer', content: [{ type: 'text', text: body }] }, new AbortController().signal)
+    const receipt = await this.rt.promptMember(root, member, body, new AbortController().signal)
     return { ok: true, ...(receipt?.messageId ? { messageId: receipt.messageId } : {}) }
   }
 

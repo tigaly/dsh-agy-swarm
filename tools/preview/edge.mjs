@@ -136,6 +136,35 @@ async function waitUntil(cdp, sessionId, expression, timeoutMs, description) {
   throw new Error(`Timed out waiting for ${description}.`);
 }
 
+export async function waitForScrollStable(cdp, sessionId, { atBottom = false, timeoutMs = 5000, stableFrames = 4 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  let previousTop = null;
+  let stable = 0;
+  let lastState = null;
+  while (Date.now() < deadline) {
+    const state = await evaluate(cdp, sessionId, `new Promise((resolve) => requestAnimationFrame(() => {
+      const element = ${resolveScrollerSource};
+      if (!element) return resolve(null);
+      const top = Math.round(element.scrollTop);
+      const scrollHeight = Math.round(element.scrollHeight);
+      const clientHeight = Math.round(element.clientHeight);
+      resolve({
+        selector: element === document.scrollingElement ? 'document' : '.' + String(element.className).split(/\\s+/).filter(Boolean)[0],
+        top, scrollHeight, clientHeight,
+        remaining: Math.max(0, scrollHeight - clientHeight - top),
+        atBottom: scrollHeight - clientHeight - top <= 2,
+      });
+    }))`, true);
+    if (!state) throw new Error('Cannot wait for scroll stability: no scrollable Host or document element was found.');
+    lastState = state;
+    if (state.top === previousTop && (!atBottom || state.atBottom)) stable += 1;
+    else stable = 0;
+    if (stable >= stableFrames) return state;
+    previousTop = state.top;
+  }
+  throw new Error(`Timed out waiting for ${atBottom ? 'the latest scroll position' : 'scroll stability'} after ${stable} stable frames. Last state: ${JSON.stringify(lastState)}`);
+}
+
 async function keyboardFocus(cdp, sessionId, selector) {
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }, sessionId);
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }, sessionId);
@@ -201,6 +230,7 @@ export async function capturePreview({
       await waitUntil(cdp, sessionId, `document.querySelector(${JSON.stringify(selectors[tab])})`, 5000, `${tab} tab`);
       if (tab === 'messages' && scroll === 'auto') {
         await waitUntil(cdp, sessionId, `(() => { const posts = document.querySelectorAll('.agy-post'); const last = posts[posts.length - 1]; if (!last) return false; const box = last.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight; })()`, 5000, 'automatic latest scroll');
+        await waitForScrollStable(cdp, sessionId, { atBottom: true });
       }
     }
 
@@ -221,6 +251,7 @@ export async function capturePreview({
       await waitUntil(cdp, sessionId, `document.querySelector('.agy-latest-button')`, 3000, 'latest button after scrolling up');
       await evaluate(cdp, sessionId, `window.__previewLatestSeen = true; document.querySelector('.agy-latest-button')?.click()`);
       await waitUntil(cdp, sessionId, `!document.querySelector('.agy-latest-button')`, 3000, 'latest button dismissed');
+      await waitForScrollStable(cdp, sessionId, { atBottom: true });
     } else if (scroll === 'bottom' || (scroll === 'top' && page === 'session')) {
       const expression = page === 'session'
         ? `(() => { const scroller = ${resolveScrollerSource}; if (!scroller) return false; const top = ${scroll === 'bottom' ? 'scroller.scrollHeight' : '0'}; if (scroller === document.scrollingElement) window.scrollTo({ top, behavior: 'instant' }); else scroller.scrollTo({ top, behavior: 'instant' }); return true; })()`
@@ -233,6 +264,7 @@ export async function capturePreview({
       await probe({
         evaluate: (expression, awaitPromise = false) => evaluate(cdp, sessionId, expression, awaitPromise),
         waitUntil: (expression, timeout = 5000, description = 'preview probe') => waitUntil(cdp, sessionId, expression, timeout, description),
+        waitForScroll: (options = {}) => waitForScrollStable(cdp, sessionId, options),
         input: (method, params = {}) => cdp.send(method, params, sessionId),
         wheel: async ({ x, y, deltaY = 0, deltaX = 0 }) => {
           await cdp.send('Input.dispatchMouseEvent', {

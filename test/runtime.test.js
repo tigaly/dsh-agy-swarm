@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { command } from '../index.js'
 import { byName, message, plan, projection } from '../src/board.js'
+import { normalizeConfig } from '../src/config.js'
 import { SwarmRuntime } from '../src/runtime.js'
+import { switchModel } from '../src/tools.js'
 
-function fixture(t, start, quietMs = 60_000, manual = true) {
+function fixture(t, start, quietMs = 60_000, manual = true, config = {}) {
   const session = { header: { id: 'root' } }
   const coordinatorInbox = [], sent = [], starts = [], interrupts = [], resolvedRoutes = []
   const root = { id: 'root', session, status: 'idle', model: { current: () => ({ provider: 'test', model: 'base' }) },
@@ -31,14 +34,18 @@ function fixture(t, start, quietMs = 60_000, manual = true) {
   const write = (_, type, data) => {
     state = projection.apply(state, { seq: seq++, type, ignorable: true, data: structuredClone(data) })
   }
-  const rt = new SwarmRuntime(ctx, { stateOf: () => state }, quietMs, write)
+  let currentConfig = normalizeConfig(config)
+  const rt = new SwarmRuntime(ctx, { stateOf: () => state }, quietMs, write, () => currentConfig)
   if (manual) rt.start(root, 'Compare two independent files', [])
   t.after(() => rt.dispose())
   const read = () => rt.board(root)
   const publish = delta => rt.publish(root, read().id, delta)
-  return { rt, root, ctx, read, publish, starts, sent, interrupts, coordinatorInbox, resolvedRoutes }
+  const setConfig = next => { currentConfig = normalizeConfig(next); rt.quietMs = currentConfig.quietMs }
+  return { rt, root, ctx, read, publish, starts, sent, interrupts, coordinatorInbox, resolvedRoutes,
+    getConfig: () => currentConfig, setConfig }
 }
 const two = { workers: [{ name: 'left', brief: 'Read left.md' }, { name: 'right', brief: 'Read right.md' }] }
+const blockedMessage = key => `Model ${key} is blocked for this Whale Pod. Remove it from blockedModels or pick another model.`
 
 test('distinct children enter admission together, and mentions resume the original id', { timeout: 5000 }, async t => {
   const both = Promise.withResolvers()
@@ -87,6 +94,259 @@ test('model failure pauses once; a fresh directed post wakes that member', async
   await f.publish(message(f.read(), 'user', '@left quota restored, continue'))
   assert.equal(f.sent.length, 1)
   assert.equal(f.sent[0].id, left.id)
+})
+
+test('switchModel rejects a blocked identical route before the fast path or host selection', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two))
+  f.setConfig({ blockedModels: ['test/base'] })
+  let selections = 0
+  f.ctx.subagents.selectModel = async () => { selections++ }
+  await assert.rejects(switchModel(f.rt, f.root, f.read(), 'left', { provider: 'test', model: 'base' },
+    new AbortController().signal, false), { message: blockedMessage('test/base') })
+  assert.equal(selections, 0)
+  assert.equal(f.read().members.find(member => member.name === 'left').route, undefined)
+})
+
+test('switchModel rechecks a policy changed during asynchronous validation, with an allowed control', async t => {
+  for (const block of [true, false]) {
+    const f = fixture(t)
+    await f.publish(plan(f.read(), { workers: [{ name: 'left', brief: 'Switch after validation',
+      route: { provider: 'test', model: 'base' } }] }))
+    let selections = 0
+    f.ctx.subagents.selectModel = async () => { selections++ }
+    const entered = Promise.withResolvers(), release = Promise.withResolvers()
+    f.ctx.llm.resolveCallConfig = async route => {
+      entered.resolve()
+      await release.promise
+      return route
+    }
+    const operation = switchModel(f.rt, f.root, f.read(), 'left', { provider: 'test', model: 'fast' },
+      new AbortController().signal, false)
+    await entered.promise
+    if (block) f.setConfig({ blockedModels: ['test/fast'] })
+    release.resolve()
+    if (block) {
+      await assert.rejects(operation, { message: blockedMessage('test/fast') })
+      assert.equal(selections, 0)
+      assert.equal(byName(f.read(), 'left').route.model, 'base')
+    } else {
+      await operation
+      assert.equal(selections, 1)
+      assert.equal(byName(f.read(), 'left').route.model, 'fast')
+    }
+  }
+})
+
+test('the /swarm tell command shares the member route gate and preserves allowed direct messages', async t => {
+  for (const block of [true, false]) {
+    const f = fixture(t)
+    await f.publish(plan(f.read(), { workers: [{ name: 'left', brief: 'Receive a direct message',
+      route: { provider: 'test', model: 'base' } }] }))
+    let prompts = 0
+    f.ctx.subagents.prompt = async () => { prompts++; return { messageId: 'm-1' } }
+    const member = byName(f.read(), 'left')
+    if (block) {
+      f.rt.change(f.root, f.read().id, { update: [{ id: member.id, route: { provider: 'test', model: 'fast' } }] })
+      f.setConfig({ blockedModels: ['test/fast'] })
+    }
+    const cursor = byName(f.read(), 'left').cursor
+    const result = await command(f.rt, f.getConfig, { agent: f.root, rawInput: 'tell @left continue',
+      signal: new AbortController().signal })
+    if (block) {
+      assert.deepEqual(result, { kind: 'error', text: blockedMessage('test/fast') })
+      assert.equal(prompts, 0)
+      assert.equal(byName(f.read(), 'left').state, 'waiting')
+      assert.equal(byName(f.read(), 'left').cursor, cursor)
+    } else {
+      assert.equal(result.kind, 'success')
+      assert.equal(prompts, 1)
+    }
+  }
+})
+
+test('worker capacity rejects the complete assignment before any board write or activation', async t => {
+  const f = fixture(t, undefined, 60_000, true, { maxWorkersPerRound: 1 })
+  const before = f.read()
+  await assert.rejects(f.publish(plan(before, two)), {
+    message: 'Too many workers: 2 (maxWorkersPerRound 1). Finish or retire workers first.',
+  })
+  assert.equal(f.read().posts.length, before.posts.length)
+  assert.equal(f.read().members.length, before.members.length)
+  assert.equal(f.starts.length, 0)
+})
+
+test('an externally recorded blocked route is refused when an unstarted member activates', async t => {
+  const f = fixture(t)
+  const delta = plan(f.read(), { workers: [{ name: 'external', brief: 'Use the recorded preference',
+    route: { provider: 'test', model: 'fast' } }] })
+  // model/selection may record a preference; activation is the mandatory policy boundary.
+  f.rt.change(f.root, f.read().id, delta)
+  f.setConfig({ blockedModels: ['test/fast'] })
+  await f.rt.deliver(f.root, f.read().id)
+  const member = byName(f.read(), 'external')
+  assert.equal(member.started, false)
+  assert.equal(member.state, 'paused')
+  assert.equal(member.fault, blockedMessage('test/fast'))
+  assert.equal(f.starts.length, 0)
+})
+
+test('post-flush activation uses the same fresh route snapshot that passed the policy gate', async t => {
+  for (const [from, to] of [['fast', 'base'], ['base', 'fast']]) {
+    const f = fixture(t)
+    const delta = plan(f.read(), { workers: [{ name: 'raced', brief: 'Use the fresh route',
+      route: { provider: 'test', model: from } }] })
+    f.rt.change(f.root, f.read().id, delta)
+    const entered = Promise.withResolvers(), release = Promise.withResolvers()
+    f.ctx.sessions.flush = async () => { entered.resolve(); await release.promise; return true }
+    const delivery = f.rt.deliver(f.root, f.read().id)
+    await entered.promise
+    f.setConfig({ blockedModels: ['test/fast'] })
+    const member = byName(f.read(), 'raced')
+    f.rt.change(f.root, f.read().id, { update: [{ id: member.id, route: { provider: 'test', model: to } }] })
+    release.resolve()
+    await delivery
+    const current = byName(f.read(), 'raced')
+    if (to === 'fast') {
+      assert.equal(f.starts.length, 0)
+      assert.equal(current.started, false)
+      assert.equal(current.state, 'paused')
+      assert.equal(current.fault, blockedMessage('test/fast'))
+    } else {
+      assert.equal(f.starts.length, 1)
+      assert.equal(f.starts[0].agentOptions.model, 'base', 'activation must not use the stale blocked route')
+      assert.equal(current.started, true)
+      assert.equal(current.state, 'waiting')
+    }
+  }
+})
+
+test('a member started and consumed during flush is neither activated nor delivered twice', async t => {
+  const f = fixture(t)
+  const delta = plan(f.read(), { workers: [{ name: 'raced', brief: 'Another path consumes this',
+    route: { provider: 'test', model: 'base' } }] })
+  f.rt.change(f.root, f.read().id, delta)
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  f.ctx.sessions.flush = async () => { entered.resolve(); await release.promise; return true }
+  const delivery = f.rt.deliver(f.root, f.read().id)
+  await entered.promise
+  const member = byName(f.read(), 'raced')
+  f.rt.change(f.root, f.read().id, { update: [{ id: member.id, started: true,
+    cursor: f.read().posts.at(-1).no }] })
+  release.resolve()
+  await delivery
+  assert.equal(f.starts.length, 0)
+  assert.equal(f.sent.length, 0)
+  assert.equal(byName(f.read(), 'raced').started, true)
+})
+
+test('activation checks the effective inherited coordinator route without blocking normal inheritance', async t => {
+  const blocked = fixture(t)
+  const blockedDelta = plan(blocked.read(), { workers: [{ name: 'inherited', brief: 'Inherit the current route' }] }, null)
+  blocked.rt.change(blocked.root, blocked.read().id, blockedDelta)
+  blocked.root.model.current = () => ({ provider: 'test', model: 'fast' })
+  blocked.setConfig({ blockedModels: ['test/fast'] })
+  await blocked.rt.deliver(blocked.root, blocked.read().id)
+  const refused = byName(blocked.read(), 'inherited')
+  assert.equal(refused.started, false)
+  assert.equal(refused.state, 'paused')
+  assert.equal(refused.fault, blockedMessage('test/fast'))
+  assert.equal(blocked.starts.length, 0)
+
+  const allowed = fixture(t)
+  const allowedDelta = plan(allowed.read(), { workers: [{ name: 'inherited', brief: 'Inherit the current route' }] }, null)
+  allowed.rt.change(allowed.root, allowed.read().id, allowedDelta)
+  allowed.root.model.current = () => ({ provider: 'test', model: 'fast' })
+  await allowed.rt.deliver(allowed.root, allowed.read().id)
+  assert.equal(allowed.starts.length, 1)
+  assert.equal(allowed.starts[0].label, '@inherited')
+  assert.equal(allowed.starts[0].agentOptions, undefined, 'the control really uses Host route inheritance')
+  assert.equal(byName(allowed.read(), 'inherited').started, true)
+})
+
+test('a started waiting member cannot resume on a blocked route, while an allowed route still resumes', async t => {
+  const blocked = fixture(t)
+  await blocked.publish(plan(blocked.read(), { workers: [{ name: 'left', brief: 'Continue safely',
+    route: { provider: 'test', model: 'base' } }] }))
+  const started = byName(blocked.read(), 'left')
+  assert.equal(started.started, true)
+  blocked.rt.change(blocked.root, blocked.read().id, { update: [{ id: started.id,
+    route: { provider: 'test', model: 'fast' } }] })
+  blocked.setConfig({ blockedModels: ['test/fast'] })
+  const cursor = byName(blocked.read(), 'left').cursor
+  await blocked.publish(message(blocked.read(), 'user', '@left continue'))
+  const refused = byName(blocked.read(), 'left')
+  assert.equal(blocked.sent.length, 0)
+  assert.equal(blocked.starts.length, 1)
+  assert.equal(refused.state, 'paused')
+  assert.equal(refused.fault, blockedMessage('test/fast'))
+  assert.equal(refused.cursor, cursor)
+
+  const allowed = fixture(t)
+  await allowed.publish(plan(allowed.read(), { workers: [{ name: 'left', brief: 'Continue safely',
+    route: { provider: 'test', model: 'base' } }] }))
+  const allowedStarted = byName(allowed.read(), 'left')
+  allowed.rt.change(allowed.root, allowed.read().id, { update: [{ id: allowedStarted.id,
+    route: { provider: 'test', model: 'fast' } }] })
+  const allowedCursor = byName(allowed.read(), 'left').cursor
+  await allowed.publish(message(allowed.read(), 'user', '@left continue'))
+  assert.equal(allowed.sent.length, 1)
+  assert.equal(allowed.sent[0].id, allowedStarted.id)
+  assert.equal(byName(allowed.read(), 'left').state, 'waiting')
+  assert.ok(byName(allowed.read(), 'left').cursor > allowedCursor)
+})
+
+test('a running turn is not interrupted, but its next blocked delivery is refused', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), { workers: [{ name: 'left', brief: 'Keep the current turn intact',
+    route: { provider: 'test', model: 'base' } }] }))
+  const member = byName(f.read(), 'left')
+  f.rt.onStart({ parentSessionId: f.root.id, id: member.id, runId: 'run-1' })
+  f.rt.change(f.root, f.read().id, { update: [{ id: member.id, route: { provider: 'test', model: 'fast' } }] })
+  f.setConfig({ blockedModels: ['test/fast'] })
+  const cursor = byName(f.read(), 'left').cursor
+  await f.rt.deliver(f.root, f.read().id)
+  assert.equal(byName(f.read(), 'left').state, 'working')
+  assert.equal(f.sent.length, 0)
+  assert.equal(f.interrupts.length, 0)
+  assert.equal(byName(f.read(), 'left').cursor, cursor)
+
+  await f.publish(message(f.read(), 'user', '@left new work arrives'))
+  assert.equal(f.sent.length, 0)
+  assert.equal(f.interrupts.length, 0)
+  assert.equal(byName(f.read(), 'left').state, 'working', 'working leaves the new post queued without applying policy yet')
+  assert.equal(byName(f.read(), 'left').cursor, cursor)
+
+  f.rt.onEnd({ parentSessionId: f.root.id, id: member.id, runId: 'run-1', stopReason: 'completed' })
+  await f.rt.deliver(f.root, f.read().id)
+  assert.equal(f.sent.length, 0)
+  assert.equal(f.interrupts.length, 0)
+  assert.equal(byName(f.read(), 'left').state, 'paused')
+  assert.equal(byName(f.read(), 'left').cursor, cursor)
+  assert.equal(byName(f.read(), 'left').fault, blockedMessage('test/fast'))
+})
+
+test('cold restore never selects a blocked pending route and leaves it retryable', async t => {
+  const f = fixture(t, undefined, 60_000, false, { blockedModels: ['test/fast'] })
+  const board = f.rt.open(f.root, 'Restore a pending route')
+  const delta = plan(board, { workers: [{ name: 'cold', brief: 'Restore safely',
+    route: { provider: 'test', model: 'base' } }] })
+  f.rt.change(f.root, board.id, delta)
+  const member = byName(f.read(), 'cold')
+  f.rt.change(f.root, board.id, { update: [{ id: member.id, started: true, pendingRoute: true,
+    route: { provider: 'test', model: 'fast' } }] })
+  let selections = 0
+  const child = { id: member.id, session: { header: { id: member.id, origin: 'subagent', parentSession: 'root' } },
+    model: { current: () => ({ provider: 'test', model: 'base' }), select: () => { selections++ } } }
+  const get = f.ctx.agents.get
+  f.ctx.agents.get = id => id === child.id ? child : get(id)
+  f.rt.restore(child)
+  const restored = byName(f.read(), 'cold')
+  assert.equal(selections, 0)
+  assert.equal(restored.state, 'paused')
+  assert.equal(restored.pendingRoute, true)
+  assert.equal(restored.fault, blockedMessage('test/fast'))
+  assert.equal(f.starts.length, 0)
 })
 
 test('a quiet swarm receives one monitor alert until work changes', { timeout: 5000 }, async t => {
@@ -203,6 +463,44 @@ const autoConfig = {
   rules: [{ id: 'rule-fix', name: '调试修复', enabled: true, match: 'any', keywords: ['fix'],
     workers: [{ name: 'left', brief: 'Read left.md', provider: 'test', model: 'base' }] }],
 }
+
+test('a blocked coordinator route rejects direct, followup and automatic starts before opening a board', async t => {
+  const direct = fixture(t, undefined, 60_000, false, { blockedModels: ['test/base'] })
+  assert.throws(() => direct.rt.start(direct.root, 'Direct start', []), { message: blockedMessage('test/base') })
+  assert.equal(direct.read(), null)
+  assert.equal(direct.coordinatorInbox.length, 0)
+
+  const followup = fixture(t, undefined, 60_000, false)
+  await assert.rejects(followup.rt.startConfigured(followup.root, 'No matching rule', [], {
+    blockedModels: ['test/base'], rules: [],
+  }), { message: blockedMessage('test/base') })
+  assert.equal(followup.read(), null)
+  assert.equal(followup.coordinatorInbox.length, 0)
+  assert.equal(followup.starts.length, 0)
+
+  const automatic = fixture(t, undefined, 60_000, false)
+  await assert.rejects(automatic.rt.startConfigured(automatic.root, 'Fix API', [], {
+    blockedModels: ['test/base'], rules: [{ id: 'auto', name: 'Auto', keywords: ['api'], workers: [
+      { name: 'api-worker', brief: 'Inherit the root route', provider: '', model: '' },
+    ] }],
+  }), { message: blockedMessage('test/base') })
+  assert.equal(automatic.read(), null)
+  assert.equal(automatic.coordinatorInbox.length, 0)
+  assert.equal(automatic.starts.length, 0)
+})
+
+test('automatic staffing enforces maxWorkersPerRound without starting a partial team', async t => {
+  const f = fixture(t, undefined, 60_000, false)
+  await assert.rejects(f.rt.startConfigured(f.root, 'Fix API', [], {
+    maxWorkersPerRound: 1,
+    rules: [{ id: 'capacity', name: 'Capacity', keywords: ['api'], workers: [
+      { name: 'left', brief: 'Read left.md', provider: 'test', model: 'base' },
+      { name: 'right', brief: 'Read right.md', provider: 'test', model: 'base' },
+    ] }],
+  }), { message: 'Too many workers: 2 (maxWorkersPerRound 1). Finish or retire workers first.' })
+  assert.equal(f.starts.length, 0)
+  assert.equal(f.read().phase, 'stopped')
+})
 
 test('automatic staffing no longer queues a user message, it rides the system prompt', { timeout: 5000 }, async t => {
   const f = fixture(t, undefined, 60_000, false)

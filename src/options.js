@@ -1,3 +1,5 @@
+import { DEFAULT_MAX_WORKERS_PER_ROUND } from './config.js'
+
 const locale = (zh, en) => Object.freeze({ zh, en })
 
 export const TASK_TYPES = Object.freeze([
@@ -51,6 +53,7 @@ export const TEAM_TEMPLATES = Object.freeze([
   { id: 'maintenance', label: locale('维护优化', 'Maintenance'), description: locale('根因定位、重构、回归测试与评审', 'Diagnosis, refactoring, regression and review'), roles: ['debugger', 'refactorer', 'tester', 'reviewer'], taskTypes: ['debug', 'refactor'] },
 ].map(item => Object.freeze(item)))
 
-export function configurationOptions() {
-  return structuredClone({ version: 1, taskTypes: TASK_TYPES, roles: ROLES, teamTemplates: TEAM_TEMPLATES })
+export function configurationOptions(config = {}) {
+  return structuredClone({ version: 1, taskTypes: TASK_TYPES, roles: ROLES, teamTemplates: TEAM_TEMPLATES,
+    blockedModels: config.blockedModels ?? [], maxWorkersPerRound: config.maxWorkersPerRound ?? DEFAULT_MAX_WORKERS_PER_ROUND })
 }

@@ -1,10 +1,9 @@
-import { randomUUID } from 'node:crypto'
 import { Service } from '@deepseek-ai/cordis'
 import * as sessionApi from '@deepseek-ai/dsh-session'
 import z from '@deepseek-ai/schemastery'
 import { WORKTREE, boardText, byName, message, nonblank, note, projection, revise } from './src/board.js'
 import { SwarmAutoStart } from './src/auto.js'
-import { DEFAULT_QUIET_MS, LIMITS, normalizeConfig } from './src/config.js'
+import { DEFAULT_MAX_WORKERS_PER_ROUND, DEFAULT_QUIET_MS, LIMITS, normalizeConfig } from './src/config.js'
 import { SwarmMode, modeProjection } from './src/mode.js'
 import { SwarmRemote } from './src/remote.js'
 import { SwarmRuntime } from './src/runtime.js'
@@ -36,6 +35,8 @@ const ruleConfig = z.object({
 export const Config = z.transform(z.object({
   quietMs: z.natural().max(LIMITS.quietMs).default(DEFAULT_QUIET_MS),
   autoAssign: z.boolean().default(true),
+  blockedModels: z.array(z.string()).max(LIMITS.blockedModels).default([]),
+  maxWorkersPerRound: z.natural().min(1).max(LIMITS.maxWorkersPerRound).default(DEFAULT_MAX_WORKERS_PER_ROUND),
   rules: z.array(ruleConfig).max(LIMITS.rules).default([]),
 }), normalizeConfig)
 
@@ -63,7 +64,7 @@ function selectPage(board, tail) {
   return boardText(board, { after, member: match[2] })
 }
 
-async function command(rt, getConfig, { agent, rawInput, attachments, signal }) {
+export async function command(rt, getConfig, { agent, rawInput, attachments, signal }) {
   const input = rawInput.trim()
   const [, verb = '', tail = ''] = /^(\S+)(?:\s+([\s\S]*))?$/.exec(input) ?? []
   try {
@@ -111,8 +112,7 @@ async function command(rt, getConfig, { agent, rawInput, attachments, signal }) 
       if (!['worker', 'verifier'].includes(m.role) || !m.started || m.state === 'killed')
         throw new Error('请选择已启动且尚未移除的成员。')
       const text = nonblank(rest, 'message')
-      await rt.ctx.subagents.prompt({ requestId: randomUUID(), childSessionId: m.id, delivery: 'steer',
-        content: [{ type: 'text', text }] }, signal)
+      await rt.promptMember(root, m, text, signal)
       return success('已发送到 @' + alias + ' 的子会话。')
     }
     if (verb === 'model') {
@@ -138,7 +138,7 @@ export async function apply(ctx, config) {
     ? sessionApi : await import('@deepseek-ai/dsh-session-store')
   const handle = await ctx.sessionProjections.register(projection)
   const modeHandle = await ctx.sessionProjections.register(modeProjection)
-  const rt = new SwarmRuntime(ctx, handle, currentConfig.quietMs, records.appendPluginRecord)
+  const rt = new SwarmRuntime(ctx, handle, currentConfig.quietMs, records.appendPluginRecord, () => currentConfig)
   const mode = new SwarmMode(modeHandle, records.appendPluginRecord)
   const auto = new SwarmAutoStart({ rt, mode, config: () => currentConfig })
   const remote = new SwarmRemote(ctx, rt, () => currentConfig, next => {

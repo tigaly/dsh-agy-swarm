@@ -1,5 +1,6 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { LEAD, boardText, byName, finish, message, note, plan, report, review, revise } from './board.js'
+import { assertRouteAllowed } from './config.js'
 
 const string = (description, required = false) => ({ type: 'string', description, ...(required && { required }) })
 const route = { type: 'object', additionalProperties: false, properties: {
@@ -49,6 +50,8 @@ export function registerSwarmTools(ctx, rt) {
       const selection = root.model.current()
       const defaultRoute = selection && { provider: selection.provider, model: selection.model }
       const delta = plan(current, args, defaultRoute)
+      // plan() stays pure; reject the complete batch before the first board write or activation.
+      rt.validateAssignments(current, delta)
       await rt.publish(root, board.id, delta)
       return 'Assigned ' + delta.add.map(m => '@' + m.name).join(', ') + '. End the turn while waiting for mentions.'
     })
@@ -141,6 +144,8 @@ export async function switchModel(rt, root, board, name, route, signal, human) {
     || rt.inflight.has(board.id + '/' + m.id)) throw new Error('Select a waiting or paused worker or verifier.')
   const live = rt.ctx.agents.get(m.id)
   if (live?.status === 'running') throw new Error('Member is running.')
+  // Close the validation-to-selection window with the latest synchronous policy snapshot.
+  assertRouteAllowed(route, rt.policy().blockedModels ?? [])
   let pendingRoute = false
   if (m.started && typeof rt.ctx.subagents.selectModel === 'function') {
     await rt.ctx.subagents.selectModel(m.id, route, { kind: 'ancestor', agent: root }, signal)

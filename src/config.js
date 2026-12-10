@@ -2,8 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { validAlias } from './alias.js'
 
 export const DEFAULT_QUIET_MS = 30_000
+export const DEFAULT_MAX_WORKERS_PER_ROUND = 8
 export const LIMITS = Object.freeze({
   quietMs: 3_600_000,
+  blockedModels: 64,
+  maxWorkersPerRound: 32,
   rules: 50,
   ruleId: 64,
   ruleName: 80,
@@ -59,6 +62,15 @@ function optionalText(target, key, value, field, max) {
   if (normalized) target[key] = normalized
 }
 
+/** Exact, case-sensitive provider/model policy shared by every activation and route-selection path. */
+export function assertRouteAllowed(route, blockedModels = []) {
+  if (typeof route?.provider !== 'string' || typeof route?.model !== 'string') return
+  const key = `${route.provider}/${route.model}`
+  if (blockedModels.includes(key)) {
+    throw new Error(`Model ${key} is blocked for this Whale Pod. Remove it from blockedModels or pick another model.`)
+  }
+}
+
 function normalizeWorker(input, path) {
   if (!isObject(input)) fail(`${path} must be an object.`)
   const provider = text(input.provider, `${path}.provider`, LIMITS.provider, false)
@@ -94,6 +106,21 @@ export function normalizeConfig(input) {
   }
   const autoAssign = input.autoAssign ?? true
   if (typeof autoAssign !== 'boolean') fail('autoAssign must be a boolean.')
+  const blockedValues = array(input.blockedModels ?? [], 'blockedModels', LIMITS.blockedModels)
+  const blockedModels = blockedValues.map((value, index) => {
+    const path = `blockedModels[${index}]`
+    if (typeof value !== 'string') fail(`${path} must be "provider/model".`)
+    const item = value.trim()
+    const separator = item.indexOf('/')
+    const provider = item.slice(0, separator).trim()
+    const model = item.slice(separator + 1).trim()
+    if (separator <= 0 || !provider || !model) fail(`${path} must be "provider/model".`)
+    return `${provider}/${model}`
+  })
+  const maxWorkersPerRound = input.maxWorkersPerRound ?? DEFAULT_MAX_WORKERS_PER_ROUND
+  if (!Number.isSafeInteger(maxWorkersPerRound) || maxWorkersPerRound < 1 || maxWorkersPerRound > LIMITS.maxWorkersPerRound) {
+    fail(`maxWorkersPerRound must be an integer from 1 to ${LIMITS.maxWorkersPerRound}.`)
+  }
   const sourceRules = array(input.rules ?? [], 'rules', LIMITS.rules)
   const ruleIds = new Set(), ruleNames = new Set(), workerNames = new Set(), groups = new Set()
   let workerCount = 0
@@ -133,6 +160,8 @@ export function normalizeConfig(input) {
       workerCount++
       if (workerCount > LIMITS.workersTotal) fail(`workers exceed ${LIMITS.workersTotal} entries in total.`)
       const normalized = normalizeWorker(worker, `${path}.workers[${workerIndex}]`)
+      try { assertRouteAllowed(normalized, blockedModels) }
+      catch (error) { fail(`${path}.workers[${workerIndex}]: ${error.message}`) }
       if (workerNames.has(normalized.name)) fail(`duplicate worker name: ${normalized.name}`)
       workerNames.add(normalized.name)
       if (normalized.group) groups.add(normalized.group)
@@ -141,7 +170,7 @@ export function normalizeConfig(input) {
     return { id, name, enabled, match, taskTypes, keywords, workers }
   })
   for (const group of groups) if (workerNames.has(group)) fail(`group collides with worker name: ${group}`)
-  const config = { quietMs, autoAssign, rules }
+  const config = { quietMs, autoAssign, blockedModels, maxWorkersPerRound, rules }
   if (Buffer.byteLength(JSON.stringify(config), 'utf8') > LIMITS.configBytes) {
     fail(`serialized config exceeds ${LIMITS.configBytes} bytes.`)
   }

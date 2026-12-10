@@ -71,6 +71,8 @@ export function createConfig() {
   return {
     autoAssign: true,
     quietMs: 250,
+    blockedModels: ['gateway/moma/deepseek-latest-flash'],
+    maxWorkersPerRound: 8,
     rules: [
       {
         id: 'rule-frontend-ui', name: '前端体验交付', keywords: ['界面', '按钮', '截图'],

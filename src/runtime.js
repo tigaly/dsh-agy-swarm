@@ -1,8 +1,9 @@
+import { randomUUID } from 'node:crypto'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 
 import { EVENT, LEAD, MONITOR, byName, line, note, openBoard, plan, retire } from './board.js'
 import { boardIsLive } from './auto.js'
-import { resolveAutoAssignment } from './config.js'
+import { DEFAULT_MAX_WORKERS_PER_ROUND, assertRouteAllowed, resolveAutoAssignment } from './config.js'
 
 /**
  * Text of the coordinator copy injected as a user message.
@@ -33,11 +34,12 @@ const faultText = error => String(error?.message ?? error).slice(0, 400)
 const addressed = (post, name) => post.kind !== 'goal' && post.to.includes(name)
 
 export class SwarmRuntime {
-  constructor(ctx, projection, quietMs, appendRecord) {
+  constructor(ctx, projection, quietMs, appendRecord, getConfig = () => ({})) {
     this.ctx = ctx
     this.projection = projection
     this.quietMs = quietMs
     this.appendRecord = appendRecord
+    this.getConfig = getConfig
     this.inflight = new Map()
     this.timers = new Map()
     this.epochs = new Map()
@@ -73,6 +75,23 @@ export class SwarmRuntime {
     if (this.closed || this.ctx.agents.get(root.id) !== root) return
     const board = this.board(root)
     if (board?.id === id && board.phase === 'active') return board
+  }
+
+  policy() {
+    return this.getConfig() ?? {}
+  }
+
+  /** Validate the whole batch before its first board write or child activation. */
+  validateAssignments(board, delta, config = this.policy()) {
+    if (!delta.add?.length) return
+    const max = config.maxWorkersPerRound ?? DEFAULT_MAX_WORKERS_PER_ROUND
+    const retained = board.members.filter(member => member.role === 'worker' && member.state !== 'killed').length
+    const added = delta.add.filter(member => member.role === 'worker').length
+    const total = retained + added
+    if (total > max) {
+      throw new Error(`Too many workers: ${total} (maxWorkersPerRound ${max}). Finish or retire workers first.`)
+    }
+    for (const member of delta.add) assertRouteAllowed(member.route, config.blockedModels ?? [])
   }
 
   // The read, validation and append happen in one JS turn. Await only after commit.
@@ -113,6 +132,7 @@ export class SwarmRuntime {
    *   instruction in the system prompt instead (an automatic round must not inject a fake user turn).
    */
   start(root, objective, attachments, delivery = 'followup') {
+    assertRouteAllowed(root.model.current(), this.policy().blockedModels ?? [])
     const board = this.open(root, objective)
     try {
       if (delivery === 'prompt') {
@@ -133,6 +153,8 @@ export class SwarmRuntime {
   /** Start from live Remote configuration, falling back to the legacy coordinator flow. */
   async startConfigured(root, objective, attachments, config, signal = new AbortController().signal, delivery = 'followup') {
     const assignment = resolveAutoAssignment(config, objective)
+    // Both automatic and coordinator-only followup paths inherit the root route.
+    assertRouteAllowed(root.model.current(), assignment.config.blockedModels ?? [])
     if (assignment.mode === 'followup') return this.start(root, objective, attachments, delivery)
     const routes = new Map(assignment.workers.filter(worker => worker.route).map(worker => {
       const route = worker.route
@@ -141,12 +163,15 @@ export class SwarmRuntime {
     // Reject unauthorized or unavailable configured routes before creating a board.
     await Promise.all([...routes.values()].map(route => this.validateRoute(root, route, signal)))
     signal.throwIfAborted()
+    // Validation is asynchronous; recheck the inherited coordinator route against the latest policy.
+    assertRouteAllowed(root.model.current(), this.policy().blockedModels ?? [])
     const board = this.open(root, objective)
     try {
       const selection = root.model.current()
       const defaultRoute = selection && { provider: selection.provider, model: selection.model,
         ...(selection.reasoningEffort && { reasoningEffort: selection.reasoningEffort }) }
       const delta = plan(board, { workers: assignment.workers }, defaultRoute)
+      this.validateAssignments(board, delta, assignment.config)
       // The explicit followup below is the coordinator's copy of the goal (and attachments).
       delta.update = [...(delta.update ?? []), { id: root.id, cursor: board.posts.at(-1)?.no ?? 0 }]
       await this.publish(root, board.id, delta)
@@ -172,6 +197,8 @@ export class SwarmRuntime {
 
   async validateRoute(root, route, signal, human = false) {
     if (!route) return
+    // This must precede the identical-route fast path: switching back to the current route is still forbidden.
+    assertRouteAllowed(route, this.policy().blockedModels ?? [])
     const current = root.model.current()
     // Only an identical call route may skip DSH's reasoning-effort validation.
     // Authorization below intentionally compares provider/model only.
@@ -184,6 +211,25 @@ export class SwarmRuntime {
     signal.throwIfAborted()
     if (!catalog.some(m => m.id === route.model)) throw new Error('Model is absent from the selected provider’s DSH model catalog.')
     await this.ctx.llm.resolveCallConfig(route, signal)
+    // Policy may have changed while the provider catalog or call config was in flight.
+    assertRouteAllowed(route, this.policy().blockedModels ?? [])
+  }
+
+  /** A member is blocked when either its projected or its distinct live route is blocked. */
+  assertMemberRouteAllowed(root, member) {
+    const liveRoute = member.started ? this.ctx.agents.get(member.id)?.model?.current?.() : undefined
+    const effectiveRoute = member.route ?? liveRoute ?? root.model.current()
+    assertRouteAllowed(effectiveRoute, this.policy().blockedModels ?? [])
+    if (liveRoute && !sameRoute(liveRoute, effectiveRoute)) {
+      assertRouteAllowed(liveRoute, this.policy().blockedModels ?? [])
+    }
+  }
+
+  /** The sole Host prompt sink for both Web and slash-command direct messages. */
+  async promptMember(root, member, text, signal) {
+    this.assertMemberRouteAllowed(root, member)
+    return this.ctx.subagents.prompt({ requestId: randomUUID(), childSessionId: member.id,
+      delivery: 'steer', content: [{ type: 'text', text }] }, signal)
   }
 
   pending(board, m) {
@@ -195,6 +241,8 @@ export class SwarmRuntime {
   }
 
   async publish(root, id, delta) {
+    const board = this.current(root, id)
+    if (board) this.validateAssignments(board, delta)
     this.change(root, id, delta)
     await this.deliver(root, id)
   }
@@ -228,32 +276,44 @@ export class SwarmRuntime {
   async drain({ root, boardId, memberId, controller }) {
     const signal = controller.signal
     for (;;) {
-      const board = this.current(root, boardId)
+      let board = this.current(root, boardId)
       if (!board || signal.aborted) return
-      const m = board.members.find(m => m.id === memberId)
-      const pending = this.pending(board, m)
+      let m = board.members.find(m => m.id === memberId)
+      let pending = this.pending(board, m)
       if (!pending.length) return
-      const text = pending.map(line).join('\n\n')
       try {
         // Flush the public outbox before handing an assignment to another Session.
         await this.ctx.sessions.flush(root.session)
-        const current = this.current(root, boardId)?.members.find(item => item.id === m.id)
-        if (signal.aborted || !current || current.state === 'killed' || current.state === 'paused') return
+        board = this.current(root, boardId)
+        const current = board?.members.find(item => item.id === m.id)
+        // A running turn owns its current model and outbox. Do not interrupt it or advance its cursor;
+        // onEnd will make it waiting and schedule the next delivery through the policy gate below.
+        if (signal.aborted || !current || ['killed', 'paused', 'working'].includes(current.state)) return
+        // Use one post-flush snapshot for pending work, branching, policy checks and activation options.
+        // If another path already consumed the outbox, refreshing pending prevents a duplicate delivery.
+        m = current
+        pending = this.pending(board, m)
+        if (!pending.length) return
+        const text = pending.map(line).join('\n\n')
         if (m.role === 'coordinator') {
           root.steer(createUserMessage({ source: { kind: 'agy-swarm', form: 'notice', summary: 'Swarm board' }, content: blocks(text) }))
-        } else if (m.started) {
-          await this.ctx.subagents.sendMessage(root, m.id, blocks(text), { signal })
         } else {
-          const prompt = `Swarm objective:\n${board.objective}\n\nYou are @${m.name} (${m.role}). Your public brief:\n${m.brief}\n\nShared board:\n${text}`
-          const activation = await this.ctx.subagents.startActivation({
-            provider: 'spawn', parent: root, childId: m.id, name: this.hostName(m), label: '@' + m.name,
-            prompt: blocks(prompt), delivery: 'caller', signal,
-            maxDepth: this.ctx.subagents.resolveMaxDepth(),
-            ...(m.route && { agentOptions: m.route }), ...(m.cwd && { cwd: m.cwd }),
-          })
-          // Lifecycle events cover cold resumes too. Always observe the receipt's rejection.
-          activation.result.catch(e => this.ctx.logger.warn('Swarm child settlement: ' + faultText(e)))
-          if (signal.aborted || !this.current(root, boardId)) { await activation.dispose(); return }
+          // Native selection and the board projection can be briefly out of sync; either one may block.
+          this.assertMemberRouteAllowed(root, m)
+          if (m.started) {
+            await this.ctx.subagents.sendMessage(root, m.id, blocks(text), { signal })
+          } else {
+            const prompt = `Swarm objective:\n${board.objective}\n\nYou are @${m.name} (${m.role}). Your public brief:\n${m.brief}\n\nShared board:\n${text}`
+            const activation = await this.ctx.subagents.startActivation({
+              provider: 'spawn', parent: root, childId: m.id, name: this.hostName(m), label: '@' + m.name,
+              prompt: blocks(prompt), delivery: 'caller', signal,
+              maxDepth: this.ctx.subagents.resolveMaxDepth(),
+              ...(m.route && { agentOptions: m.route }), ...(m.cwd && { cwd: m.cwd }),
+            })
+            // Lifecycle events cover cold resumes too. Always observe the receipt's rejection.
+            activation.result.catch(e => this.ctx.logger.warn('Swarm child settlement: ' + faultText(e)))
+            if (signal.aborted || !this.current(root, boardId)) { await activation.dispose(); return }
+          }
         }
         if (!signal.aborted && this.current(root, boardId)) {
           this.change(root, boardId, { update: [{ id: m.id, started: true, cursor: pending.at(-1).no }] })
@@ -339,7 +399,14 @@ export class SwarmRuntime {
     const m = parentBoard?.members.find(m => m.id === agent.id)
     if (parentBoard?.phase === 'active' && m && m.state !== 'killed') {
       if (m.pendingRoute) {
-        if (!sameRoute(agent.model.current(), m.route)) agent.model.select(m.route)
+        const route = m.route ?? agent.model.current()
+        try { assertRouteAllowed(route, this.policy().blockedModels ?? []) }
+        catch (error) {
+          // Keep pendingRoute intact so a later policy change can safely retry; never select the blocked model.
+          this.pause(parent, parentBoard.id, m, faultText(error))
+          return
+        }
+        if (!sameRoute(agent.model.current(), route)) agent.model.select(route)
         this.change(parent, parentBoard.id, { update: [{ id: m.id, pendingRoute: false }] })
       }
       if (!this.epochs.has(m.id)) this.epochs.set(m.id, { root: parent })

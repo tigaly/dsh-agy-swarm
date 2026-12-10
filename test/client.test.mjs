@@ -15,12 +15,14 @@ const endMarker = '// __AGY_PURE_END__'
 const start = source.indexOf(startMarker)
 const end = source.indexOf(endMarker)
 assert.ok(start >= 0 && end > start, 'pure-function extraction markers must exist')
-const context = vm.createContext({ PACKAGE: 'dsh-agy-swarm' })
+const context = vm.createContext({ PACKAGE: 'dsh-agy-swarm', URL })
 vm.runInContext(`${source.slice(start + startMarker.length, end)}\nglobalThis.pureApi = {
   unwrapRemoteResult, descriptorsFor, argsCodec, createWorker, createRule, isPlainObject, stableJson,
   normalizeConfig, cleanConfig, validateConfig, parseKeywords, utf8Length, moveItem,
   prepareOptions, buildRule, addTeamRule, findMatchingTeam, teamSelectionKey, commonWorkerRoute, updateRuleTaskTypes, withWorkerRole, uniqueAlias, withConfigurationMetadata,
   commandBoardId, commandMatchesBoard, boardStats, filterPosts, buildGraph,
+  browserStorage, normalizeWhaleTab, whaleTabStorageKey, readWhaleTab, writeWhaleTab, initialWhaleTab,
+  whaleDeepLink, parseWhaleDeepLink, writeConversationViewPreference,
   scrollTimelineToLatest, timelineFollowsLatest, timelineOuterScroller, timelineScroller, timelineScrollTarget,
   hexRadii, buildHoneycomb, buildMentionEdges, hexAvatarLayout,
   memberLabel, memberIdentity, memberTitle, collectDisplayNames, fillDisplayNames, withWorkerRole, objectiveTailOf,
@@ -119,6 +121,69 @@ test('configuration normalization, cleaning and optional worker fields', () => {
   assert.equal('reasoningEffort' in clean.rules[0].workers[0], false)
   assert.equal(clean.rules[0].workers[0].cwd, 'D:\\pi')
   assert.equal(pure.validateConfig(validConfig()).length, 0)
+})
+
+test('model blacklist and round limits survive client cleaning and Host normalization', () => {
+  const defaults = pure.normalizeConfig(null)
+  assert.deepEqual(Array.from(defaults.blockedModels), [])
+  assert.equal(defaults.maxWorkersPerRound, 8)
+  const config = validConfig()
+  config.blockedModels = [' other/moma/kimi-k3.1-pro ', '', 'moma/moma/kimi-k3.1-pro']
+  config.maxWorkersPerRound = 12
+  const clean = pure.cleanConfig(config)
+  assert.deepEqual(Array.from(clean.blockedModels), ['other/moma/kimi-k3.1-pro', 'moma/moma/kimi-k3.1-pro'])
+  assert.equal(clean.maxWorkersPerRound, 12)
+  assert.equal(pure.validateConfig(clean).length, 0, 'model ids may contain additional slashes')
+  const host = hostNormalizeConfig(JSON.parse(JSON.stringify(clean)))
+  assert.deepEqual(host.blockedModels, clean.blockedModels)
+  assert.equal(host.maxWorkersPerRound, 12)
+  for (const entry of ['missing-slash', '/model', 'provider/', ' / ']) {
+    const invalid = { ...config, blockedModels: [entry] }
+    assert.ok(pure.validateConfig(invalid).some(issue => issue.path === 'blockedModels' && issue.code === 'blockedModel'), entry)
+  }
+  for (const value of [0, 33, 1.5, '', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.ok(pure.validateConfig({ ...config, maxWorkersPerRound: value }).some(issue => issue.path === 'maxWorkersPerRound'))
+  }
+  assert.ok(pure.validateConfig({ ...config, blockedModels: Array.from({ length: 65 }, (_, i) => `p${i}/m`) }).some(issue => issue.path === 'blockedModels' && issue.code === 'tooMany'))
+})
+
+test('per-session tab memory validates values and deep links take precedence', () => {
+  const values = new Map()
+  const storage = { getItem: key => values.has(key) ? values.get(key) : null, setItem: (key, value) => values.set(key, String(value)) }
+  assert.equal(pure.whaleTabStorageKey('session-A'), 'agy-swarm:tab:session-A')
+  assert.equal(pure.writeWhaleTab(storage, 'session-A', 'messages'), 'messages')
+  assert.equal(pure.writeWhaleTab(storage, 'session-B', 'graph'), 'graph')
+  assert.equal(pure.readWhaleTab(storage, 'session-A'), 'messages')
+  assert.equal(pure.readWhaleTab(storage, 'session-B'), 'graph')
+  assert.equal(pure.readWhaleTab(storage, 'missing'), 'overview')
+  values.set('agy-swarm:tab:session-A', 'not-a-tab')
+  assert.equal(pure.readWhaleTab(storage, 'session-A'), 'overview')
+  values.set('agy-swarm:tab:session-A', 'messages')
+  assert.equal(pure.initialWhaleTab(storage, 'session-A', { hash: '#whale-pod/graph/session-A' }), 'graph')
+  assert.equal(pure.initialWhaleTab(storage, 'session-A', { hash: '#whale-pod/graph/session-B' }), 'messages')
+  const throwing = { getItem() { throw new Error('denied') }, setItem() { throw new Error('denied') } }
+  assert.equal(pure.readWhaleTab(throwing, 'session-A'), 'overview')
+  assert.equal(pure.writeWhaleTab(throwing, 'session-A', 'members'), 'members')
+})
+
+test('Whale Pod deep links accept canonical tabs and aliases and reject missing or malformed parts', () => {
+  assert.equal(pure.whaleDeepLink('session-A', 'board'), '#whale-pod/messages/session-A')
+  const canonical = pure.parseWhaleDeepLink('http://127.0.0.1:63472/#whale-pod/messages/session-A')
+  assert.equal(canonical.view, 'agy-swarm')
+  assert.equal(canonical.tab, 'messages')
+  assert.equal(canonical.sessionId, 'session-A')
+  assert.equal(pure.parseWhaleDeepLink('#whale-pod/overview/session-A').tab, 'overview')
+  assert.equal(pure.parseWhaleDeepLink('#whale-pod/discussion/session-A').tab, 'messages')
+  assert.equal(pure.parseWhaleDeepLink('#whale-pod/messages/session%2F1').sessionId, 'session/1')
+  for (const value of ['', '#other', '#whale-pod/messages', '#whale-pod/unknown/session-A', '#whale-pod//session-A', '#whale-pod/messages/%E0%A4%A']) {
+    assert.equal(pure.parseWhaleDeepLink(value), null, value)
+  }
+  const values = new Map([['dsh.conversation.session-A', JSON.stringify({ draft: 'keep me', view: 'chat' })]])
+  const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) }
+  assert.equal(pure.writeConversationViewPreference(storage, 'session-A'), true)
+  const saved = JSON.parse(values.get('dsh.conversation.session-A'))
+  assert.equal(saved.draft, 'keep me')
+  assert.equal(saved.view, 'agy-swarm')
 })
 
 test('clean client payloads are accepted by the actual Host config normalizer', () => {
@@ -417,21 +482,35 @@ test('module registers settings, session conversation tab and legacy slots witho
   client.apply(ctx)
   assert.equal(dictionaries.length, 1)
   assert.equal(dictionaries[0][0], 'dsh-agy-swarm')
-  assert.equal(registrations.length, 7)
-  const bySlot = new Map(registrations.map(item => [item.injected, item.registration.descriptor]))
-  assert.equal(bySlot.get('settings.section').id, 'agy-swarm')
-  assert.equal(bySlot.get('settings.section').order, 12)
-  assert.equal(bySlot.get('settings.section').label(), 'settings.tab')
-  assert.equal(bySlot.get('settings.section').locale, 'dsh-agy-swarm')
-  assert.equal(bySlot.get('settings.section.icon').id, 'agy-swarm')
+  assert.equal(registrations.length, 12)
+  const bySlot = new Map()
+  for (const item of registrations) {
+    const entries = bySlot.get(item.injected) ?? []
+    entries.push(item.registration.descriptor)
+    bySlot.set(item.injected, entries)
+  }
+  const only = name => bySlot.get(name)?.[0]
+  assert.equal(only('settings.section').id, 'agy-swarm')
+  assert.equal(only('settings.section').order, 12)
+  assert.equal(only('settings.section').label(), 'settings.tab')
+  assert.equal(only('settings.section').locale, 'dsh-agy-swarm')
+  assert.equal(only('settings.section.icon').id, 'agy-swarm')
   assert.equal(bySlot.has('settings.plugins.tab'), false)
-  assert.equal(bySlot.get('conversation.view').id, 'agy-swarm')
-  assert.equal(bySlot.get('conversation.view').order, 20)
-  assert.equal(bySlot.get('conversation.view').label(), 'tab')
-  assert.equal(bySlot.get('conversation.chat.commandview').key, 'swarm')
-  assert.equal(bySlot.get('conversation.session.header.actions.subagent.footer').id, 'agy-swarm-live')
-  assert.equal(bySlot.get('conversation.session.panel.section').id, 'agy-swarm-panel')
-  const modeSlot = bySlot.get('conversation.input.model.options')
+  assert.equal(only('conversation.view').id, 'agy-swarm')
+  assert.equal(only('conversation.view').order, 20)
+  assert.equal(only('conversation.view').label(), 'tab')
+  assert.equal(only('conversation.chat.commandview').key, 'swarm')
+  assert.equal(only('conversation.session.header.actions.subagent.footer').id, 'agy-swarm-live')
+  assert.equal(only('conversation.session.panel.section').id, 'agy-swarm-panel')
+  assert.equal(only('conversation.session.header.actions').id, 'agy-swarm-navigation')
+  for (const [slot, prefix] of [['sidebar.workspaces.session.row.action', 'row'], ['sidebar.workspaces.session.menu.item', 'menu']]) {
+    const entries = bySlot.get(slot)
+    assert.deepEqual(entries.map(entry => entry.id), ['agy-swarm-overview', 'agy-swarm-messages'], `${prefix} entries`)
+    assert.deepEqual(entries.map(entry => entry.order), [300, 310])
+    assert.ok(entries.every(entry => entry.locale === 'dsh-agy-swarm' && typeof entry.inject === 'function'))
+    assert.equal(typeof entries[0].inject().openWhale, 'function')
+  }
+  const modeSlot = only('conversation.input.model.options')
   assert.equal(modeSlot.id, 'agy-swarm-mode')
   assert.equal(modeSlot.locale, 'dsh-agy-swarm')
   // list slot 按 priority 再 order 排序；显式 order 保证我们的行恒定紧贴内置行、不随激活次序漂移。
@@ -439,6 +518,95 @@ test('module registers settings, session conversation tab and legacy slots witho
   assert.equal(typeof modeSlot.inject, 'function')
   assert.deepEqual(Object.keys(modeSlot.inject('session-1')), ['setAutoMode'])
   assert.ok(registrations.every(item => typeof item.registration.component === 'function'))
+})
+
+test('sidebar entries compose real owner and injected props and navigate warm or cold sessions correctly', () => {
+  let client
+  const values = new Map(), opened = [], selected = [], activated = [], events = [], hashes = []
+  const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)) }
+  const location = { href: 'http://127.0.0.1:63472/', hash: '' }
+  const React = {
+    Fragment: 'fragment',
+    createElement: (type, props, ...children) => ({ type, props: { ...(props ?? {}), children: children.flat(Infinity) } }),
+    useEffect(create) { create() },
+  }
+  const sandbox = {
+    URL, localStorage: storage, location,
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail } },
+    dispatchEvent(event) { events.push(event) },
+    window: {
+      location,
+      history: { state: null, replaceState(_state, _title, url) { location.hash = url.hash; hashes.push(url.hash) } },
+      addEventListener() {}, removeEventListener() {},
+      __ModuleLoader__: { load({ factory }) { client = factory(() => React) } },
+    },
+  }
+  vm.runInNewContext(source, sandbox, { filename: clientPath })
+  const registrations = []
+  const ctx = {
+    effect(callback) { callback() },
+    locale: { register() {}, bind() { return key => key } },
+    slots: {
+      inject(name, register) { registrations.push({ name, ...register() }) },
+      register(descriptor, component) { return { descriptor, component } },
+    },
+    remote: {},
+    get(name) {
+      if (name === 'uiWorkspace') return { openSession: id => opened.push(id) }
+      if (name === 'uiConversation') return { binding: id => ({ activate: view => activated.push([id, view]) }) }
+      return null
+    },
+  }
+  client.apply(ctx)
+  const findAll = (node, predicate, found = []) => {
+    if (node === null || node === undefined || typeof node !== 'object') return found
+    if (Array.isArray(node)) { for (const child of node) findAll(child, predicate, found); return found }
+    if (predicate(node)) found.push(node)
+    findAll(node.props?.children, predicate, found)
+    return found
+  }
+  const entry = (name, id) => registrations.find(item => item.name === name && item.descriptor.id === id)
+  const renderEntry = (registration, sessionId, extra = {}) => {
+    const owner = { sessionId, displayTitle: `Title for ${sessionId}` }
+    const props = { ...owner, ...registration.descriptor.inject(), ...extra }
+    return { props, tree: registration.component(props) }
+  }
+  const click = (registration, sessionId, extra = {}) => {
+    const rendered = renderEntry(registration, sessionId, extra)
+    const button = findAll(rendered.tree, node => typeof node.props?.onClick === 'function' &&
+      (node.props?.className === 'agy-sidebar-action' || node.props?.className === 'agy-sidebar-menu-item'))[0]
+    assert.ok(button, 'the entry renders a clickable button')
+    assert.doesNotMatch(button.props['aria-label'] ?? '', /undefined/)
+    button.props.onClick()
+    return rendered.props
+  }
+
+  const coldMessages = entry('sidebar.workspaces.session.row.action', 'agy-swarm-messages')
+  const coldProps = click(coldMessages, 'cold-session')
+  assert.equal(coldProps.tab, 'messages')
+  assert.equal(values.get('agy-swarm:tab:cold-session'), 'messages')
+  assert.deepEqual(opened, ['cold-session'], 'only a session without a warm bridge is opened')
+
+  const bridge = entry('conversation.session.header.actions', 'agy-swarm-navigation')
+  // RC5 ui-session BUILTIN_SOURCE supplies sessionId as a SessionStandardProp even though this slot's owner props are {}.
+  const headerOwnerProps = {}, headerStandardProps = { sessionId: 'warm-session' }
+  bridge.component({ ...headerStandardProps, ...headerOwnerProps, selectView: view => selected.push(view) })
+  const overviewProps = click(entry('sidebar.workspaces.session.row.action', 'agy-swarm-overview'), 'warm-session')
+  assert.equal(overviewProps.tab, 'overview')
+  assert.equal(values.get('agy-swarm:tab:warm-session'), 'overview')
+  assert.equal(selected.at(-1), 'agy-swarm')
+  assert.equal(events.at(-1).detail.tab, 'overview')
+  assert.deepEqual(activated.at(-1), ['warm-session', 'agy-swarm'])
+  let dismissed = 0
+  const messageProps = click(entry('sidebar.workspaces.session.menu.item', 'agy-swarm-messages'), 'warm-session',
+    { useMenuOpenState: () => [true, () => { dismissed += 1 }] })
+  assert.equal(messageProps.tab, 'messages')
+  assert.equal(values.get('agy-swarm:tab:warm-session'), 'messages')
+  assert.equal(events.at(-1).detail.tab, 'messages')
+  assert.equal(dismissed, 1)
+  assert.deepEqual(opened, ['cold-session'], 'warm navigation never reopens the session')
+  assert.equal(selected.length, 2)
+  assert.ok(hashes.at(-1).endsWith('#whale-pod/messages/warm-session'))
 })
 
 test('zh/en dictionaries have parity and cover literal and dynamic UI keys', () => {
@@ -458,8 +626,9 @@ test('zh/en dictionaries have parity and cover literal and dynamic UI keys', () 
     phase: ['active', 'complete', 'stopped'],
     stats: ['members', 'workers', 'working', 'pending', 'passed', 'posts'],
     'composer.placeholder': ['public', 'direct'],
-    validation: ['required', 'quietMs', 'duplicateRule', 'duplicateRuleId', 'alias', 'tooLong', 'tooMany',
+    validation: ['required', 'quietMs', 'maxWorkersPerRound', 'blockedModel', 'duplicateRule', 'duplicateRuleId', 'alias', 'tooLong', 'tooMany',
       'tooManyWorkers', 'tooManyBytes', 'keywords', 'workers', 'duplicateWorker', 'duplicateWorkerGlobal', 'groupCollision', 'malformed'],
+    'sidebar.open': ['overview', 'messages'],
   }
   for (const [prefix, values] of Object.entries(groups)) for (const value of values) dynamicKeys.push(`${prefix}.${value}`)
   for (const key of new Set([...literalKeys, ...dynamicKeys])) {
@@ -473,8 +642,8 @@ test('session and board scopes remount and clear sensitive unsent drafts', async
   const componentEnd = source.indexOf('\nfunction apply(', componentStart)
   assert.ok(componentStart >= 0 && componentEnd > componentStart)
   const snippet = source.slice(componentStart, componentEnd).replace(
-    'return { SettingsPage, SessionPage, LivePanel, CommandView, ModeRow }',
-    'return { SettingsPage, SessionPage, LivePanel, CommandView, ModeRow, StartBoard, Composer, MemberCard, Tabs }',
+    'return { SettingsPage, SessionPage, LivePanel, CommandView, ModeRow, SidebarAction, SidebarMenuAction }',
+    'return { SettingsPage, SessionPage, LivePanel, CommandView, ModeRow, StartBoard, Composer, MemberCard, Tabs, SidebarAction, SidebarMenuAction }',
   )
   let hooks = [], cursor = 0, pendingEffects = []
   const depsChanged = (a, b) => !a || !b || a.length !== b.length || a.some((value, index) => !Object.is(value, b[index]))
@@ -587,13 +756,31 @@ test('session and board scopes remount and clear sensitive unsent drafts', async
   assert.equal(composer.props.mode, 'public')
   assert.equal(composer.props.target, '')
   assert.ok(findAll(tree, node => node.type === components.MemberCard).every(node => node.props.key.startsWith(`member-session-B-${projected.id}-`)))
+
+  const opened = []
+  const openWhale = (...args) => opened.push(args)
+  tree = render(components.SidebarAction, { sessionId: 'session-A', tab: 'overview', openWhale }, true)
+  const rowAction = findAll(tree, node => node.props?.className === 'agy-sidebar-action')[0]
+  assert.equal(rowAction.props['aria-label'], 'sidebar.open.overview')
+  assert.equal(rowAction.props['data-agy-swarm-tab'], 'overview')
+  rowAction.props.onClick()
+  assert.deepEqual(opened[0], ['session-A', 'overview'])
+  let dismissed = 0
+  tree = render(components.SidebarMenuAction, { sessionId: 'session-A', tab: 'messages', openWhale,
+    useMenuOpenState: () => [true, () => { dismissed += 1 }] }, true)
+  const menuAction = findAll(tree, node => node.props?.className === 'agy-sidebar-menu-item')[0]
+  assert.equal(menuAction.props.role, 'menuitem')
+  assert.equal(menuAction.props['data-agy-swarm-tab'], 'messages')
+  menuAction.props.onClick()
+  assert.equal(dismissed, 1)
+  assert.deepEqual(opened[1], ['session-A', 'messages'])
 })
 
 function createSettingsHarness(remoteCall) {
   const componentStart = source.indexOf('function createComponents(')
   const componentEnd = source.indexOf('\nfunction apply(', componentStart)
   const snippet = source.slice(componentStart, componentEnd).replace(
-    'return { SettingsPage, SessionPage, LivePanel, CommandView, ModeRow }',
+    'return { SettingsPage, SessionPage, LivePanel, CommandView, ModeRow, SidebarAction, SidebarMenuAction }',
     'return { SettingsPage, SessionPage, LivePanel, CommandView, ModeRow, TaskTypePicker, TemplatePicker, Field, RouteSelect }',
   )
   let hooks = [], cursor = 0, pendingEffects = [], tree, language = 'zh'
@@ -693,6 +880,30 @@ test('settings team CTA is idempotent across repeated clicks and double clicks',
   ui.render()
   assert.equal(ui.rules().length, 1, 'repeated and double clicks must not append duplicate rules')
   assert.ok(ui.text(ui.tree).includes('settings.teamExists'))
+})
+
+test('settings access controls save exact entries and keep Host validation errors in their section', async () => {
+  let payload
+  const message = 'Model other/moma/kimi-k3.1-pro is blocked for this Whale Pod. Remove it from blockedModels or pick another model.'
+  const remote = async (key, args) => {
+    if (key === 'config') return { config: { quietMs: 30000, autoAssign: true, rules: [], blockedModels: [], maxWorkersPerRound: 8 } }
+    if (key === 'options') return configurationOptions()
+    if (key === 'saveConfig') { payload = args.config; throw new Error(message) }
+    throw new Error(`unused ${key}`)
+  }
+  const ui = createSettingsHarness(remote)
+  ui.render(); await ui.flush()
+  const blocked = ui.findAll(ui.tree, node => node.type?.name === 'Field' && node.props?.path === 'blockedModels')[0].props.children[0]
+  blocked.props.onChange({ target: { value: 'other/moma/kimi-k3.1-pro' } })
+  const maximum = ui.findAll(ui.tree, node => node.type?.name === 'Field' && node.props?.path === 'maxWorkersPerRound')[0].props.children[0]
+  maximum.props.onChange({ target: { value: '12', valueAsNumber: 12 } })
+  ui.render()
+  await ui.button('action.save').props.onClick(); await ui.flush()
+  assert.deepEqual(Array.from(payload.blockedModels), ['other/moma/kimi-k3.1-pro'])
+  assert.equal(payload.maxWorkersPerRound, 12)
+  const section = ui.findAll(ui.tree, node => node.props?.['aria-label'] === 'settings.access')[0]
+  assert.ok(ui.text(section).includes(message), 'the raw Host error remains visible in the access section')
+  ui.unmount()
 })
 
 test('language switching localizes options without reloading or overwriting a dirty draft', async () => {

@@ -8,7 +8,7 @@
 
 ```sh
 dsh --profile swarm-acceptance --from-default-profile web --dump-config
-dsh plugin --profile swarm-acceptance add ./dsh-agy-swarm-0.7.10.tgz
+dsh plugin --profile swarm-acceptance add ./dsh-agy-swarm-0.7.11.tgz
 dsh --profile swarm-acceptance --dump-config
 dsh --profile swarm-acceptance
 ```
@@ -59,24 +59,75 @@ dsh --profile swarm-acceptance
 
 ## 可单独运行的回归用例
 
-从**源码仓库**运行以下命令；0.6.3 发布 tgz 不含 `test/` 和 `tools/`，不能只解包发布包来跑源码回归。`npm ci` 使用源码中的锁文件。此组用例使用内存会话和受控的子代理接口，覆盖编号、过期复核、返工、重放、容量、提及、暂停和停滞监控。真实 DSH 对话和 Web 界面由上面的步骤覆盖。
+从**源码仓库**运行以下命令；发布 tgz 不含 `test/` 和 `tools/`，不能只解包发布包来跑源码回归。此组用例使用内存会话和受控的子代理接口，覆盖编号、过期复核、返工、重放、容量、提及、暂停和停滞监控。真实 DSH 对话和 Web 界面由上面的步骤覆盖。
+
+R7 选择 **npm + `package-lock.json`（lockfileVersion 3）**，因为仓库既有脚本和验收命令都使用 npm，不再引入第二套包管理器。前置条件是 Node `>=24.9.0` 与可访问锁文件 registry 的网络；`npm ci` 会严格按锁文件安装 RC 开发依赖，不修改 manifest，也不需要复制任何已有 `node_modules`。
 
 ```sh
 npm ci --ignore-scripts
 npm test
 ```
 
-2026-12-10 在 0.6.3 基线 `8ded2f5`、Node `v24.22.3` 实跑：`tests 121 / pass 107 / fail 0 / skipped 14`。这 14 项是未设置 `SWARM_PREVIEW_BROWSER_TEST=1` 时跳过的真实 Edge 场景，不应写成 121 项全部执行或通过。
+未设置 `SWARM_PREVIEW_BROWSER_TEST=1` 时，真实 Edge 场景会明确显示为 skipped；跳过数必须和这类场景数量一致，不能把 skipped 写成 pass。
+
+2026-12-10 R7 在独立 worktree（不复制原 `node_modules`）、Node `v24.22.3` / npm `11.17.0` 实测：`npm ci --ignore-scripts` 新增 24 包，随后 `npm test` 为 `tests 150 / pass 136 / fail 0 / skipped 14`；其中 150 包含新增 3 项 R7 基础设施检查，14 项均为未开启环境变量的真实 Edge 场景。后续合入其他功能测试后总数会增加，应记录当次真实输出。
+
+### 干净副本与可移植 runtime 解析
+
+标准干净验收使用独立 worktree，而不是复用当前目录的依赖：
+
+```sh
+git worktree add --detach N:/pi-tmp/swarm-r7-clean HEAD
+cd N:/pi-tmp/swarm-r7-clean
+npm ci --ignore-scripts
+npm test
+```
+
+请使用一个全新的目标目录；验证未提交补丁时只同步源码/锁文件，**不要**复制 `node_modules`。本轮锁文件生成于源工作区 `D:/pi/dsh-agy-swarm`：先建立上述 worktree，再把该工作区中含未提交改动的 `package-lock.json` 与 R7 变更文件同步到 `N:/pi-tmp/r7-worktree`，最后在目标 worktree 执行安装和测试。`git archive HEAD` 只包含已提交内容，不会带上尚未提交的锁文件；直接照 archive 命令导出旧 HEAD 会再次触发缺锁文件错误。
+
+目前 `test/whale-ui.test.mjs` 有两条检查调用 `git grep` / `git ls-files`，因此纯 `git archive` 且不含 `.git` 的导出目录不适合作为全量验收环境；这两条当前会明确失败，而不是自动 skip。若只验收导出源码，需要人工排除这两条 Git 元数据扫描并记录 2 条未覆盖；完整发布验收仍必须使用 `git clone` / `git worktree`。
+
+`tools/test-loader.mjs` 按以下顺序解析 `@deepseek-ai/*`：
+
+1. 显式 `DSH_RUNTIME_ENTRY=/path/to/extracted/dsh/index.js`（或 `DSH_ASAR=/path/to/app.asar`，但必须有对应的 `app.asar.unpacked` 兄弟目录）；显式通道优先，避免混用宿主版本。
+2. 未显式指定时，优先使用 `npm ci` 安装的本地锁定 devDependencies，普通离线回归不依赖某台机器的 DSH 目录。
+3. 本地包不存在时，自动探测项目相对 `.runtime/dsh/index.js` 和 Windows/macOS/Linux 常见安装位置。
+
+显式路径不存在会给出可读错误，不再回退到 `N:/pi-tmp/dsh-asar` 等个人路径。`tools/release-check.mjs` 对未提供 runtime 的宿主通道标记 `SKIP`；离线测试则通过本地 devDependencies 正常运行，不会把缺失宿主静默伪装成通道通过。
+
+### RC / Alpha 可复现矩阵
+
+`engines.dsh` 的两个通道必须分别记录，不能用一次 RC 结果代替 Alpha：
+
+```sh
+# 只校验锁文件；未提供 runtime 的通道明确 SKIP，矩阵显示 INCOMPLETE
+npm run release:check
+
+# RC 包通道：使用 npm ci 锁定的 0.2.2-rc.5，先核对真实包版本再跑 npm test
+npm run release:check -- --channel rc --runtime ./index.js
+
+# 真宿主通道：分别传入对应版本解包后的入口；加 --browser 同时跑真实 Edge
+npm run release:check -- --channel rc --runtime /path/to/rc/dsh/index.js --browser
+npm run release:check -- --channel alpha --runtime /path/to/alpha/dsh/index.js --browser
+```
+
+也可用 `DSH_RC_RUNTIME`、`DSH_ALPHA_RUNTIME` 一次提供两个入口。脚本读取 `dsh-llm`、`dsh-session`、`dsh-tools` 的实际版本，发现错通道会立即失败。没有 Alpha runtime 时只能记录 `SKIP alpha / matrix INCOMPLETE`，不得声称 Alpha 已通过；真实 Web profile 验收仍按本文开头步骤执行。
 
 ### 会话面板与关系图的真实浏览器回归
 
-下面这个测试文件含 4 项静态契约检查和 14 项真实 Edge（headless + CDP）场景。真实浏览器部分直接对渲染后的会话面板发滚轮事件、测量页签位置、全屏容器尺寸和圆形节点/圆内头像比例，不使用 mock 浏览器。React UMD 从仓库 `node_modules`、DSH profile 或 `N:\pi-tmp\swarm-preview-deps` 自动探测。
+`test/visual/preview-harness.test.mjs` 含 4 项静态契约检查和 14 项真实 Edge（headless + CDP）场景。真实浏览器部分直接对渲染后的会话面板发滚轮事件、测量页签位置、全屏容器尺寸和圆形节点/圆内头像比例，不使用 mock 浏览器。React UMD 从仓库 `node_modules`、DSH profile 或 `N:\pi-tmp\swarm-preview-deps` 自动探测。
 
 ```sh
 SWARM_PREVIEW_BROWSER_TEST=1 node --test test/visual/preview-harness.test.mjs
 ```
 
-2026-12-10 在同一基线实跑上述命令：18/18 通过（4 项静态检查 + 14 项真实 Edge），失败 0、跳过 0。其中与面板/关系图修复直接相关的是：
+「回到最新」共用 `tools/preview/edge.mjs` 的 `waitForScrollStable()`：它按真实滚动器逐帧采样，要求 `scrollTop` 连续多帧稳定且确实到底；超时输出 selector、`scrollTop`、`scrollHeight`、`clientHeight` 与剩余距离，不用固定 sleep 或断言重试掩盖动画竞态。下面命令可单独复跑三条相关场景；发布前连续执行三次，三次都应是 `tests 3 / pass 3 / fail 0 / skipped 0`：
+
+```sh
+SWARM_PREVIEW_BROWSER_TEST=1 node --test --test-name-pattern="scrolling up reveals latest|new posts preserve scroll-back|unconstrained Host page follows document scrolling" test/visual/preview-harness.test.mjs
+```
+
+历史基线记录：2026-12-10 在 0.6.3 基线 `8ded2f5`、Node `v24.22.3` 实跑为 `tests 121 / pass 107 / fail 0 / skipped 14`；同一基线浏览器文件为 18/18 通过。当前变更的计数以当次命令输出为准，不能沿用历史数字。与面板/关系图修复直接相关的是：
 
 | 用例 | 断言 |
 | --- | --- |

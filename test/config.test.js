@@ -6,7 +6,7 @@ const worker = (name = 'alice', extra = {}) => ({ name, brief: `Task for ${name}
 const rule = (id = 'api', extra = {}) => ({ id, name: id, enabled: true, match: 'any', keywords: ['api'], workers: [worker()], ...extra })
 
 test('defaults, stable generated ids, trimming, keyword dedupe and optional fields normalize', () => {
-  assert.deepEqual(normalizeConfig(), { quietMs: 30_000, autoAssign: true, rules: [] })
+  assert.deepEqual(normalizeConfig(), { quietMs: 30_000, autoAssign: true, blockedModels: [], maxWorkersPerRound: 8, rules: [] })
   const source = rule('  rule-1  ', { name: '  API work  ', keywords: [' API ', 'api', ' Docs '],
     workers: [worker('alice', { reasoningEffort: ' high ', group: ' devs ', cwd: ' D:\\work ', unknown: true })], unknown: true })
   const first = normalizeConfig({ quietMs: 0, autoAssign: true, rules: [source] })
@@ -20,7 +20,44 @@ test('defaults, stable generated ids, trimming, keyword dedupe and optional fiel
   assert.match(generated.rules[0].id, /^[0-9a-f-]{36}$/)
   assert.equal(normalizeConfig(generated).rules[0].id, generated.rules[0].id)
   assert.deepEqual(normalizeConfig({ quietMs: 1, autoAssign: false, rules: [], extra: 'discard' }),
-    { quietMs: 1, autoAssign: false, rules: [] })
+    { quietMs: 1, autoAssign: false, blockedModels: [], maxWorkersPerRound: 8, rules: [] })
+})
+
+test('blockedModels trims both route segments, preserves model slashes and stays case-sensitive', () => {
+  const config = normalizeConfig({ blockedModels: [
+    '  gateway / moma/kimi-k3.1-pro  ',
+    'test/base',
+    'TEST/BASE',
+  ] })
+  assert.deepEqual(config.blockedModels, ['gateway/moma/kimi-k3.1-pro', 'test/base', 'TEST/BASE'])
+  assert.doesNotThrow(() => normalizeConfig({ blockedModels: ['test/base'], rules: [rule('case', {
+    workers: [worker('case-worker', { provider: 'TEST', model: 'BASE' })],
+  })] }))
+  assert.throws(() => normalizeConfig({ blockedModels: ['test/base'], rules: [rule()] }), {
+    message: 'Invalid swarm configuration: rules[0].workers[0]: Model test/base is blocked for this Whale Pod. Remove it from blockedModels or pick another model.',
+  })
+  assert.throws(() => normalizeConfig({ blockedModels: ['gateway/moma/kimi-k3.1-pro'], rules: [rule('nested', {
+    workers: [worker('nested-worker', { provider: 'gateway', model: 'moma/kimi-k3.1-pro' })],
+  })] }), /Model gateway\/moma\/kimi-k3\.1-pro is blocked/)
+})
+
+test('blockedModels rejects malformed entries and enforces the 64-entry boundary', () => {
+  for (const value of ['moma', 'moma/', '/kimi', '   ', ' / ', null]) {
+    assert.throws(() => normalizeConfig({ blockedModels: ['test/base', 'test/fast', value] }), {
+      message: 'Invalid swarm configuration: blockedModels[2] must be "provider/model".',
+    })
+  }
+  const entries = Array.from({ length: LIMITS.blockedModels }, (_, index) => `test/model-${index}`)
+  assert.deepEqual(normalizeConfig({ blockedModels: entries }).blockedModels, entries)
+  assert.throws(() => normalizeConfig({ blockedModels: [...entries, 'test/overflow'] }), /blockedModels exceeds 64 entries/)
+})
+
+test('maxWorkersPerRound accepts only integers from 1 through 32', () => {
+  assert.equal(normalizeConfig().maxWorkersPerRound, 8)
+  for (const value of [1, 32]) assert.equal(normalizeConfig({ maxWorkersPerRound: value }).maxWorkersPerRound, value)
+  for (const value of [0, 33, 1.5, Number.NaN, '8']) {
+    assert.throws(() => normalizeConfig({ maxWorkersPerRound: value }), /maxWorkersPerRound must be an integer from 1 to 32/)
+  }
 })
 
 test('any/all matching is case-insensitive and merges matching workers in rule order', () => {

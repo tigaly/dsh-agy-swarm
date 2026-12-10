@@ -20,7 +20,6 @@ const scrollToTopOf = (top) => `(() => {
   element.scrollTo({ top: ${top}, behavior: 'instant' });
   return true;
 })()`;
-const scrollAtBottomOf = `(() => { const element = ${scroller}; if (!element) return true; return element.scrollHeight - element.clientHeight - element.scrollTop < 24; })()`;
 
 test('fixtures satisfy the real component config, catalog and board contracts', () => {
   const { config, options, board } = createPreviewData();
@@ -207,7 +206,7 @@ test('real Edge new posts preserve scroll-back and unread until latest is clicke
   const result = await capturePreview({
     html: await browserHtml('normal', 15000, 'session'), viewport: { width: 375, height: 800 },
     page: 'session', tab: 'messages', edgePath: findEdge(),
-    probe: async ({ evaluate, waitUntil }) => {
+    probe: async ({ evaluate, waitUntil, waitForScroll }) => {
       assert.equal(await evaluate(`(${scrollTopOf}) > 0`), true);
       await evaluate(`(${scrollToTopOf(0)})`);
       await waitUntil(`Boolean(document.querySelector('.agy-latest-button'))`);
@@ -215,6 +214,7 @@ test('real Edge new posts preserve scroll-back and unread until latest is clicke
       await waitUntil(`document.querySelector('.agy-unread-badge')?.textContent === '1'`);
       assert.equal(await evaluate(`[...document.querySelectorAll('.agy-post')].at(-1).getBoundingClientRect().top < innerHeight`), false);
       await evaluate(`document.querySelector('.agy-latest-button').click()`);
+      await waitForScroll({ atBottom: true });
       await waitUntil(`[...document.querySelectorAll('.agy-post')].at(-1).getBoundingClientRect().bottom < innerHeight`);
       assert.equal(await evaluate(`Boolean(document.querySelector('.agy-latest-button'))`), false);
     },
@@ -232,13 +232,14 @@ test('real Edge unconstrained Host page follows document scrolling and unread', 
   const result = await capturePreview({
     html: await browserHtml('normal', 15000, 'session', false), viewport: { width: 375, height: 800 },
     page: 'session', tab: 'messages', edgePath: findEdge(),
-    probe: async ({ evaluate, waitUntil }) => {
+    probe: async ({ evaluate, waitUntil, waitForScroll }) => {
       assert.equal(await evaluate(`document.scrollingElement.scrollTop > 0`), true);
       await evaluate(`window.scrollTo({ top: 0, behavior: 'instant' })`);
       await waitUntil(`Boolean(document.querySelector('.agy-latest-button'))`);
       await evaluate(`window.__previewAppendPost()`);
       await waitUntil(`document.querySelector('.agy-unread-badge')?.textContent === '1'`);
       await evaluate(`document.querySelector('.agy-latest-button').click()`);
+      await waitForScroll({ atBottom: true });
       await waitUntil(`[...document.querySelectorAll('.agy-post')].at(-1).getBoundingClientRect().bottom < innerHeight`);
     },
   });
@@ -322,7 +323,7 @@ test('real Edge mouse wheel scrolls the board, keeps tabs pinned and never snaps
   const result = await capturePreview({
     html: await browserHtml('normal', 15000, 'session'), viewport: { width: 800, height: 800 },
     page: 'session', tab: 'messages', edgePath: findEdge(),
-    probe: async ({ evaluate, waitUntil, wheel }) => {
+    probe: async ({ evaluate, waitUntil, waitForScroll, wheel }) => {
       // 0.4.1 的回归点：面板内部的 .agy-session-scroll 不可滚，却带着 overscroll-behavior:contain，
       // Chromium 会把滚轮整个吞掉。这里先确认它就是不可滚的普通盒子。
       assert.equal(await evaluate(`(() => { const element = document.querySelector('.agy-session-scroll'); return element.scrollHeight <= element.clientHeight + 1; })()`), true);
@@ -348,29 +349,21 @@ test('real Edge mouse wheel scrolls the board, keeps tabs pinned and never snaps
       await waitUntil(`(${scrollTopOf}) < ${anchor.start - 120}`, 5000, 'wheel scroll up');
       assert.equal(await evaluate(`Math.round(document.querySelector('.agy-session-header').getBoundingClientRect().top)`), anchor.pinnedAt, 'tab strip must stay pinned while the wheel scrolls the board');
       await waitUntil(`Boolean(document.querySelector('.agy-latest-button'))`, 3000, 'latest button after wheel up');
-      // 滚轮滚动是带惯性的动画：等 scrollTop 连续几帧不变再记录“用户停在这里”的位置。
-      parkedAfterWheel = await evaluate(`new Promise((resolve) => {
-        let last = -1; let stable = 0;
-        const tick = () => {
-          const top = ${scrollTopOf};
-          stable = top === last ? stable + 1 : 0; last = top;
-          if (stable >= 4) resolve(top); else requestAnimationFrame(tick);
-        };
-        tick();
-      })`, true);
+      // 滚轮滚动是带惯性的动画：共用等待按真实滚动器连续采样，稳定后再记录位置。
+      parkedAfterWheel = (await waitForScroll()).top;
       assert.ok(parkedAfterWheel < anchor.start - 120, `the wheel must really move the board: ${anchor.start} -> ${parkedAfterWheel}`);
       // 宿主投影高频重发（真机上每次 live 游标/成员状态轮询都会重发 board）+ 新消息到达，
       // 用户已经往上滚了，就绝不能被自动滚底抢回去。
       await evaluate(`window.__previewChurnStart(16)`);
       await evaluate(`window.__previewAppendPost()`);
       await waitUntil(`document.querySelector('.agy-unread-badge')?.textContent === '1'`, 5000, 'unread badge after a new post');
-      await evaluate('new Promise((resolve) => setTimeout(resolve, 400))', true);
+      await waitForScroll();
       await evaluate(`window.__previewChurnStop()`);
       const afterWheel = await evaluate(`(${scrollTopOf})`);
       assert.ok(Math.abs(afterWheel - parkedAfterWheel) <= 8, `a new post must not move a wheel-scrolled board (${parkedAfterWheel} -> ${afterWheel})`);
       assert.equal(await evaluate(`Math.round(document.querySelector('.agy-session-header').getBoundingClientRect().top)`), anchor.pinnedAt);
       for (let step = 0; step < 18; step += 1) await wheel({ x: anchor.x, y: anchor.y, deltaY: 640 });
-      await waitUntil(`(${scrollAtBottomOf})`, 5000, 'wheel scroll back to latest');
+      await waitForScroll({ atBottom: true });
       await waitUntil(`!document.querySelector('.agy-latest-button')`, 3000, 'latest button cleared at the bottom');
     },
   });
@@ -391,7 +384,7 @@ test('real Edge unconstrained document scrolling drives the wheel, keeps tabs pi
   const result = await capturePreview({
     html: await browserHtml('normal', 15000, 'session', false), viewport: { width: 375, height: 800 },
     page: 'session', tab: 'messages', edgePath: findEdge(),
-    probe: async ({ evaluate, waitUntil, wheel }) => {
+    probe: async ({ evaluate, waitUntil, waitForScroll, wheel }) => {
       // ① 非受限文档里没有任何 overflow 祖先：面板 height:auto、overflow visible，滚动器就是文档。
       assert.equal(await evaluate(`(${scroller}) === document.scrollingElement`), true);
       // 面板高度跟着内容走（height:auto 的已用值 = 内容高），且自己不形成裁剪盒。
@@ -405,21 +398,17 @@ test('real Edge unconstrained document scrolling drives the wheel, keeps tabs pi
       // ③ 页签在滚动后的 top 仍贴着视口顶部附近（sticky 生效）。
       const pinned = await evaluate(`Math.round(document.querySelector('.agy-session-header').getBoundingClientRect().top)`);
       assert.ok(pinned >= -1 && pinned <= 1, `sticky tab strip must sit at the viewport top after scrolling, got ${pinned}`);
-      parkedAbove = await evaluate(`new Promise((resolve) => {
-        let last = -1; let stable = 0;
-        const tick = () => { const top = Math.round(document.scrollingElement.scrollTop); stable = top === last ? stable + 1 : 0; last = top; if (stable >= 4) resolve(top); else requestAnimationFrame(tick); };
-        tick();
-      })`, true);
+      parkedAbove = (await waitForScroll()).top;
       assert.ok(parkedAbove < start - 80, `wheel did not move the document: ${start} -> ${parkedAbove}`);
       // ④ 新消息到达时用户已经上滚：不能抢回底部，只加未读数。
       await evaluate(`window.__previewAppendPost()`);
       await waitUntil(`document.querySelector('.agy-unread-badge')?.textContent === '1'`, 5000, 'unread badge in the document flow');
-      await evaluate('new Promise((resolve) => setTimeout(resolve, 300))', true);
+      await waitForScroll();
       const afterAppend = await evaluate(`Math.round(document.scrollingElement.scrollTop)`);
       assert.ok(Math.abs(afterAppend - parkedAbove) <= 8, `a new post must not move a document-scrolled board (${parkedAbove} -> ${afterAppend})`);
       // 点「最新 ↓」回到最底。
       await evaluate(`document.querySelector('.agy-latest-button').click()`);
-      await waitUntil(`document.documentElement.scrollHeight - document.documentElement.clientHeight - document.scrollingElement.scrollTop < 24`, 5000, 'back to latest in the document');
+      await waitForScroll({ atBottom: true });
       await waitUntil(`!document.querySelector('.agy-latest-button')`, 3000, 'latest button cleared');
     },
   });

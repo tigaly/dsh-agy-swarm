@@ -91,6 +91,8 @@ test('model failure pauses once; a fresh directed post wakes that member', async
 
 test('a quiet swarm receives one monitor alert until work changes', { timeout: 5000 }, async t => {
   const f = fixture(t, undefined, 15)
+  await f.publish(plan(f.read(), two))
+  const startsAfterPlan = f.starts.length
   const noticed = Promise.withResolvers()
   f.root.steer = () => noticed.resolve()
   f.rt.monitor(f.root, f.read().id)
@@ -99,7 +101,7 @@ test('a quiet swarm receives one monitor alert until work changes', { timeout: 5
   try { await noticed.promise } finally { clearTimeout(deadline) }
   await new Promise(resolve => setTimeout(resolve, 80))
   assert.equal(f.read().posts.filter(p => p.kind === 'monitor').length, 1)
-  assert.equal(f.starts.length, 0)
+  assert.equal(f.starts.length, startsAfterPlan, '提醒本身不启动任何子会话')
 })
 
 test('matching configuration validates routes, auto-plans workers and inherits verifier route', async t => {
@@ -242,4 +244,16 @@ test('the manual command path still hands the objective over with a followup', {
   assert.equal(f.coordinatorInbox.length, 1)
   assert.match(f.coordinatorInbox[0].content[0].text, /^Swarm objective: please fix the parser/)
   assert.doesNotMatch(f.coordinatorInbox[0].content[0].text, /^\s*\//)
+})
+
+test('a board with no workers never nags the conversation', { timeout: 5000 }, async t => {
+  // 没有 worker 的 board（命令回退 / 等待协调者派工）不该提醒：真机上这条提醒会作为
+  // 一条 user 消息插进会话（用户看到「All members are quiet while the swarm is open…」）。
+  const f = fixture(t, undefined, 15)
+  let steers = 0
+  f.root.steer = () => { steers += 1 }
+  f.rt.monitor(f.root, f.read().id)
+  await new Promise(resolve => setTimeout(resolve, 200))
+  assert.equal(f.read().posts.filter(post => post.kind === 'monitor').length, 0)
+  assert.equal(steers, 0)
 })

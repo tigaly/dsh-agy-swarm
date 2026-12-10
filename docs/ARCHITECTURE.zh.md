@@ -295,6 +295,10 @@ hypot(avatarCenter) + avatarRadius <= nodeRadius - 3px
 
 布局逐步缩小头像，宁可少画也不越界。协作图连线按工作线组织，提及图只聚合当前回放游标内真实 `from → to`；切回实时才跟随新增帖子。
 
+### 7.5 监控者提醒
+
+`SwarmRuntime.monitor()` 在 `quietMs` 后检查一次：有子会话在跑就跳过；**没有 worker（含全部 killed）的 board 直接跳过**——这类 board 没有「缺报告/缺评审」可言，提醒只会变成会话里的噪声（0.7.5 及之前在只有协调者的空洞 board 上反复触发，真机反馈过一次）。其余情况每个「实质变化」后最多一条：`posts` 里最后一条 monitor 提醒之后若没有新的 user 帖 / 定向帖 / notice，就不再发。提醒通过 `steer` 交给协调者，本身不会重新拉起已结束的子会话。
+
 ## 8. 配置上限与安全边界
 
 Host 配置上限以 `src/config.js` 为准：50 条规则、每规则 32 个 worker、全部规则合计 128 个 worker；每规则最多 16 个 taskTypes 和 32 个关键词；简报 10,000 字符，序列化配置 262,144 UTF-8 字节，`quietMs` 为 0–3,600,000 毫秒整数。别名必须匹配 `[a-z][a-z0-9-]{0,31}`，保留角色、组名和 `verifier*` 不能占用。

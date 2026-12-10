@@ -368,6 +368,9 @@ export class SwarmRuntime {
       const board = this.current(root, id)
       if (!board || root.status === 'running' || byName(board, LEAD).state === 'paused') return
       if (board.members.some(m => m.state === 'working' || this.inflight.has(id + '/' + m.id))) return
+      // 没有 worker 的 board（命令回退或等待协调者派工）没有「缺报告/缺评审」可言：
+      // 提醒只会变成会话里的一条噪声消息（真机上就是这样冒出来的）。
+      if (!board.members.some(m => m.role === 'worker' && m.state !== 'killed')) return
       // One alert per substantive change. Status transitions and monitor delivery cannot rearm it.
       const lastAlert = board.posts.findLastIndex(p => p.kind === 'monitor')
       if (!board.posts.slice(lastAlert + 1).some(p => p.from === 'user' || p.to.length || p.kind === 'notice')) return

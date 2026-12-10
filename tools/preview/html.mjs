@@ -114,7 +114,7 @@ window.addEventListener('error', (event) => recordPreviewError(event.error || ev
 window.addEventListener('unhandledrejection', (event) => recordPreviewError(event.reason));
 window.__ModuleLoader__ = {
   load(definition) {
-    if (definition && definition.id === 'dsh-whale-pod') definition.factory(() => window.React);
+    if (definition && definition.id === '@tigaly/dsh-whale-pod') definition.factory(() => window.React);
     else throw new Error('Unexpected preview module: ' + (definition && definition.id));
   },
 };

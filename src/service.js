@@ -2,12 +2,12 @@
 export function createSwarmService(Service, remote) {
   return class SwarmRemoteService extends Service {
     constructor(ctx) {
-      super(ctx, 'dsh-whale-pod')
+      super(ctx, '@tigaly/dsh-whale-pod')
       // Construct inside the Cordis constructor: afterwards `this` may be a proxy.
       this.typertRemote = Object.freeze({
         service: this,
-        serviceKey: 'dsh-whale-pod',
-        namespace: 'dsh-whale-pod',
+        serviceKey: '@tigaly/dsh-whale-pod',
+        namespace: '@tigaly/dsh-whale-pod',
       })
     }
 

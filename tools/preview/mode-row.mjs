@@ -229,7 +229,7 @@ export async function main(argv = process.argv.slice(2)) {
 <script>${reactDomSource}</script>
 <script>window.__ModuleLoader__ = {
   load(definition) {
-    if (definition && definition.id === 'dsh-whale-pod') definition.factory(() => window.React);
+    if (definition && definition.id === '@tigaly/dsh-whale-pod') definition.factory(() => window.React);
     else throw new Error('Unexpected preview module: ' + (definition && definition.id));
   },
 };</script>

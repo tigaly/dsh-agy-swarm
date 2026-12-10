@@ -59,7 +59,7 @@ Windows 示例使用 `$env:DSH_HOME` 设置环境变量；bash 示例使用 `DSH
 
 工具从 patch 中读取：
 
-- `id: agy-swarm`，或 `name: dsh-whale-pod` 的 `config`；为读取已有 profile，模拟器继续兼容历史 `name: dsh-agy-swarm`。这三个标识都可定位同一鲸群配置，其中 Loader `id: agy-swarm` 与旧 `name` 属于 legacy 兼容入口，0.8.0 的新 npm 包名是 `dsh-whale-pod`；
+- `id: agy-swarm`，或 `name: @tigaly/dsh-whale-pod` 的 `config`；为读取已有 profile，模拟器继续兼容历史 `name: dsh-agy-swarm`。这三个标识都可定位同一鲸群配置，其中 Loader `id: agy-swarm` 与旧 `name` 属于 legacy 兼容入口，0.8.0 的新 npm 包名是 `@tigaly/dsh-whale-pod`；
 - `id: agent-default-model` 或 `name: "@deepseek-ai/dsh-agent-default-model"` 的 `config`，作为协调者默认路由。
 
 重复的任一目标条目会被拒绝，避免静默选择错误配置。desktop profile 中的默认模型只是静态配置；如果当前会话临时切换过模型，请用 `--coordinator` / `--effort` 指定实际路由。

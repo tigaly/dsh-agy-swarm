@@ -1,6 +1,6 @@
 # Whale Pod 交接与发布 SOP
 
-> 文档基线：当前分发包 **`dsh-whale-pod` 0.8.0（改名工作树，尚未发布）**；最近已发布版本为 **0.7.13**（F2 右侧栏入口在真机上不出现的修复）。
+> 文档基线：当前分发包 **`@tigaly/dsh-whale-pod` 0.8.0（改名工作树，尚未发布）**；最近已发布版本为 **0.7.13**（F2 右侧栏入口在真机上不出现的修复）。
 >
 > 上一已发布基线：**0.7.11**，`master@99b48c5`（tag `v0.7.11`）。
 >
@@ -10,7 +10,7 @@
 >
 > 架构依据：[ARCHITECTURE.zh.md](ARCHITECTURE.zh.md)
 >
-> 0.8.0 代码侧交付报告记录：完整 **222/222** 通过（含真实 Edge）；本次任务只改文档，不重写代码或测试结果。
+> 0.8.0 独立验收（2026-12-11）：`npm test` 为 **226 tests / 211 pass / 0 fail / 15 skipped**；`SWARM_PREVIEW_BROWSER_TEST=1 npm test` 为 **226/226**。这是带日期的实测证据，后续改动以当次实跑为准，不沿用这里的计数。
 >
 > 0.7.13 已发布基线验证：`npm test` 为 **221 tests / 206 pass / 0 fail / 15 skipped**；`SWARM_PREVIEW_BROWSER_TEST=1 npm test` 为 **221 tests / 221 pass / 0 fail / 0 skipped**。Alpha 真宿主通道未实测，不把 RC 结果当作 Alpha 通过。
 
@@ -18,7 +18,7 @@
 
 | 项 | 当前事实 | 接手后先做什么 |
 | --- | --- | --- |
-| 版本 | 当前 `package.json` 为 **0.8.0**，`name` 为 **`dsh-whale-pod`**，工作树尚未提交/发布；Loader `id: agy-swarm` 不变。F2 为**右侧栏标签**（会话行/行菜单 → 右栏四页），0.7.11 的主区切换链路与 `#whale-pod` 深链已删除；历史审查文档 `docs/dsh-agy-swarm-0.7.11-代码审查与迭代计划.md` 中成立的 P1 已修（设置保存清策略、publish 后缺最后一道准入、退员替补路由、CLI 输入覆盖、验收单丢报告、`disabled` 预演、建队先开板后校验等）。`docs/REVIEW-ACTIONS.md` 记录判定与落点。 | README 位于 tgz 内，文档变更后必须重新 pack；不要复用文档修改前计算的字节数或 hash。 |
+| 版本 | 当前 `package.json` 为 **0.8.0**，`name` 为 **`@tigaly/dsh-whale-pod`**，工作树尚未提交/发布；Loader `id: agy-swarm` 不变。F2 为**右侧栏标签**（会话行/行菜单 → 右栏四页），0.7.11 的主区切换链路与 `#whale-pod` 深链已删除；历史审查文档 `docs/dsh-agy-swarm-0.7.11-代码审查与迭代计划.md` 中成立的 P1 已修（设置保存清策略、publish 后缺最后一道准入、退员替补路由、CLI 输入覆盖、验收单丢报告、`disabled` 预演、建队先开板后校验等）。`docs/REVIEW-ACTIONS.md` 记录判定与落点。 | README 位于 tgz 内，文档变更后必须重新 pack；不要复用文档修改前计算的字节数或 hash。 |
 | Git | 0.7.12 已推送：`master@629b33c`，annotated tag `v0.7.12`。上一已发布提交为 `99b48c5` / `v0.7.11`。 | 改动后重新核对 `git rev-parse HEAD origin/master` 与 `git ls-remote --tags origin v0.7.12`，不要复用同名 tag。 |
 | GitHub Release | `v0.7.12` 已发布，资产 `dsh-agy-swarm-0.7.12.tgz` 为 `624,074` B，`gh release view --json assets` 回读 `digest = sha256:828c999b3343fc0869534ddab2b82fb4c49d4eeb683bcda7d80bdf8e4efea5be`，与本地文件一致。创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 后续补丁要重新打包并 bump 版本；不要覆盖同名 tag/资产，先 `gh release view v0.7.11` 对账。 |
 | 本地包 | 最终发版包为 `dist/dsh-agy-swarm-0.7.13.tgz`，**624,331 B**，SHA-256 `e3111c98a0307aa8c9907ba2b878f2761162b70e13e0a0f7d49c6697359d26cc`。`dist/` 被 gitignore。 | Release、Confluence 与 profile 必须使用同一组字节/hash；上传或安装后回读核对，不再改动包内 README/TESTING。 |
@@ -28,29 +28,44 @@
 
 ### 1.1 0.8.0 改名与从 0.7.13 迁移
 
-0.8.0 只把 npm 分发名改为 `dsh-whale-pod`，Loader `id: agy-swarm`、legacy Session 记录键、投影键、工具名和界面 id 均保持兼容。npm 上旧名对应的 0.4.0 包属于无关项目，不能用它升级或回滚本插件。
+0.8.0 只把 npm 分发名改为 `@tigaly/dsh-whale-pod`，Loader `id: agy-swarm`、legacy Session 记录键、投影键、工具名和界面 id 均保持兼容。npm 上旧名对应的 0.4.0 包属于无关项目，不能用它升级或回滚本插件。
 
 **下面是不运行源码安装脚本、只把发布 tgz 交给 `dsh plugin` 时的手工迁移路径。** 使用 `tools/install-local.sh` 时不必预先手工 remove/add，自动迁移见 4.1 节。
 
-先在目标机备份 profile `package.json`（手工 CLI 路径不会自动备份），再在发布 tgz 所在目录执行（desktop 将 `web` 换成 `desktop`）：
+**步骤 1：备份并替换分发包。** 备份目标 profile 的 `package.json` 和 `cordis.patch.yml`（若存在）；手工 CLI 路径不会自动备份，也不会自动迁移 override。随后在发布 tgz 所在目录执行（desktop 将 `web` 换成 `desktop`）：
 
 ```bash
 # 第一条只用于移除 0.7.13 及更早的旧分发包。
 dsh plugin --profile web remove dsh-agy-swarm
-dsh plugin --profile web add ./dsh-whale-pod-0.8.0.tgz
+dsh plugin --profile web add ./tigaly-dsh-whale-pod-0.8.0.tgz
+```
+
+**步骤 2：迁移已保存的 override。** 检查 `$DSH_HOME/profiles/<profile>/cordis.patch.yml`。如果存在 `- id: agy-swarm` 的鲸群 override，只把这一块中与 `id` **同级的顶层 `name:`** 改为 `@tigaly/dsh-whale-pod`；`id` 和整个 `config` 必须原样保留，尤其不能误改 `config.rules[].name`。没有该 override 时跳过本步。不要做全局文本替换，也不要改动其他插件条目。
+
+**步骤 3：核对组合后的身份和有效配置。**
+
+```bash
 dsh --profile web --dump-config
 ```
 
-核对 `dump-config`：鲸群插件条目只能出现一次，且该条目必须是 **`id: agy-swarm` / `name: dsh-whale-pod`**，不能同时残留新旧两个包。随后重启原 DSH 服务并重开原主会话；旧 board 仍在，因为 `plugin:dsh-agy-swarm/change`、`plugin:dsh-agy-swarm/mode` 和 `agySwarm` / `agySwarmMode` 都是冻结的 legacy 键，迁移不重写 Session 数据。最后按 `TESTING.md` 验收 `/swarm`、右栏和原 board 恢复。
+必须同时满足：
+
+- 鲸群插件条目只出现一次，且为 **`id: agy-swarm` / `name: @tigaly/dsh-whale-pod`**，不能同时残留新旧两个包；
+- 完整 stdout/stderr 中没有 `name mismatch` 或 `skipping` 告警；
+- 组合后的 `quietMs`、`autoAssign`、`rules`，以及已有的 `blockedModels` / `maxWorkersPerRound` 等配置值与迁移前一致，没有回落成包内默认值。
+
+**只看到正确的 id/name 不足以证明 override 已生效。** 若出现 name mismatch、skipping 或配置值回落，先停止后续验收并修正 override，不要继续使用默认配置运行。
+
+随后重启原 DSH 服务，打开「设置 → 鲸群」复核已保存规则，再重开原主会话；旧 board 仍在，因为 `plugin:dsh-agy-swarm/change`、`plugin:dsh-agy-swarm/mode` 和 `agySwarm` / `agySwarmMode` 都是冻结的 legacy 键，迁移不重写 Session 数据。最后按 `TESTING.md` 验收 `/swarm`、右栏和原 board 恢复。
 
 ### 1.2 npm 发布前置条件与 `next` 先行
 
-发布者必须先在仓库外配置对 `dsh-whale-pod` 有发布权限的 npm 账号/token，并满足 npm 的 2FA 要求；不得把 token 写入仓库、文档、命令回显或验收帖。
+发布者必须先在仓库外配置对 `@tigaly/dsh-whale-pod` 有发布权限的 npm 账号/token，并满足 npm 的 2FA 要求；不得把 token 写入仓库、文档、命令回显或验收帖。
 
 ```bash
 # 核对登录身份与新名占用状态；未占用时 npm view 返回 404 是预期结果。
 npm whoami
-npm view dsh-whale-pod name version
+npm view @tigaly/dsh-whale-pod name version
 npm pack --dry-run --ignore-scripts --json
 
 # 首次只发 next，不直接占用 latest。
@@ -60,11 +75,11 @@ npm publish --access public --tag next
 发布后先把 `next` 包装进隔离 profile：
 
 ```bash
-dsh plugin --profile web add dsh-whale-pod@next
+dsh plugin --profile web add @tigaly/dsh-whale-pod@next
 dsh --profile web --dump-config
 ```
 
-核对包内 manifest/patch、`dump-config` 和真实工作流；通过后才执行 `npm dist-tag add dsh-whale-pod@0.8.0 latest`，并用 `npm dist-tag ls dsh-whale-pod` 回读。任一步失败都先读取 registry 实际状态，不盲目重发同一版本。
+核对包内 manifest/patch、`dump-config` 和真实工作流；通过后才执行 `npm dist-tag add @tigaly/dsh-whale-pod@0.8.0 latest`，并用 `npm dist-tag ls @tigaly/dsh-whale-pod` 回读。任一步失败都先读取 registry 实际状态，不盲目重发同一版本。
 
 本仓库没有自动 `npm publish` 流程。当前发布路径是：源码检查 → 本地 tgz → profile 真机验收 → 具备 npm 凭据后先发 `next` → GitHub Release 资产与 Confluence 正文/附件 → 回读验收 → 最后才提升 `latest`。
 
@@ -116,7 +131,7 @@ npm pack --dry-run --ignore-scripts --json
 
 ### 4.1 自动备份、改名迁移与安装
 
-`tools/install-local.sh` 现在会自动备份 profile 的 `package.json`、`cordis.patch.yml`、`pnpm-lock.yaml`（存在的文件才复制），并把当前 `node_modules/dsh-whale-pod` 移到备份目录的 `old-install/`。本次备份统一放在 `$DSH_HOME/backups/install-<时间戳>/`，不再需要先额外复制 manifest；备份目录在安装成功或失败后都保留。
+`tools/install-local.sh` 现在会自动备份 profile 的 `package.json`、`cordis.patch.yml`、`pnpm-lock.yaml`（存在的文件才复制），并把当前 `node_modules/@tigaly/dsh-whale-pod` 移到备份目录的 `old-install/`。本次备份统一放在 `$DSH_HOME/backups/install-<时间戳>/`，不再需要先额外复制 manifest；备份目录在安装成功或失败后都保留。
 
 ```bash
 # 默认 desktop。
@@ -129,14 +144,14 @@ PROFILE=web ./tools/install-local.sh
 
 1. 语法检查与 `npm test --silent`，再 `npm pack` 到 `dist/`；
 2. 建立上述 `install-<时间戳>` 备份，保存三个 profile 文件和已有的新包安装目录；
-3. 解包到 `node_modules/dsh-whale-pod`，再由 `tools/install-profile.mjs` 一次性同步 profile 身份：
-   - 写盘前检查关键文件，并校验解包后的 `package.json` 的 `name` 确为 `dsh-whale-pod`；缺失文件或包名不符立即失败，不写 manifest/patch；
+3. 解包到 `node_modules/@tigaly/dsh-whale-pod`，再由 `tools/install-profile.mjs` 一次性同步 profile 身份：
+   - 写盘前检查关键文件，并校验解包后的 `package.json` 的 `name` 确为 `@tigaly/dsh-whale-pod`；缺失文件或包名不符立即失败，不写 manifest/patch；
    - 删除旧依赖键，写入新包的 `file:` spec；
    - 将 `dsh.profile.bundles` 中的旧名替换为新名；旧/新名同时存在或旧名重复时保留首个新名并去重，不打乱其他 bundle 顺序；原本未列出时才追加新名；
-   - 把已有 `id: agy-swarm` override 行的 `name` 改为新包名，保留 id 和配置；
+   - 把已有 `id: agy-swarm` override 中与该 id 同级的顶层 `name` 改为新包名，保留 id、整个 config 和规则名；
 4. 备份完成后任一步失败，EXIT trap 会恢复上述 profile 文件和之前的 `old-install`，并保留备份目录供核对。
 
-因此从 0.7.13 或更早版本直接运行源码安装脚本时，**不需要先执行 1.1 节的手工 remove/add**。脚本迁移的是 manifest 依赖、bundle 选择和 override；旧包目录仍可能留在 `node_modules` 下，不能把“目录是否删除”当作迁移成功的判据。安装后仍以 `dump-config` 只有一个 `id: agy-swarm` / `name: dsh-whale-pod` 条目为准。
+因此从 0.7.13 或更早版本直接运行源码安装脚本时，**不需要先执行 1.1 节的手工 remove/add**。脚本迁移的是 manifest 依赖、bundle 选择和 override；旧包目录仍可能留在 `node_modules` 下，不能把“目录是否删除”当作迁移成功的判据。安装后必须确认 `dump-config` 只有一个 `id: agy-swarm` / `name: @tigaly/dsh-whale-pod` 条目、没有 `name mismatch` / `skipping` 告警，并核对有效配置值与备份一致；只核对 id/name 或目录存在都不够。
 
 脚本**不会重启 DSH，也不会跑真实 Edge 或异机验收**。
 
@@ -154,7 +169,7 @@ PROFILE=web ./tools/install-local.sh
 
 安装失败时脚本已通过 EXIT trap 自动回滚，先读取输出并核对恢复结果，不要重复执行移动操作。若要在一次成功安装后手工回滚，先完全退出 DSH，再核对脚本打印的 `$DSH_HOME/backups/install-<时间戳>` 与 profile 绝对路径；使用脚本末尾打印的回滚命令，同时恢复：
 
-- 删除当前 `$DSH_HOME/profiles/<profile>/node_modules/dsh-whale-pod`；
+- 删除当前 `$DSH_HOME/profiles/<profile>/node_modules/@tigaly/dsh-whale-pod`；
 - 将备份中的 `package.json`、`cordis.patch.yml`、`pnpm-lock.yaml` 复制回 profile（只复制实际存在的备份文件）；
 - 若备份含 `old-install/`，将其移回上述新包目录；没有该目录说明安装前没有已安装的新包。
 
@@ -197,7 +212,7 @@ gh release view v0.8.0 --repo tigaly/dsh-agy-swarm
 
 ```bash
 gh release create v0.8.0 \
-  dist/dsh-whale-pod-0.8.0.tgz \
+  dist/tigaly-dsh-whale-pod-0.8.0.tgz \
   --repo tigaly/dsh-agy-swarm \
   --title 'Whale Pod 0.8.0' \
   --notes-file '<发布说明.md>'
@@ -217,7 +232,7 @@ $env:PYTHONIOENCODING = 'utf-8'
 python -X utf8 "$scripts\conf_client.py" me
 python -X utf8 "$scripts\conf_client.py" get --id 461473105 --body storage --chars 1200
 python -X utf8 "$scripts\conf_client.py" update --id 461473105 --md '<页面正文.md>' --message 'Whale Pod 0.8.0'
-python -X utf8 "$scripts\conf_client.py" attach --id 461473105 --replace '<绝对路径>\dsh-whale-pod-0.8.0.tgz' --comment '0.8.0'
+python -X utf8 "$scripts\conf_client.py" attach --id 461473105 --replace '<绝对路径>\tigaly-dsh-whale-pod-0.8.0.tgz' --comment '0.8.0'
 python -X utf8 "$scripts\conf_client.py" verify --id 461473105 --hash
 node "$scripts\shot.mjs" --ids 461473105 --out-dir N:\conf-auth\shots
 ```
@@ -232,7 +247,7 @@ node "$scripts\shot.mjs" --ids 461473105 --out-dir N:\conf-auth\shots
 - 完成后报告实际新版本号，不预设一定是 v6；清理 `N:\conf-auth\` 前先保存非敏感验收结果。
 
 **附件只保留最新安装包（2026-12-10 用户确认）**：每发布一版，传完新 tgz 后把上一版的 tgz 从页面上删掉，页面上永远只有
-`dsh-whale-pod-<当前版本>.tgz` + 当前文档附件清单。理由：GitHub Release 已经保留全部历史包，页面上堆一长串旧包只会让人下错版本。
+`@tigaly/dsh-whale-pod-<当前版本>.tgz` + 当前文档附件清单。理由：GitHub Release 已经保留全部历史包，页面上堆一长串旧包只会让人下错版本。
 
 删除走 REST：`DELETE /rest/api/content/{attachmentId}`（返回 204）。**不要**用
 `DELETE /rest/api/content/{pageId}/child/attachment/{attachmentId}`——这个实例上它返回 **405**（实测）。
@@ -242,7 +257,7 @@ import sys; sys.path.insert(0, r'D:\DSH_HOME\skills\confluence-publish\scripts')
 from conf_client import Client
 cli = Client()
 atts = cli.get('/rest/api/content/461473105/child/attachment?limit=100')['results']
-keep = 'dsh-whale-pod-0.8.0.tgz'
+keep = 'tigaly-dsh-whale-pod-0.8.0.tgz'
 for a in atts:
     if a['title'].endswith('.tgz') and a['title'] != keep:
         assert cli.s.delete(cli.base + '/rest/api/content/' + a['id'], timeout=60).status_code == 204

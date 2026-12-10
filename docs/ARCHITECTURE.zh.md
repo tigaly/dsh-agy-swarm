@@ -1,6 +1,6 @@
 # Whale Pod 架构设计
 
-> 适用版本：`dsh-whale-pod` 0.8.0（尚未发布）
+> 适用版本：`@tigaly/dsh-whale-pod` 0.8.0（尚未发布）
 >
 > 代码基线：0.8.0 改名工作树（2026-12-11；最近提交 `a68ed124`）
 >
@@ -30,7 +30,7 @@ flowchart LR
   CMD --> RT[SwarmRuntime]
   MODE --> AUTO[SwarmAutoStart]
   AUTO --> RT
-  RPC --> SVC[dsh-whale-pod Cordis Service]
+  RPC --> SVC[@tigaly/dsh-whale-pod Cordis Service]
   SVC --> REMOTE[SwarmRemote]
   REMOTE --> RT
   RT --> BOARD[board.js：状态与协议不变量]
@@ -58,7 +58,7 @@ flowchart LR
 | `src/auto.js` | 观察已提交的 `user/message`，在开启每消息自动协作的根会话中触发一次开班。 |
 | `src/mode.js` | 每会话自动协作开关及其 `agySwarmMode` 投影。 |
 | `src/remote.js` | 十二个 Remote 端点的参数白名单、根会话鉴权和业务委托。 |
-| `src/service.js` | `dsh-whale-pod` 行本地 Cordis Service 薄封装；`serviceKey` / `namespace` 与当前包名一致，构造时冻结 `typertRemote`。 |
+| `src/service.js` | `@tigaly/dsh-whale-pod` 行本地 Cordis Service 薄封装；`serviceKey` / `namespace` 与当前包名一致，构造时冻结 `typertRemote`。 |
 | `src/typert.js` / `lib/typert.host.js` | Remote 描述符与 JSON codec；两处内容保持一致。 |
 
 ### 2.2 Client 与资源

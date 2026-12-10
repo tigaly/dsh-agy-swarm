@@ -1,32 +1,32 @@
-# dsh-whale-pod（鲸群 / Whale Pod）
+# @tigaly/dsh-whale-pod（鲸群 / Whale Pod）
 
 在 DSH 项目会话输入 `/swarm <任务>`，当前会话就成为协调者。执行者在各自的 DSH 子会话里并行工作，通过公开消息板交流。每份交付都交给另一名验证者，协调者收到全部通过结论后才能调用 `swarm_finish` 收尾。
 
 ## 在目标机器安装
 
-> **别装错（npm 同名包）：** npm 上的 `dsh-agy-swarm@0.4.0` 是维护者 **higekibaka** 的无关项目，不是鲸群；它的工具名是 `swarm_wait` / `manage_task`，右栏使用 `kind=swarm`。鲸群 **0.8.0 起的 npm 包名是 `dsh-whale-pod`**，不要根据 GitHub 仓库或源码目录的历史 slug 判断 npm 包身份。
+> **别装错（npm 同名包）：** npm 上的 `dsh-agy-swarm@0.4.0` 是维护者 **higekibaka** 的无关项目，不是鲸群；它的工具名是 `swarm_wait` / `manage_task`，右栏使用 `kind=swarm`。鲸群 **0.8.0 起的 npm 包名是 `@tigaly/dsh-whale-pod`**，另外 `dsh-whalepod@0.6.1`（simveit）也是无关项目。npm 判定未加 scope 的 `dsh-whale-pod` 与 `dsh-whalepod` 过于相似而拒绝发布，所以本项目使用自有 scope；不要根据 GitHub 仓库或源码目录的历史 slug 判断 npm 包身份。
 
 使用已配置模型、可以正常对话的 DSH Web profile。将发布包复制到目标机器，在包所在目录执行下列命令，然后重新打开对应的 DSH 会话。插件和浏览器入口均随包提供，安装阶段无需编译。[DSH 插件打包与安装](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/docs/user/develop/basic/publish.zh.md)
 
 ### 本地 tgz（当前可用）
 
 ```sh
-dsh plugin --profile web add ./dsh-whale-pod-0.8.0.tgz
+dsh plugin --profile web add ./tigaly-dsh-whale-pod-0.8.0.tgz
 dsh --profile web --dump-config
 dsh --profile web
 ```
 
 ### npm
 
-npm 包名是 `dsh-whale-pod`，按精确版本安装；如果 registry 上还没有该版本，就改用上面的本地 tgz：
+npm 包名是 `@tigaly/dsh-whale-pod`，按精确版本安装；如果 registry 上还没有该版本，就改用上面的本地 tgz：
 
 ```sh
-dsh plugin --profile web add dsh-whale-pod@0.8.0
+dsh plugin --profile web add @tigaly/dsh-whale-pod@0.8.0
 dsh --profile web --dump-config
 dsh --profile web
 ```
 
-配置输出中只能有一个鲸群插件条目，且应为 `id: agy-swarm` / `name: dsh-whale-pod`。Loader 的 **`id: agy-swarm` 不变，npm 包名改为 `dsh-whale-pod`**。如果已有 Web 服务在运行，使用原服务的重启入口。移除当前包时运行 `dsh plugin --profile web remove dsh-whale-pod`；从 0.7.13 或更早版本迁移时，先按 [交接文档的迁移步骤](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/HANDOFF.zh.md) 移除旧分发包。
+配置输出中只能有一个鲸群插件条目，且应为 `id: agy-swarm` / `name: @tigaly/dsh-whale-pod`。Loader 的 **`id: agy-swarm` 不变，npm 包名改为 `@tigaly/dsh-whale-pod`**。如果已有 Web 服务在运行，使用原服务的重启入口。移除当前包时运行 `dsh plugin --profile web remove @tigaly/dsh-whale-pod`；从 0.7.13 或更早版本迁移时，先按 [交接文档的迁移步骤](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/HANDOFF.zh.md) 移除旧分发包。
 
 ### 改名后不变的标识
 

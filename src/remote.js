@@ -11,7 +11,7 @@ const isPlainObject = value => {
 const snapshot = board => ({ board: structuredClone(board) })
 
 function argsOf(value, allowed) {
-  if (!isPlainObject(value)) throw new TypeError('dsh-whale-pod: endpoint args must be a plain object')
+  if (!isPlainObject(value)) throw new TypeError('@tigaly/dsh-whale-pod: endpoint args must be a plain object')
   for (const key of Object.keys(value)) {
     if (!allowed.includes(key)) throw new Error(`Unexpected endpoint argument: ${key}`)
   }

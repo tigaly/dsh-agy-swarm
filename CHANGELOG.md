@@ -2,16 +2,16 @@
 
 > 关系图节点自 0.5.2 起为圆形；本文件 0.5.2 之前的条目只记录当时的实现，不代表现状。
 
-- 0.8.0：分发包改名为 **`dsh-whale-pod`**；**尚未发布到 npm**。
-  - 改名动机：npm 上的 `dsh-agy-swarm@0.4.0` 是 higekibaka 维护的无关同名项目。为避免网络故障、registry 回退或手工搜索时误装另一套代码，鲸群从 0.8.0 起只使用 `dsh-whale-pod` 作为 npm 分发名。
+- 0.8.0：分发包改名为 **`@tigaly/dsh-whale-pod`**；**尚未发布到 npm**。
+  - 改名动机：npm 上的 `dsh-agy-swarm@0.4.0` 是 higekibaka 维护的无关同名项目。为避免网络故障、registry 回退或手工搜索时误装另一套代码，鲸群从 0.8.0 起只使用 `@tigaly/dsh-whale-pod` 作为 npm 分发名。
   - 本次只改变分发/装载身份，不改变协作协议。冻结项包括：Loader `id: agy-swarm`；Session 记录键 `plugin:dsh-agy-swarm/change` 与 `plugin:dsh-agy-swarm/mode`；投影键 `agySwarm` / `agySwarmMode`；`/swarm` 命令；七个 `swarm_*` 工具；右侧栏 `id: dsh-agy-swarm` / `kind: agy-swarm`；设置页 `settings.section` 与 `settings.section.icon` 的 `id: agy-swarm`；命令 `definitionId: dsh-agy-swarm`。这些含旧字符串的值都是 legacy 协议/界面标识，不是 npm 包名。
   - 从 0.7.13 迁移（先备份 profile manifest；desktop 将 `web` 换成 `desktop`）：
     ```sh
     dsh plugin --profile web remove dsh-agy-swarm
-    dsh plugin --profile web add ./dsh-whale-pod-0.8.0.tgz
+    dsh plugin --profile web add ./tigaly-dsh-whale-pod-0.8.0.tgz
     dsh --profile web --dump-config
     ```
-    第一条命令只用于移除旧分发包。配置中应只剩一个鲸群条目，且为 `id: agy-swarm` / `name: dsh-whale-pod`。重开原主会话后旧 board 仍在，因为 Session 记录键和投影键均未改变。
+    第一条命令只用于移除旧分发包。配置中应只剩一个鲸群条目，且为 `id: agy-swarm` / `name: @tigaly/dsh-whale-pod`。重开原主会话后旧 board 仍在，因为 Session 记录键和投影键均未改变。
   - npm 发布前置条件与 `next` 先行流程见 [HANDOFF.zh.md](docs/HANDOFF.zh.md)；在发布完成前，只能使用经过核对的本地 tgz，不要把 npm 安装命令当作当前可用入口。
 - 0.7.13：修复右侧栏入口在真机上不出现。0.7.12 在 `apply` 里一次性探测 `sidebarRight`/`sidebarRightTabs`，而插件装配顺序晚于右栏 → 行/菜单入口被永久跳过（正文插槽却已注册，所以只看到半个功能）。现在整组「类型 + 正文 + 行/菜单入口」由 `ctx.inject(['sidebarRight','sidebarRightTabs'], …)` 在服务就绪时安装，`ctx.inject` 不可用时退化为 50ms×40 有界重试并告警；注册后 `tabs.get(kind)` 读回校验；re-inject/热重载幂等。验证：`npm test` 221/206/0/15，`SWARM_PREVIEW_BROWSER_TEST=1 npm test` 221/221/0/0。
 - 0.7.12：把会话直达改成**右侧栏标签**（按用户实机反馈重做 F2），并按 0.7.11 增量评审修掉一批真问题。

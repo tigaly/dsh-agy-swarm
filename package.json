@@ -1,5 +1,5 @@
 {
-  "name": "dsh-whale-pod",
+  "name": "@tigaly/dsh-whale-pod",
   "version": "0.8.0",
   "description": "Whale Pod named parallel workers, public mentions and independent verification for DeepSeek Harness.",
   "type": "module",

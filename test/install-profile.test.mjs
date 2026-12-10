@@ -8,7 +8,7 @@ import test from 'node:test'
 const REPO = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')
 const HELPER = REPO + '/tools/install-profile.mjs'
 const LEGACY = 'dsh-agy-swarm'
-const CURRENT = 'dsh-whale-pod'
+const CURRENT = '@tigaly/dsh-whale-pod'
 
 function sandbox(fn) {
   const root = mkdtempSync(join(process.env.SWARM_TMP || (existsSync('N:\\pi-tmp') ? 'N:\\pi-tmp' : tmpdir()), 'install-profile-'))
@@ -52,7 +52,7 @@ test('migration rewrites the dependency key, bundle list and override name in on
   const manifest = read(ctx.manifest)
   assert.deepEqual(manifest.dependencies, { [CURRENT]: 'file:new.tgz' })
   assert.deepEqual(manifest.dsh.profile.bundles, [CURRENT])
-  assert.match(readFileSync(ctx.patch, 'utf8'), /- id: agy-swarm\n {2}name: dsh-whale-pod\n/)
+  assert.match(readFileSync(ctx.patch, 'utf8'), /- id: agy-swarm\n {2}name: @tigaly\/dsh-whale-pod\n/)
   assert.equal(read(join(ctx.target, 'package.json')).name, CURRENT)
 }))
 

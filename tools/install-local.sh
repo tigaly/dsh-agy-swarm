@@ -5,7 +5,7 @@
 #   PROFILE=web ./tools/install-local.sh     # 安装到 web profile
 #
 # 安装后必须重启 DSH 才会加载新的 host / client 代码（插件在进程启动时读取）。
-# 改名迁移（dsh-agy-swarm -> dsh-whale-pod）也由这里完成：删旧依赖键、换 bundle 名单、
+# 改名迁移（dsh-agy-swarm -> @tigaly/dsh-whale-pod）也由这里完成：删旧依赖键、换 bundle 名单、
 # 把 profile override 行的 name 改成新包名；旧 board 与配置（id: agy-swarm）保持不动。
 set -euo pipefail
 
@@ -21,6 +21,7 @@ RUN_BACKUP="$BACKUP_ROOT/install-$STAMP"
 # MSYS 路径不能直接交给原生 Node 的 require；先 cd，再用相对路径读 manifest。
 PKG_ID="$(cd "$REPO_DIR" && node -p "require('./package.json').name")"
 LEGACY_IDS="dsh-agy-swarm"
+SAFE_ID="$(printf %s "$PKG_ID" | tr '@/' '--')"
 TARGET="$PROFILE_DIR/node_modules/$PKG_ID"
 MANIFEST="$PROFILE_DIR/package.json"
 PROFILE_PATCH="$PROFILE_DIR/cordis.patch.yml"

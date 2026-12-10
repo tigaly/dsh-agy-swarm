@@ -112,6 +112,12 @@ export function createBoard() {
       started: '2026-12-08T08:00:00.000Z', brief: '拆解目标、协调团队并整合最终交付。',
       route: { provider: 'gateway', model: 'moma/kimi-k3.1-pro', reasoningEffort: 'max' },
       group: 'product', cwd: 'D:\\pi\\wt-preview',
+    },
+    // 监控者故意不填 displayName：预览同时验证「没有显示名时回退到角色名（监控者）」。
+    {
+      id: 'agent-monitor', name: 'monitor', role: 'monitor', state: 'waiting',
+      started: '2026-12-08T08:00:30.000Z', brief: '全员空闲且目标未完成时提醒协调者。',
+      route: { provider: 'moma', model: 'moma/deepseek-latest-flash', reasoningEffort: 'high' },
     }, ...activeWorkers, ...exited],
     posts: [
       { no: 1, from: 'user', to: ['coordinator'], kind: 'goal', text: '完成鲸群会话面板重构，并给出可复现的测试与截图。', at: '2026-12-08T08:10:00.000Z' },
@@ -128,6 +134,7 @@ export function createBoard() {
       { no: 12, from: 'coordinator', to: ['api-builder'], kind: 'review', text: '[pass] 契约与入口检查通过。', at: '2026-12-08T08:21:00.000Z' },
       { no: 13, from: 'quality-reviewer', to: ['coordinator'], kind: 'report', text: '[done] 测试与截图已生成，等待最终独立复核。', at: '2026-12-08T08:22:00.000Z' },
       { no: 14, from: 'docs-publisher', to: ['coordinator'], kind: 'post', text: '正在核对文档中的文件清单和验证命令。', at: '2026-12-08T08:23:00.000Z' },
+      { no: 15, from: 'monitor', to: ['coordinator'], kind: 'monitor', text: 'All members are quiet while the swarm is open. Inspect the board, follow up on missing reports and reviews.', at: '2026-12-08T08:24:00.000Z' },
     ],
   };
 }

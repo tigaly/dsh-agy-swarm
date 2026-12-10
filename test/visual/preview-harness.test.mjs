@@ -32,8 +32,8 @@ test('fixtures satisfy the real component config, catalog and board contracts', 
   assert.equal(options.providerModels.gateway.provider, 'gateway');
   assert.ok(options.providerModels.gateway.models.every((model) => model.id && model.name));
   assert.ok(board.id && board.title && board.objective && board.phase);
-  assert.equal(board.members.length, 8);
-  assert.equal(board.posts.length, 14);
+  assert.equal(board.members.length, 9);
+  assert.equal(board.posts.length, 15);
 });
 
 test('client instrumentation is in memory and does not modify the checked-in file', async () => {
@@ -167,9 +167,9 @@ test('real Edge session IA renders pixel avatars and opens discussion at latest'
     page: 'session', tab: 'messages', edgePath: findEdge(),
   });
   assert.equal(result.metrics.document.horizontalOverflow, false);
-  assert.deepEqual(result.metrics.session.tabs.map(tab => tab.text), ['概览', '讨论板14', '成员8', '关系图']);
-  assert.equal(result.metrics.session.posts, 14);
-  assert.equal(result.metrics.session.avatars, 14);
+  assert.deepEqual(result.metrics.session.tabs.map(tab => tab.text), ['概览', '讨论板15', '成员9', '关系图']);
+  assert.equal(result.metrics.session.posts, 15);
+  assert.equal(result.metrics.session.avatars, 15);
   assert.equal(result.metrics.session.scroll.atBottom, true, JSON.stringify(result.metrics.session));
   assert.equal(result.metrics.session.latestButton, false);
   // 吸顶的是包住页签行的 .agy-session-header，钉在宿主滚动盒的上沿（宿主页头下方）。
@@ -211,7 +211,7 @@ test('real Edge new posts preserve scroll-back and unread until latest is clicke
       assert.equal(await evaluate(`(${scrollTopOf}) > 0`), true);
       await evaluate(`(${scrollToTopOf(0)})`);
       await waitUntil(`Boolean(document.querySelector('.agy-latest-button'))`);
-      assert.equal(await evaluate(`window.__previewAppendPost()`), 15);
+      assert.equal(await evaluate(`window.__previewAppendPost()`), 16);
       await waitUntil(`document.querySelector('.agy-unread-badge')?.textContent === '1'`);
       assert.equal(await evaluate(`[...document.querySelectorAll('.agy-post')].at(-1).getBoundingClientRect().top < innerHeight`), false);
       await evaluate(`document.querySelector('.agy-latest-button').click()`);
@@ -219,9 +219,9 @@ test('real Edge new posts preserve scroll-back and unread until latest is clicke
       assert.equal(await evaluate(`Boolean(document.querySelector('.agy-latest-button'))`), false);
     },
   });
-  assert.equal(result.metrics.session.posts, 15);
+  assert.equal(result.metrics.session.posts, 16);
   assert.equal(result.metrics.session.unread, '0');
-  assert.ok(result.metrics.session.visiblePosts.includes(15));
+  assert.ok(result.metrics.session.visiblePosts.includes(16));
   assert.equal(result.metrics.session.scroll.atBottom, true);
 });
 
@@ -242,9 +242,9 @@ test('real Edge unconstrained Host page follows document scrolling and unread', 
       await waitUntil(`[...document.querySelectorAll('.agy-post')].at(-1).getBoundingClientRect().bottom < innerHeight`);
     },
   });
-  assert.equal(result.metrics.session.posts, 15);
+  assert.equal(result.metrics.session.posts, 16);
   assert.equal(result.metrics.session.pageScroll.atBottom, true);
-  assert.ok(result.metrics.session.visiblePosts.includes(15));
+  assert.ok(result.metrics.session.visiblePosts.includes(16));
   assert.equal(result.metrics.session.latestButton, false);
 });
 
@@ -256,14 +256,14 @@ test('real Edge replay controls, live cursor, mentions, zoom and fullscreen work
     html: await browserHtml('normal', 15000, 'session'), viewport: { width: 800, height: 800 },
     page: 'session', tab: 'graph', edgePath: findEdge(),
     probe: async ({ evaluate, waitUntil }) => {
-      assert.match(await evaluate(`document.querySelector('.agy-replay-status').textContent`), /^14 of 14/);
+      assert.match(await evaluate(`document.querySelector('.agy-replay-status').textContent`), /^15 of 15/);
       await evaluate(`document.querySelector('[aria-label="上一条"]').click()`);
-      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('13 of 14')`);
+      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('14 of 15')`);
       await evaluate(`window.__previewAppendPost()`);
-      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('13 of 15')`);
+      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('14 of 16')`);
       assert.equal(await evaluate(`document.querySelector('.agy-replay-player>.agy-live-note').textContent`), '已结束');
       await evaluate(`document.querySelector('[aria-label="末条"]').click()`);
-      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('15 of 15')`);
+      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('16 of 16')`);
       await evaluate(`[...document.querySelectorAll('.agy-graph-modes button')].find(button => button.textContent === '提及图').click()`);
       await waitUntil(`[...document.querySelectorAll('.agy-graph-modes button')].at(-1).getAttribute('aria-pressed') === 'true'`);
       assert.equal(await evaluate(`document.querySelectorAll('.agy-graph-edge').length > 0`), true);
@@ -274,18 +274,18 @@ test('real Edge replay controls, live cursor, mentions, zoom and fullscreen work
       await evaluate(`document.querySelector('[aria-label="退出全屏"]').click()`);
       await waitUntil(`!document.fullscreenElement && !document.querySelector('.agy-graph-card.is-fullscreen') && document.querySelector('[aria-label="全屏"]')?.getClientRects().length > 0`);
       await evaluate(`document.querySelector('[aria-label="首条"]').click()`);
-      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('0 of 15')`);
+      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('0 of 16')`);
       await evaluate(`document.querySelector('.agy-replay-play').click()`);
       await waitUntil(`Number(document.querySelector('.agy-replay-status').textContent.split(' ')[0]) >= 1`);
       await evaluate(`document.querySelector('.agy-replay-play').click()`);
       await evaluate(`(() => { const input = document.querySelector('.agy-replay-range'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(input, '5'); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('5 of 15')`);
+      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('5 of 16')`);
     },
   });
   assert.equal(result.metrics.session.replayControls.length, 5);
   assert.deepEqual(result.metrics.session.graphModes.map(item => item.disabled), [false, false]);
   assert.equal(result.metrics.session.graphModes[1].pressed, 'true');
-  assert.match(result.metrics.session.replayStatus, /^5 of 15/);
+  assert.match(result.metrics.session.replayStatus, /^5 of 16/);
   assert.equal(result.metrics.document.horizontalOverflow, false);
 });
 test('real Edge compact graph has finite replay time and non-overlapping nodes', {
@@ -297,7 +297,7 @@ test('real Edge compact graph has finite replay time and non-overlapping nodes',
     page: 'session', tab: 'graph', edgePath: findEdge(),
   });
   assert.equal(result.metrics.document.horizontalOverflow, false);
-  assert.equal(result.metrics.session.graphNodes, 6);
+  assert.equal(result.metrics.session.graphNodes, 7);
   assert.ok(result.metrics.session.avatars >= 6);
   assert.doesNotMatch(result.metrics.session.replayStatus, /NaN/);
   assert.equal(result.metrics.session.graphControls.length, 3);
@@ -374,7 +374,7 @@ test('real Edge mouse wheel scrolls the board, keeps tabs pinned and never snaps
       await waitUntil(`!document.querySelector('.agy-latest-button')`, 3000, 'latest button cleared at the bottom');
     },
   });
-  assert.equal(result.metrics.session.posts, 15);
+  assert.equal(result.metrics.session.posts, 16);
   assert.equal(result.metrics.session.scroll.atBottom, true, JSON.stringify(result.metrics.session.scroll));
   assert.equal(result.metrics.session.latestButton, false);
   assert.ok(parkedAfterWheel !== null);
@@ -423,7 +423,7 @@ test('real Edge unconstrained document scrolling drives the wheel, keeps tabs pi
       await waitUntil(`!document.querySelector('.agy-latest-button')`, 3000, 'latest button cleared');
     },
   });
-  assert.equal(result.metrics.session.posts, 15);
+  assert.equal(result.metrics.session.posts, 16);
   assert.equal(result.metrics.session.scroll.selector, 'document');
   assert.equal(result.metrics.session.scroll.atBottom, true, JSON.stringify(result.metrics.session.scroll));
   assert.ok(parkedAbove !== null);
@@ -504,7 +504,7 @@ test('real Edge fullscreen graph fills the viewport and restores the card', {
   assert.equal(result.metrics.session.layout.find(region => region.selector === '.agy-session-header').rect.y, result.metrics.session.host.scrollBody.y);
   assert.equal(result.metrics.document.horizontalOverflow, false);
   const restored = result.metrics.session.graphNodeRects.length;
-  assert.equal(restored, 6);
+  assert.equal(restored, 7);
 });
 
 // 圆形节点里的头像：头像本身是圆、互不遮挡、全部落在节点圆内（0.5.2 起节点几何为圆形），文字与边线留 4px。
@@ -533,7 +533,7 @@ test('real Edge circular node avatars are non-overlapping and inside the node', 
             label: labelElement ? { scroll: labelElement.scrollHeight, client: labelElement.clientHeight,
               children: [...labelElement.children].map((child) => ({ className: child.className, scroll: child.scrollHeight, client: child.clientHeight })) } : null };
         })`);
-        assert.equal(nodes.length, 6);
+        assert.equal(nodes.length, 7);
         for (const node of nodes) {
           node.__labelFit = node.label;
           const rx = node.hex.width / 2;
@@ -582,7 +582,7 @@ test('real Edge circular node avatars are non-overlapping and inside the node', 
         }
       },
     });
-    assert.equal(result.metrics.session.graphNodes, 6);
+    assert.equal(result.metrics.session.graphNodes, 7);
     assert.equal(result.metrics.document.horizontalOverflow, false);
   }
 });

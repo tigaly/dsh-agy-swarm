@@ -24,6 +24,7 @@ vm.runInContext(`${source.slice(start + startMarker.length, end)}\nglobalThis.pu
   scrollTimelineToLatest, timelineFollowsLatest, timelineOuterScroller, timelineScroller, timelineScrollTarget,
   hexRadii, buildHoneycomb, buildMentionEdges, hexAvatarLayout,
   memberLabel, memberIdentity, memberTitle, collectDisplayNames, fillDisplayNames, withWorkerRole,
+  worklineFor, boardStats,
 }`, context, { filename: 'client-pure.js' })
 const pure = context.pureApi
 
@@ -1037,4 +1038,66 @@ test('panel graph hugs its content: no dead band above the first row', () => {
   const noMonitor = pure.buildHoneycomb({ ...board, members: board.members.filter(m => m.role !== 'monitor') }, 4, {})
   const firstTaskY = model => Math.min(...model.tasks.filter(node => node.kind === 'task').map(node => node.y))
   assert.ok(Math.abs(firstTaskY(withMonitor) - firstTaskY(noMonitor)) < 1e-9, '监控者不应改变工作线起始行')
+})
+
+// 0.7.1 真机反馈：概览显示 4/5 完成，关系图却显示 2/4·等待、已完成 0/5。
+// 根因是「验收通过」的 review 帖 `to` 是协调者，而工作线判定只看收件人，于是永远匹配不到。
+test('a pass review addressed to the coordinator still completes the workline', () => {
+  const worker = { id: 'w1', name: 'tester', role: 'worker', brief: 'Test packages', state: 'waiting',
+    started: true, cursor: 0, report: 3, verdict: 'pass', reviewer: 'verifier' }
+  const posts = [
+    { no: 1, at: '2026-12-10T00:00:00Z', from: 'coordinator', to: ['tester'], kind: 'brief', text: 'Test packages' },
+    { no: 2, at: '2026-12-10T00:01:00Z', from: 'tester', to: ['verifier'], kind: 'report', text: '[done] tests are green' },
+    // 通过时收件人是协调者，只有返工才发给执行者
+    { no: 3, at: '2026-12-10T00:02:00Z', from: 'verifier', to: ['coordinator'], kind: 'review', text: '@tester #2 [pass] verified' },
+  ]
+  const live = pure.worklineFor(worker, posts)
+  assert.equal(live.done, 4, '简报 + 报告 + 评审 + 通过 = 4/4')
+  assert.equal(live.total, 4)
+  assert.equal(live.passed, true)
+  // 回放：只放到第 2 帖时必须停在 2/4，不能提前算通过
+  const replayed = pure.worklineFor(worker, posts.slice(0, 2))
+  assert.equal(replayed.done, 2)
+  assert.equal(replayed.passed, false)
+  // 返工帖（发给执行者）算「已评审」但不算通过
+  const changes = pure.worklineFor(worker, [...posts.slice(0, 2),
+    { no: 3, at: '2026-12-10T00:02:00Z', from: 'verifier', to: ['tester'], kind: 'review', text: '@tester #2 [changes] fix it' }])
+  assert.equal(changes.done, 3)
+  assert.equal(changes.passed, false)
+})
+
+test('a similarly named alias does not steal another worker review', () => {
+  const worker = { id: 'w1', name: 'test', role: 'worker', brief: 'b', state: 'waiting', started: true, cursor: 0, report: 2, verdict: 'pending' }
+  const posts = [
+    { no: 1, at: '2026-12-10T00:00:00Z', from: 'coordinator', to: ['test'], kind: 'brief', text: 'b' },
+    { no: 2, at: '2026-12-10T00:01:00Z', from: 'test', to: ['verifier'], kind: 'report', text: 'done' },
+    { no: 3, at: '2026-12-10T00:02:00Z', from: 'verifier', to: ['coordinator'], kind: 'review', text: '@tester #2 [pass] wrong worker' },
+  ]
+  const line = pure.worklineFor(worker, posts)
+  assert.equal(line.passed, false, '@tester 不能算到 @test 头上')
+  assert.equal(line.done, 2)
+})
+
+test('panel graph completion matches the overview once pass reviews are counted', () => {
+  const board = boardFixture()
+  const workers = [['tester', 'pass'], ['reviewer', 'pass'], ['researcher', 'pending']].map(([name, verdict], index) => ({
+    id: `w${index}`, name, role: 'worker', brief: `Task for ${name}`, reviewer: 'verifier',
+    started: true, state: 'waiting', cursor: 0, report: 10 + index, verdict,
+  }))
+  const posts = [
+    { no: 1, from: 'coordinator', to: ['tester'], kind: 'brief', text: 'Task for tester' },
+    { no: 2, from: 'coordinator', to: ['reviewer'], kind: 'brief', text: 'Task for reviewer' },
+    { no: 3, from: 'coordinator', to: ['researcher'], kind: 'brief', text: 'Task for researcher' },
+    { no: 4, from: 'tester', to: ['verifier'], kind: 'report', text: 'done' },
+    { no: 5, from: 'reviewer', to: ['verifier'], kind: 'report', text: 'done' },
+    { no: 6, from: 'verifier', to: ['coordinator'], kind: 'review', text: '@tester #4 [pass] ok' },
+    { no: 7, from: 'verifier', to: ['coordinator'], kind: 'review', text: '@reviewer #5 [pass] ok' },
+  ]
+  const model = { ...board, members: [...board.members.filter(m => m.role !== 'worker'), ...workers], posts }
+  const honeycomb = pure.buildHoneycomb(model, posts.length, {})
+  const overviewPassed = workers.filter(worker => pure.worklineFor(worker, posts).passed).length
+  assert.equal(overviewPassed, 2)
+  assert.equal(honeycomb.coordinator.completed, overviewPassed, '协调者节点的已完成数必须等于概览统计')
+  assert.equal(honeycomb.coordinator.total, 3)
+  assert.equal(pure.boardStats(model).passed, overviewPassed, '字段口径与帖子口径也一致')
 })

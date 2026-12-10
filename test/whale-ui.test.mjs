@@ -169,3 +169,23 @@ test('节点主标签与验收行只用主题 token 上色，且不使用字面�
   assert.match(shape, /fill:none/, '节点形状层必须透明（不再画外框）');
   assert.doesNotMatch(shape, /stroke:(?!none)/, '节点形状层不得再画描边');
 });
+
+test('消息头像下方的身份标签对所有真实成员都有回退（含协调者/监控者/验收者）', async () => {
+  const source = await readFile(clientUrl, 'utf8');
+  // 显示名 → 实时配置 → 结构角色名；每个成员都有标签，不再出现空着的位置
+  assert.match(source, /const label = member \? memberLabel\(member, names\) \|\| t\(`role\.\$\{member\.role\}`\) : ``/);
+  assert.match(source, /className: `agy-post-alias`, title: `@\$\{post\.from\} · \$\{label\}`/);
+  // 角色名必须是中文：执行者 / 监控者（英文 Worker / Monitor 曾出现在成员徽标与监控节点上）
+  assert.match(source, /'role\.worker': `执行者`/);
+  assert.match(source, /'role\.monitor': `监控者`/);
+});
+
+test('验收通过帖按正文 @别名 归属，概览与关系图共用同一判定', async () => {
+  const source = await readFile(clientUrl, 'utf8');
+  assert.match(source, /function reviewTargets\(text, name\)/);
+  assert.match(source, /post\.kind === 'review' && reviewTargets\(post\.text, name\)/);
+  // 概览的工作线也走 posts 口径，避免与关系图两套算法
+  assert.match(source, /const line = worklineFor\(member, posts\)/);
+  assert.match(source, /const worklines = liveWorkers\.map\(item => worklineFor\(item, board\?\.posts\)\)/);
+  assert.match(source, /const passedCount = worklines\.filter\(item => item\.passed\)\.length/);
+});

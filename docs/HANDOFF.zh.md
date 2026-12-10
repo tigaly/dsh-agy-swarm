@@ -171,6 +171,25 @@ node "$scripts\shot.mjs" --ids 461473105 --out-dir N:\conf-auth\shots
 - 将下载的 tgz 与本地文件再做 SHA-256 回环，并检查页面截图的表格、代码块和附件区。
 - 完成后报告实际新版本号，不预设一定是 v6；清理 `N:\conf-auth\` 前先保存非敏感验收结果。
 
+**附件只保留最新安装包（2026-12-10 用户确认）**：每发布一版，传完新 tgz 后把上一版的 tgz 从页面上删掉，页面上永远只有
+`dsh-agy-swarm-<当前版本>.tgz` + 五份文档。理由：GitHub Release 已经保留全部历史包，页面上堆一长串旧包只会让人下错版本。
+
+删除走 REST：`DELETE /rest/api/content/{attachmentId}`（返回 204）。**不要**用
+`DELETE /rest/api/content/{pageId}/child/attachment/{attachmentId}`——这个实例上它返回 **405**（实测）。
+
+```python
+import sys; sys.path.insert(0, r'D:\DSH_HOME\skills\confluence-publish\scripts')
+from conf_client import Client
+cli = Client()
+atts = cli.get('/rest/api/content/461473105/child/attachment?limit=100')['results']
+keep = 'dsh-agy-swarm-0.7.3.tgz'
+for a in atts:
+    if a['title'].endswith('.tgz') and a['title'] != keep:
+        assert cli.s.delete(cli.base + '/rest/api/content/' + a['id'], timeout=60).status_code == 204
+```
+
+删完必须重跑 `verify --hash`：正文若还引用被删文件名会当场失败（正文只应引用当前版本包）。
+
 ## 7. 已知坑
 
 | 坑 | 正确处理 |

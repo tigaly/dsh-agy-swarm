@@ -13,7 +13,7 @@
 | 项 | 当前事实 | 接手后先做什么 |
 | --- | --- | --- |
 | 版本 | `package.json` 为 **0.7.1**。相对 0.7.0：显示名真正落地（schema 丢字段的根因修复）+ 工作线身份行 + 头像下方显示名 + 发帖框同宽 + 关系图顶部空带。 | 若内容变化，先决定是修补文档重打包，还是 bump 新版本；不要发布“同版本不同字节”却不给 hash。 |
-| Git | 发布提交 `b5519b5` 已推到 `origin/master`，远端 tag `v0.7.1` 指向它；上一个基线 `v0.7.0`=`c8ee0d2`、`v0.6.4`=`d75e31a`。 | `git status --short --branch`，再核对 `git rev-parse HEAD origin/master` 与 `git ls-remote --tags origin v0.7.1 v0.7.0`。 |
+| Git | 代码提交 `b5519b5`（功能）与文档提交 `890820d`（基线）均已推到 `origin/master`，远端 tag `v0.7.1` 指向文档提交；上一个基线 `v0.7.0`=`c8ee0d2`、`v0.6.4`=`d75e31a`。 | `git status --short --branch`，再核对 `git rev-parse HEAD origin/master` 与 `git ls-remote --tags origin v0.7.1 v0.7.0`。 |
 | GitHub Release | `v0.7.1` 已发布，资产 `dsh-agy-swarm-0.7.1.tgz` 为 `599,434` B，公布 SHA-256 与本地文件同为 `729b58c1…96906d7`。创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 改动后不要复用同名 tag/资产：重新打包并 bump 版本，再 `gh release view v0.7.1` 复核现状。 |
 | 本地包 | `dist/dsh-agy-swarm-0.7.1.tgz` 的 SHA-256 为 `729b58c1…96906d7`，desktop manifest 指向它；`dist/` 被 gitignore。 | 改完文档先 `tools/install-local.sh` 重打包，再同步 Release 与 Confluence 附件，保证各处字节一致。 |
 | Confluence | 交接记录页面 **461473105**（`http://conf.cmss.com/pages/viewpage.action?pageId=461473105`），本轮更新到 **v9**，附件含 0.7.1 包与 README/TESTING/CHANGELOG/ARCHITECTURE/HANDOFF。 | 发布前 `get` 回读当前版本、正文和附件；不要写死版本号，更新后立刻 `verify --hash`。 |

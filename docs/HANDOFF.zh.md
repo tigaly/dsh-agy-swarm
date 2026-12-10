@@ -12,12 +12,12 @@
 
 | 项 | 当前事实 | 接手后先做什么 |
 | --- | --- | --- |
-| 版本 | `package.json` 为 **0.7.3**。相对 0.7.2：停摆的 active board 不再永久拦截后续消息、自动建队不再 followup 插队、`refactor` 别名对齐为 `refactorer`。更早相对 0.7.1：验收通过帖的评审归属（概览/关系图进度一致）、头像下方标签的角色兜底、监控者节点与角色名中文化、单段简报不再重复印。 | 若内容变化，先决定是修补文档重打包，还是 bump 新版本；不要发布“同版本不同字节”却不给 hash。 |
+| 版本 | `package.json` 为 **0.7.4**。相对 0.7.3：讨论板角色名 12px、`@收件人` 与发件人同字号同基线、关系图名称与头像间距 36→7px。更早相对 0.7.2：停摆的 active board 不再永久拦截后续消息、自动建队不再 followup 插队、`refactor` 别名对齐为 `refactorer`。更早相对 0.7.1：验收通过帖的评审归属（概览/关系图进度一致）、头像下方标签的角色兜底、监控者节点与角色名中文化、单段简报不再重复印。 | 若内容变化，先决定是修补文档重打包，还是 bump 新版本；不要发布“同版本不同字节”却不给 hash。 |
 | Git | 代码提交 `9895932` 已推到 `origin/master`，远端 tag `v0.7.2` 指向它；上一个基线 `v0.7.1`=`890820d`、`v0.7.0`=`c8ee0d2`。 | `git status --short --branch`，再核对 `git rev-parse HEAD origin/master` 与 `git ls-remote --tags origin v0.7.1 v0.7.0`。 |
 | GitHub Release | `v0.7.2` 已发布，资产 `dsh-agy-swarm-0.7.2.tgz` 为 `600,708` B，公布 SHA-256 与本地文件同为 ``b302e9cf…d6c320bd``。创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 改动后不要复用同名 tag/资产：重新打包并 bump 版本，再 `gh release view v0.7.1` 复核现状。 |
 | 本地包 | `dist/dsh-agy-swarm-0.7.2.tgz` 的 SHA-256 为 ``b302e9cf…d6c320bd``，desktop manifest 指向它；`dist/` 被 gitignore。 | 改完文档先 `tools/install-local.sh` 重打包，再同步 Release 与 Confluence 附件，保证各处字节一致。 |
-| Confluence | 交接记录页面 **461473105**（`http://conf.cmss.com/pages/viewpage.action?pageId=461473105`），本轮更新到 **v12**，附件含 0.7.3 包与 README/TESTING/CHANGELOG/ARCHITECTURE/HANDOFF。 | 发布前 `get` 回读当前版本、正文和附件；不要写死版本号，更新后立刻 `verify --hash`。 |
-| Desktop profile | desktop `package.json` 与 `pnpm-lock.yaml` 均已指向 **0.7.3**；`tools/install-local.sh` 会改写 manifest 的 `file:` spec，但不会自动同步 lockfile。 | 同时核对 `$DSH_HOME/profiles/<profile>/package.json`、lockfile 与 `node_modules/`；以后安装后在 profile 目录用包管理器同步 lockfile，不能只替换安装目录。 |
+| Confluence | 交接记录页面 **461473105**（`http://conf.cmss.com/pages/viewpage.action?pageId=461473105`），本轮更新到 **v13**，附件含 0.7.4 包与 README/TESTING/CHANGELOG/ARCHITECTURE/HANDOFF。 | 发布前 `get` 回读当前版本、正文和附件；不要写死版本号，更新后立刻 `verify --hash`。 |
+| Desktop profile | desktop `package.json` 与 `pnpm-lock.yaml` 均已指向 **0.7.4**；`tools/install-local.sh` 会改写 manifest 的 `file:` spec，但不会自动同步 lockfile。 | 同时核对 `$DSH_HOME/profiles/<profile>/package.json`、lockfile 与 `node_modules/`；以后安装后在 profile 目录用包管理器同步 lockfile，不能只替换安装目录。 |
 | 用户验收 | 自动化通过不等于真机观感已经验收。 | 重启 DSH 后优先让用户看：工作线首行的「@别名 · 显示名」、头像下方的中文名、发帖框与消息卡宽度、关系图顶部留白。 |
 
 本仓库没有自动 `npm publish` 流程。当前发布路径是：源码检查 → 本地 tgz → profile 真机验收 → GitHub Release 资产 → Confluence 正文与附件 → 回读验收。

@@ -148,7 +148,7 @@ PROFILE=web ./tools/install-local.sh
    - 写盘前检查关键文件，并校验解包后的 `package.json` 的 `name` 确为 `@tigaly/dsh-whale-pod`；缺失文件或包名不符立即失败，不写 manifest/patch；
    - 删除旧依赖键，写入新包的 `file:` spec；
    - 将 `dsh.profile.bundles` 中的旧名替换为新名；旧/新名同时存在或旧名重复时保留首个新名并去重，不打乱其他 bundle 顺序；原本未列出时才追加新名；
-   - 把已有 `id: agy-swarm` override 中与该 id 同级的顶层 `name` 改为新包名，保留 id、整个 config 和规则名；
+   - 把已有 `id: agy-swarm` override 中与该 id 同级的顶层 `name` 改为 `name: '@tigaly/dsh-whale-pod'`（单引号必须保留），并保留 id、整个 config 和规则名；
 4. 备份完成后任一步失败，EXIT trap 会恢复上述 profile 文件和之前的 `old-install`，并保留备份目录供核对。
 
 因此从 0.7.13 或更早版本直接运行源码安装脚本时，**不需要先执行 1.1 节的手工 remove/add**。脚本迁移的是 manifest 依赖、bundle 选择和 override；旧包目录仍可能留在 `node_modules` 下，不能把“目录是否删除”当作迁移成功的判据。安装后必须确认 `dump-config` 只有一个 `id: agy-swarm` / `name: @tigaly/dsh-whale-pod` 条目、没有 `name mismatch` / `skipping` 告警，并核对有效配置值与备份一致；只核对 id/name 或目录存在都不够。

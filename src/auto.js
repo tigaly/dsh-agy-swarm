@@ -101,7 +101,8 @@ export class SwarmAutoStart {
 
   async run(agent, objective) {
     try {
-      await this.rt.startConfigured(agent, objective, [], this.config(), new AbortController().signal)
+      // 'prompt'：自动轮次绝不往会话里插 user 消息（回归过两次的真机缺陷）。
+      await this.rt.startConfigured(agent, objective, [], this.config(), new AbortController().signal, 'prompt')
     } catch (error) {
       if (!this.rt.closed) {
         this.rt.ctx.logger.warn('agy-swarm auto start: ' + String(error?.message ?? error).slice(0, 400))

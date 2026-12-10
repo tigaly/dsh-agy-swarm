@@ -83,7 +83,7 @@ test('SwarmMode writes one idempotent record and reads the folded selection back
   assert.deepEqual(f.log[0].data, { enabled: true })
 })
 
-test('an enabled Session starts exactly one swarm from a user message with non-command guidance', async t => {
+test('an enabled Session starts exactly one swarm from a user message and injects no guidance message', async t => {
   const f = fixture(t)
   f.enable(true)
   await f.auto.maybeStart(f.root, userMessage('Compare two independent files'))
@@ -92,17 +92,16 @@ test('an enabled Session starts exactly one swarm from a user message with non-c
   assert.equal(board.objective, 'Compare two independent files')
   assert.equal(board.phase, 'active')
   assert.equal(board.posts[0].kind, 'goal')
-  assert.equal(f.inbox.length, 1)
-  // 注入的是协调者副本，不能以斜杠命令开头：宿主会把 user/message 当命令再解析一次，
-  // 那会让用户看到一条自己没写过的 /swarm 消息（历史上真实发生过）。
-  assert.match(f.inbox[0].content[0].text, /^Swarm objective: Compare two independent files/)
-  assert.doesNotMatch(f.inbox[0].content[0].text, /^\s*\//)
-  assert.match(f.inbox[0].content[0].text, /Coordinate this objective using swarm_assign/)
-  // The same conversation sends another message while the board is open.
+  // 0.7.5 起的契约：自动轮次**绝不**往会话里插 user 消息（真机复现过三次：
+  // 「Swarm objective: … Coordinate this objective using swarm_assign.」排在用户消息后面）。
+  // 交接信息改走系统提示（见 tools.js 的 coordinator 策略）。
+  assert.deepEqual(f.inbox, [], 'no synthetic user turn for an automatic round')
+  assert.match(f.rt.roundNote(f.root), /No staffing rule matched/)
+  // 同一会话在 board 还活着时再来一条消息：仍然只有一轮。
   await f.auto.maybeStart(f.root, userMessage('and now the second question'))
   assert.equal(f.board().id, board.id, 'the open board is never replaced')
   assert.equal(f.board().posts.filter(post => post.kind === 'goal').length, 1)
-  assert.equal(f.inbox.length, 1, 'no second guidance is injected')
+  assert.deepEqual(f.inbox, [], 'no second guidance is injected either')
 })
 
 test('a disabled Session, synthetic context and the manual command never auto-start', async t => {
@@ -166,6 +165,20 @@ test('a failed automatic start is logged instead of breaking the turn', async t 
   assert.equal(f.inbox.length, 0)
   assert.equal(f.warnings.length, 1)
   assert.match(f.warnings[0], /agy-swarm auto start: .*absent from the selected provider/)
+})
+
+test('an automatic round without a matching rule still injects nothing', async t => {
+  // 真机第三次复现：没有规则命中时走 start() 回退，仍然 followup 了一条
+  // 「Swarm objective: … Coordinate this objective using swarm_assign.」
+  const f = fixture(t, { rules: [{ id: 'api', name: 'API', enabled: true, match: 'any', keywords: ['api'],
+    taskTypes: [], workers: [{ name: 'api-worker', brief: 'Fix API', provider: 'test', model: 'base' }] }] })
+  f.enable(true)
+  await f.auto.maybeStart(f.root, userMessage('Rearrange the discussion board typography'))
+  const board = f.board()
+  assert.equal(board?.phase, 'active', '没有规则命中也会开一轮，由协调者手动派工')
+  assert.deepEqual(board.members.map(member => member.name), ['coordinator', 'monitor'])
+  assert.deepEqual(f.inbox, [], '不得再插入 Swarm objective 那条 user 消息')
+  assert.match(f.rt.roundNote(f.root), /No staffing rule matched/)
 })
 
 test('the saved selection survives a restart or fork replay of the Session log', async t => {

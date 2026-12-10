@@ -107,11 +107,21 @@ export class SwarmRuntime {
     return board
   }
 
-  start(root, objective, attachments) {
+  /**
+   * @param delivery - `followup` queues a coordinator user message (a command needs it: its text
+   *   never reaches the model); `prompt` keeps the whole hand-off out of the transcript and puts the
+   *   instruction in the system prompt instead (an automatic round must not inject a fake user turn).
+   */
+  start(root, objective, attachments, delivery = 'followup') {
     const board = this.open(root, objective)
     try {
-      root.followup(createUserMessage({ source: GUIDANCE_SOURCE,
-        content: [...attachments, ...blocks(guidance(objective, 'Coordinate this objective using swarm_assign.'))] }))
+      if (delivery === 'prompt') {
+        this.roundNotes.set(root.id, 'No staffing rule matched this message, so this Whale Pod currently has only the coordinator and monitor. '
+          + 'Staff it with swarm_assign: name independent workers, one self-contained brief per worker. The board is the shared record; do not re-run /swarm as a command.')
+      } else {
+        root.followup(createUserMessage({ source: GUIDANCE_SOURCE,
+          content: [...attachments, ...blocks(guidance(objective, 'Coordinate this objective using swarm_assign.'))] }))
+      }
     } catch (error) {
       this.change(root, board.id, { phase: 'stopped', posts: [note('system', [], 'notice', 'Coordinator input was rejected.')] })
       throw error
@@ -121,9 +131,9 @@ export class SwarmRuntime {
   }
 
   /** Start from live Remote configuration, falling back to the legacy coordinator flow. */
-  async startConfigured(root, objective, attachments, config, signal = new AbortController().signal) {
+  async startConfigured(root, objective, attachments, config, signal = new AbortController().signal, delivery = 'followup') {
     const assignment = resolveAutoAssignment(config, objective)
-    if (assignment.mode === 'followup') return this.start(root, objective, attachments)
+    if (assignment.mode === 'followup') return this.start(root, objective, attachments, delivery)
     const routes = new Map(assignment.workers.filter(worker => worker.route).map(worker => {
       const route = worker.route
       return [JSON.stringify([route.provider, route.model, route.reasoningEffort]), route]
@@ -144,8 +154,10 @@ export class SwarmRuntime {
       // 自动建队不再 root.followup 一条 user 消息（那会排在用户消息后面「插队」）。
       // 需要的上下文改用系统提示片段下发，见 tools.js 的 coordinator 策略。
       const names = assignment.rules.map(rule => rule.name).join(', ')
-      this.roundNotes.set(root.id, `This round was staffed automatically by rules: ${names}. The workers and verifiers already have their briefs; `
-        + 'coordinate the existing team, do not create duplicate assignments, and use swarm_board to read the shared record.')
+      const note = `This round was staffed automatically by rules: ${names}. The workers and verifiers already have their briefs; `
+        + 'coordinate the existing team, do not create duplicate assignments, and use swarm_board to read the shared record.'
+      if (delivery === 'prompt') this.roundNotes.set(root.id, note)
+      else root.followup(createUserMessage({ source: GUIDANCE_SOURCE, content: [...attachments, ...blocks(guidance(objective, note))] }))
     } catch (error) {
       const current = this.current(root, board.id)
       if (current) this.close(root, current, { phase: 'stopped',

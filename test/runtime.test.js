@@ -113,7 +113,7 @@ test('matching configuration validates routes, auto-plans workers and inherits v
     ] },
   ] }
   const attachment = { type: 'text', text: 'attached context' }
-  const result = await f.rt.startConfigured(f.root, 'Fix API and write docs', [attachment], config)
+  const result = await f.rt.startConfigured(f.root, 'Fix API and write docs', [attachment], config, new AbortController().signal, 'prompt')
   assert.equal(result.mode, 'auto')
   assert.deepEqual(result.board.members.filter(m => m.role === 'worker').map(m => m.name), ['api-worker', 'doc-worker'])
   assert.deepEqual(byName(result.board, 'api-worker').route, { provider: 'test', model: 'fast', reasoningEffort: 'max' })
@@ -205,7 +205,7 @@ const autoConfig = {
 test('automatic staffing no longer queues a user message, it rides the system prompt', { timeout: 5000 }, async t => {
   const f = fixture(t, undefined, 60_000, false)
   const signal = new AbortController().signal
-  const result = await f.rt.startConfigured(f.root, 'please fix the parser', [], autoConfig, signal)
+  const result = await f.rt.startConfigured(f.root, 'please fix the parser', [], autoConfig, signal, 'prompt')
   assert.equal(result.mode, 'auto')
   // 关键回归：不再有「Swarm objective: … Assignments were created automatically…」这条插队消息
   assert.deepEqual(f.coordinatorInbox, [])
@@ -232,4 +232,14 @@ test('a finished round is replaced by the next message, a live one is not', { ti
     assert.equal(f.read().objective, 'another objective')
     assert.equal(f.read().phase, 'active')
   } finally { Date.now = realNow }
+})
+
+test('the manual command path still hands the objective over with a followup', { timeout: 5000 }, async t => {
+  const f = fixture(t, undefined, 60_000, false)
+  const result = await f.rt.startConfigured(f.root, 'please fix the parser', [], autoConfig, new AbortController().signal, 'followup')
+  assert.equal(result.mode, 'auto')
+  // 命令文本不会进入模型上下文（宿主把 /swarm … 交给了插件），所以必须显式交接
+  assert.equal(f.coordinatorInbox.length, 1)
+  assert.match(f.coordinatorInbox[0].content[0].text, /^Swarm objective: please fix the parser/)
+  assert.doesNotMatch(f.coordinatorInbox[0].content[0].text, /^\s*\//)
 })

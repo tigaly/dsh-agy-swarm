@@ -180,7 +180,12 @@ SwarmRuntime.startConfigured
 
 停摆的一轮不会先被「关闭」再建队，而是直接被新一轮的 `open` 记录取代（投影里仍是单 board）；`SwarmRuntime.open()` 使用同一条判据，所以手动 `/swarm` 也不会被停摆的一轮卡死。
 
-**注入方式**：自动建队**不再** `root.followup()` 一条 `Swarm objective: …` 的 user 消息（那会排在用户消息后面「插队」，真机反馈过两次）。用户消息本身就是目标；需要补的上下文（「本轮由规则 X 建队、成员已有简报、不要重复建队」）通过 `systemPrompt.section('agy-swarm:role')` 的协调者分支下发，随每次提示装配，不进会话记录。手动 `/swarm <任务>` 仍走 followup——命令文本不会进入模型上下文，必须显式交接。
+**注入方式（delivery）**：`startConfigured()` / `start()` 都带 `delivery` 参数，区分两条路径：
+
+- `prompt`（自动轮次，`auto.js` 传）：**绝不** `root.followup()` user 消息。用户消息本身就是目标；需要补的上下文（「本轮由规则 X 建队」或「无规则命中、只有协调者和监控者，请用 swarm_assign 派工」）写进 `SwarmRuntime.roundNotes`，由 `systemPrompt.section('agy-swarm:role')` 的协调者分支随提示装配，不进会话记录。
+- `followup`（`/swarm <任务>` 命令路径）：命令文本不会进入模型上下文，必须显式交接一条 `Swarm objective: …` 的 notice 消息。
+
+历史：0.7.2 及之前自动路径也走 followup，于是「插件自己发了一段话排在用户消息后面」被真机复现三次；0.7.3 只堵了命中规则的分支，0.7.5 才把回退分支一起堵住。改动这里必须同时跑 `test/mode.test.js` 与 `test/runtime.test.js` 的三条契约用例。
 
 自动开班失败只写 Host warning，不打断原会话。关闭开关只阻止后续自动开班，不停止已开始的 board。
 

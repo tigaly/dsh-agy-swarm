@@ -160,6 +160,13 @@ test('post, tell, revise, removeMember and stop operate on the authenticated act
   assert.deepEqual(posted.board.posts.at(-1).to, ['alpha'])
   const told = await f.remote.tell({ sessionId: 'root', name: 'alpha', text: 'direct detail' })
   assert.deepEqual(told, { ok: true })
+  // 给协调者的「定向消息」没有私有通道：落成板上的定向帖（发起者是 user），由投递链异步交给它
+  const toLead = await f.remote.tell({ sessionId: 'root', name: 'coordinator', text: 'please review the ranking first' })
+  const leadPost = toLead.board.posts.at(-1)
+  assert.equal(leadPost.from, 'user')
+  assert.deepEqual(leadPost.to, ['coordinator'])
+  assert.equal(leadPost.text, 'please review the ranking first')
+  assert.equal(f.prompts.length, 1, '给协调者不产生子会话 prompt')
   assert.equal(f.prompts.length, 1)
   assert.match(f.prompts[0].requestId, /^[0-9a-f-]{36}$/)
   assert.equal(f.prompts[0].childSessionId, alpha.id)

@@ -257,3 +257,17 @@ test('a board with no workers never nags the conversation', { timeout: 5000 }, a
   assert.equal(f.read().posts.filter(post => post.kind === 'monitor').length, 0)
   assert.equal(steers, 0)
 })
+
+test('a human board post mentioning @lead is handed to the coordinator asynchronously', { timeout: 5000 }, async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two))
+  const before = f.coordinatorInbox.length
+  await f.publish(message(f.read(), 'user', '@lead the ranking numbers look stale, re-check 2026 Q2'))
+  const post = f.read().posts.at(-1)
+  assert.equal(post.from, 'user', '发言人是人类')
+  assert.deepEqual(post.to, ['coordinator'])
+  assert.equal(f.coordinatorInbox.length, before + 1, '协调者收到一次投递（异步，不插队）')
+  assert.match(f.coordinatorInbox.at(-1).content[0].text, /ranking numbers look stale/)
+  // 只唤醒被点名的人：两个 worker 不会因此被重新拉起
+  assert.equal(f.sent.length, 0)
+})

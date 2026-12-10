@@ -152,7 +152,23 @@ window.__ModuleLoader__ = {
     else if (name === 'models') result = copy(data.options.providerModels[payload.provider] || { provider: payload.provider, models: [] });
     else if (name === 'modelInfo') result = { efforts: (data.options.reasoningEfforts || []).map((id) => ({ id, name: id, description: id })), defaultEffort: data.options.currentSettings.reasoningEffort };
     else if (name === 'saveConfig') result = { config: copy(payload.config) };
-    else if (name === 'getBoard' || name === 'post') result = copy(data.board);
+    else if (name === 'getBoard') result = copy(data.board);
+    else if (name === 'post' || name === 'tell') {
+      // 真人发言：按 @提及 真的写进假 board（@lead 解析成协调者），供 UI 回执与时间线断言。
+      // 注意：这段代码活在模板字符串里，正则里不能出现反斜杠转义（\b/\s 会被提前吃掉）。
+      const body = String(payload.text ?? '');
+      const tokens = (body.match(/@[a-z][a-z0-9-]*/gi) || []).map((token) => token.slice(1).toLowerCase());
+      const members = (data.board.members || []).map((member) => member.name);
+      let to = members.filter((memberName) => tokens.includes(memberName.toLowerCase()));
+      if (tokens.includes('lead') && !to.includes('coordinator')) to.push('coordinator');
+      if (name === 'tell') to = [String(payload.name ?? '')];
+      if (name === 'tell' && payload.name !== 'coordinator') result = { ok: true };
+      else {
+        const last = data.board.posts.at(-1);
+        data.board = { ...data.board, posts: data.board.posts.concat({ no: last.no + 1, from: 'user', to, kind: 'post', text: body, at: new Date().toISOString() }) };
+        result = { board: copy(data.board) };
+      }
+    }
     else if (name === 'comment' || name === 'startBoard' || name === 'assign') result = copy(data.board);
     else throw new Error('Unknown fake remote method: ' + name);
     window.__remoteEvents.push({ name, type: 'resolved', at: Date.now() });

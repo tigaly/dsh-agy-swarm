@@ -121,10 +121,16 @@ export class SwarmRemote {
 
   async tell(args) {
     argsOf(args, ['sessionId', 'name', 'text'])
-    const { board } = this.active(args.sessionId)
+    const { root, board } = this.active(args.sessionId)
     const name = text(args.name, 'name', 32)
     const body = text(args.text, 'text', LIMITS.message)
     const member = byName(board, name)
+    if (member.role === 'coordinator') {
+      // 协调者没有「私有通道」——它读的就是这块板。给它的定向留言落成板上的定向帖，
+      // 由正常投递链异步交给它，其他人也能在时间线上看到（人是发起者：user）。
+      await this.rt.publish(root, board.id, { posts: [note('user', [member.name], 'post', body)] })
+      return snapshot(this.rt.board(root))
+    }
     if (!['worker', 'verifier'].includes(member.role) || !member.started || member.state === 'killed') {
       throw new Error('Select a started member that has not been removed.')
     }

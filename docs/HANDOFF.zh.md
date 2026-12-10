@@ -1,6 +1,6 @@
 # Whale Pod 交接与发布 SOP
 
-> 文档发布基线：`dsh-agy-swarm` **0.7.1**，`master@{{SHA}}`（tag `v0.7.1`；显示名落地 + 会话页版式收口）
+> 文档发布基线：`dsh-agy-swarm` **0.7.1**，`master@b5519b5`（tag `v0.7.1`；显示名落地 + 会话页版式收口）
 >
 > 源码：`D:\pi\dsh-agy-swarm`
 >
@@ -13,9 +13,9 @@
 | 项 | 当前事实 | 接手后先做什么 |
 | --- | --- | --- |
 | 版本 | `package.json` 为 **0.7.1**。相对 0.7.0：显示名真正落地（schema 丢字段的根因修复）+ 工作线身份行 + 头像下方显示名 + 发帖框同宽 + 关系图顶部空带。 | 若内容变化，先决定是修补文档重打包，还是 bump 新版本；不要发布“同版本不同字节”却不给 hash。 |
-| Git | 发布提交 `{{SHA}}` 已推到 `origin/master`，远端 tag `v0.7.1` 指向它；上一个基线 `v0.7.0`=`c8ee0d2`、`v0.6.4`=`d75e31a`。 | `git status --short --branch`，再核对 `git rev-parse HEAD origin/master` 与 `git ls-remote --tags origin v0.7.1 v0.7.0`。 |
-| GitHub Release | `v0.7.1` 已发布，资产 `dsh-agy-swarm-0.7.1.tgz` 为 `{{SIZE}}` B，公布 SHA-256 与本地文件同为 `{{HASH}}`。创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 改动后不要复用同名 tag/资产：重新打包并 bump 版本，再 `gh release view v0.7.1` 复核现状。 |
-| 本地包 | `dist/dsh-agy-swarm-0.7.1.tgz` 的 SHA-256 为 `{{HASH}}`，desktop manifest 指向它；`dist/` 被 gitignore。 | 改完文档先 `tools/install-local.sh` 重打包，再同步 Release 与 Confluence 附件，保证各处字节一致。 |
+| Git | 发布提交 `b5519b5` 已推到 `origin/master`，远端 tag `v0.7.1` 指向它；上一个基线 `v0.7.0`=`c8ee0d2`、`v0.6.4`=`d75e31a`。 | `git status --short --branch`，再核对 `git rev-parse HEAD origin/master` 与 `git ls-remote --tags origin v0.7.1 v0.7.0`。 |
+| GitHub Release | `v0.7.1` 已发布，资产 `dsh-agy-swarm-0.7.1.tgz` 为 `599,434` B，公布 SHA-256 与本地文件同为 `729b58c1…96906d7`。创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 改动后不要复用同名 tag/资产：重新打包并 bump 版本，再 `gh release view v0.7.1` 复核现状。 |
+| 本地包 | `dist/dsh-agy-swarm-0.7.1.tgz` 的 SHA-256 为 `729b58c1…96906d7`，desktop manifest 指向它；`dist/` 被 gitignore。 | 改完文档先 `tools/install-local.sh` 重打包，再同步 Release 与 Confluence 附件，保证各处字节一致。 |
 | Confluence | 交接记录页面 **461473105**（`http://conf.cmss.com/pages/viewpage.action?pageId=461473105`），本轮更新到 **v9**，附件含 0.7.1 包与 README/TESTING/CHANGELOG/ARCHITECTURE/HANDOFF。 | 发布前 `get` 回读当前版本、正文和附件；不要写死版本号，更新后立刻 `verify --hash`。 |
 | Desktop profile | desktop `package.json` 与 `pnpm-lock.yaml` 均已指向 **0.7.1**；`tools/install-local.sh` 会改写 manifest 的 `file:` spec，但不会自动同步 lockfile。 | 同时核对 `$DSH_HOME/profiles/<profile>/package.json`、lockfile 与 `node_modules/`；以后安装后在 profile 目录用包管理器同步 lockfile，不能只替换安装目录。 |
 | 用户验收 | 自动化通过不等于真机观感已经验收。 | 重启 DSH 后优先让用户看：工作线首行的「@别名 · 显示名」、头像下方的中文名、发帖框与消息卡宽度、关系图顶部留白。 |

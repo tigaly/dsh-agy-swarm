@@ -1,6 +1,6 @@
 # Whale Pod 交接与发布 SOP
 
-> **0.8.3 交接**　源码已基于 0.8.2 更新至 0.8.3 并完成 RC 真机验收（普通消息自动组队 + 真实模型调用）。下方记录的发行、Desktop 与发布平台状态属于之前的发布；本版验证边界与异机步骤见 [TESTING.md](../TESTING.md)，源码部署步骤见第 4 节。
+> **0.8.3 交接**　源码已基于 0.8.2 更新至 0.8.3 并完成 RC 真机验收（普通消息自动组队 + 真实模型调用）。下方保留的历史版本记录只用于对照，当前发布事实以 0.8.3 各行及实际回读为准；本版验证边界与异机步骤见 [TESTING.md](../TESTING.md)，源码部署步骤见第 4 节。
 
 > 文档基线：当前源码为 **`@tigaly/dsh-whale-pod` 0.8.3**，已正式发布（npm `latest` + GitHub Release `v0.8.3`）。0.8.0 因 Typert namespace 崩溃已 deprecated。
 >
@@ -28,6 +28,8 @@
 | Confluence | 页面 **461473105**（`http://conf.cmss.com/pages/viewpage.action?pageId=461473105`）子页 **461473105 v29** 与父页 **457936594 v11** 已改为**版本无关**的稳定页：只写 npm 通用安装（不带版本号）、零附件、5 张外链截图，版本与发布信息指向 npm/GitHub；因此常规发版**不需要**再改 Confluence。`verify --hash` 为 **ALL PASS**，tgz 回环 SHA-256 一致。 | 下次更新前先 `get` 回读版本与附件；更新后立刻 `verify --hash`，删旧包走 `DELETE /rest/api/content/{attachmentId}`（`conf_client` 无 delete 子命令，用 `cli.s.delete`）。 |
 | Desktop profile | desktop `package.json` spec 指向 `dist/tigaly-dsh-whale-pod-0.8.3-rc.1.tgz`（0.8.3 与 rc.1 运行时字节相同，未重装）、`pnpm-lock.yaml` 已同步、`dsh.profile.bundles` 与 `- id: agy-swarm` 覆盖行的顶层 `name` 均为新包名；重启后设置页/右栏/旧 board、普通消息自动组队与真实模型调用由用户验收通过。 | 核对 `$DSH_HOME/profiles/<profile>/package.json`、lockfile、`cordis.patch.yml`、`node_modules/` 与上述 hash；重启后按 TESTING 验收，不把安装成功等同于 GUI 已验收。 |
 | 用户验收 | 自动化与真实 Edge 全绿不替代真机观感验收；0.7.5～0.7.11 的宿主端修复需要重启 DSH 才生效。 | 安装最终包并重启后核对进程 StartTime、GUI 地址、`设置 → 鲸群`、两个侧边栏入口（应打开**右侧栏**鲸群标签）、右栏四页与页签记忆。 |
+
+> **0.8.3 发布物复核（2026-12-11）**　官方 tgz 与本地 dist 的 SHA-256 均为 `1a3f6b099b141e12ca6ee2d2a6e5b798fe0f6c93b55afe99dc087b7359f993a6`，共 **40 个文件**，包含 `docs/功能TODO.md`。与发布提交 `db55015` 对比，`TESTING.md` 和该 TODO 仍有 rc 版本文字；后续文档修正不在已发布的 0.8.3 tgz 内。若要让包内文档也消除这些残留，必须另发补丁版本并重打、回读，不得覆盖 0.8.3 或把后续提交声称为其原有内容。
 
 ### 1.1 0.8.0 改名与从 0.7.13 迁移
 
@@ -63,7 +65,7 @@ dsh --profile web --dump-config
 
 ### 1.15 0.8.0 事故与 0.8.1 修复（2026-12-11）
 
-**0.8.0 不可用，已从 npm 标为 deprecated；当时 latest 指向 0.8.1，现为 0.8.2。** 已装 0.8.0 的机器会出现 `typert: invalid invocation namespace "@tigaly/dsh-whale-pod"`，设置页读不到鲸群配置，客户端装载失败，只能禁用插件才能启动 DSH。
+**0.8.0 不可用，已从 npm 标为 deprecated；当时 latest 指向 0.8.1，现为 0.8.3。** 已装 0.8.0 的机器会出现 `typert: invalid invocation namespace "@tigaly/dsh-whale-pod"`，设置页读不到鲸群配置，客户端装载失败，只能禁用插件才能启动 DSH。
 
 根因：Typert 的 namespace / Cordis service key 只接受 `/^[A-Za-z0-9_$.-]+$/`（`dsh-typert-registry` 的 `validateWireName`），0.8.0 把带 `@` 与 `/` 的 npm 包名直接当 RPC 标识使用。
 
@@ -163,7 +165,7 @@ npm pack --dry-run --ignore-scripts --json
 
 ### 4.3 回滚
 
-在停止对应 DSH 后，将这次安装打印的备份中存在的 `package.json`、`cordis.patch.yml`、`pnpm-lock.yaml` 恢复到同一 profile。若原来没有锁文件，移除本次生成的 profile 锁，再按还原的 manifest 安装。备份含锁时在该 profile 运行 `dsh plugin --profile <profile> install --frozen-lockfile`，否则使用 `--no-frozen-lockfile`。核对有效配置、实际包版本和原任务板，再重启。保留已有记录，并参考 [候选版验收与回退](../TESTING.md) 处理活动任务。
+在停止对应 DSH 后，将这次安装打印的备份中存在的 `package.json`、`cordis.patch.yml`、`pnpm-lock.yaml` 恢复到同一 profile。若原来没有锁文件，移除本次生成的 profile 锁，再按还原的 manifest 安装。备份含锁时在该 profile 运行 `dsh plugin --profile <profile> install --frozen-lockfile`，否则使用 `--no-frozen-lockfile`。核对有效配置、实际包版本和原任务板，再重启。保留已有记录，并参考 [本版验收与回退](../TESTING.md) 处理活动任务。
 
 ## 5. GitHub Release SOP
 

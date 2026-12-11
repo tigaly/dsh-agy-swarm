@@ -4,7 +4,7 @@
 
 ## 0.8.3 的异机放行条件
 
-候选包基于 0.8.2。请分别在支持 RC 和 Alpha 的 Node 上运行；Alpha 的 Node 要求为 `^24.22.3 || >=26.13.1`。新宿主与新 Web 资产应一起装载。建议先复制一份含非默认规则、黑名单、旧任务历史的验收 profile，记录实际 tgz 哈希与版本。
+本版基于 0.8.2，已完成 Desktop RC 的普通消息自动组队与真实模型调用；完整异常矩阵和 Alpha 真宿主仍需分别验收。请分别在支持 RC 和 Alpha 的 Node 上运行；Alpha 的 Node 要求为 `^24.22.3 || >=26.13.1`。新宿主与新 Web 资产应一起装载。建议先复制一份含非默认规则、黑名单、旧任务历史的验收 profile，记录实际 tgz 哈希与版本。
 
 1. **载入和迁移**　比较升级前后的有效配置、原板和其他 bundle 顺序。首次打开设置并调用 config/options。分别验证引号、换序键、重复 override、错误模块名与安装失败恢复。严格发布门禁传入对应宿主包内的入口，核对宿主版本、Node、两版 peer 及 Alpha 的 session-store。
 2. **消息与轮次**　给成员写私信后移除该成员，点击发送时应保留草稿、公开板零新增。重新选择协调者的公开定向或另一名成员的私信，检查真实接纳和可见范围。两个面板分别输入草稿，切页、连续按两次快捷键、延迟回执、超时重试；同一操作仍只有一条，下一份草稿保留。让 A 轮的停止确认框跨到 B，B 不得改变。
@@ -19,7 +19,7 @@
 
 ```sh
 dsh --profile swarm-acceptance --from-default-profile web --dump-config
-dsh plugin --profile swarm-acceptance add @tigaly/dsh-whale-pod@0.8.3
+dsh plugin --profile swarm-acceptance add @tigaly/dsh-whale-pod@0.8.3 --registry=https://registry.npmjs.org
 dsh --profile swarm-acceptance --dump-config
 dsh --profile swarm-acceptance
 ```
@@ -108,7 +108,7 @@ npm test
 
 请使用一个全新的目标目录；验证未提交补丁时只同步源码/锁文件，**不要**复制 `node_modules`。本轮锁文件生成于源码工作区：先建立上述 worktree，再把该工作区中含未提交改动的 `package-lock.json` 与 R7 变更文件同步到 `N:/pi-tmp/r7-worktree`，最后在目标 worktree 执行安装和测试。`git archive HEAD` 只包含已提交内容，不会带上尚未提交的锁文件；直接照 archive 命令导出旧 HEAD 会再次触发缺锁文件错误。
 
-源码命名检查在 Git 检出中读取跟踪文件，在完整源码 ZIP 内直接检查源文件。发布记录仍应注明对应提交、候选包哈希和真实宿主结果。
+源码命名检查在 Git 检出中读取跟踪文件，在完整源码 ZIP 内直接检查源文件。发布记录仍应注明对应提交、实际验收包哈希和真实宿主结果。
 
 `tools/test-loader.mjs` 按以下顺序解析 `@deepseek-ai/*`：
 
@@ -194,7 +194,7 @@ node tools/preview/preview.mjs --page messages --scroll top --width 800 --out .a
 
 `--scroll top` 的截图用于确认「滚到最上面后页签仍在视口顶部」，`--scroll bottom` 用于确认底部同样常驻。全屏前后各一张需要交互，用 `capturePreview` 的 `probe`（`evaluate` / `wheel` / `input`）在脚本里点击 `[aria-label="全屏"]` 之后截图。
 
-重新生成候选 tgz 时，在完整源码目录运行 `npm run check` 和 `npm pack --ignore-scripts`。包内提供 Host、Web、头像、界面截图、功能 TODO、变更记录和使用说明。测试、迁移助手和验收导出 CLI 从交付 ZIP 的源码目录运行。
+重新生成发布或验收 tgz 时，在完整源码目录运行 `npm run check` 和 `npm pack --ignore-scripts`。包内提供 Host、Web、头像、界面截图、功能 TODO、变更记录和使用说明。测试、迁移助手和验收导出 CLI 从交付 ZIP 的源码目录运行。
 
 ## 已知测试边界
 

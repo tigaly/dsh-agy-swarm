@@ -9,13 +9,13 @@
 ## 安装
 
 ```sh
-dsh plugin --profile desktop add @tigaly/dsh-whale-pod@0.8.3
+dsh plugin --profile desktop add @tigaly/dsh-whale-pod@0.8.3 --registry=https://registry.npmjs.org
 dsh --profile desktop --dump-config   # 应只有一条：id: agy-swarm / name: @tigaly/dsh-whale-pod
 ```
 
 装完**重启 DSH**（插件在进程启动时加载，刷新页面不够）。卸载使用 `dsh plugin --profile desktop remove @tigaly/dsh-whale-pod`。
 
-公司网络打不开官方 npm 时，可加 `--registry=https://registry.npmmirror.com`。历史版本与异机验收步骤见 [异机验收](TESTING.md)。
+公司网络打不开官方 npm 时，可加 `--registry=https://registry.npmmirror.com`。其他镜像（如华为云镜像）可能尚未同步 0.8.3；若出现 `ETARGET` / 404，先核对实际 registry 的版本列表并改用官方源，不要把镜像未同步当成未发布。历史版本与异机验收步骤见 [异机验收](TESTING.md)。
 
 > 别装错：npm 上的 `dsh-agy-swarm`（0.4.0）和 `dsh-whalepod`（0.6.1）都是无关项目。本插件唯一正确的包名是 `@tigaly/dsh-whale-pod`。
 
@@ -90,7 +90,7 @@ dsh --profile desktop --dump-config   # 应只有一条：id: agy-swarm / name: 
 - 自动入口只处理根会话的直接用户文本，目标最长 50,000 字符；纯附件消息不触发，自动路径也不把附件列表交给开班。需要显式随附件交接任务时使用 `/swarm <任务>`。
 - 有非协调者正在工作、投递/激活在途，或最近 `max(2 分钟, quietMs)` 内有帖子时，普通消息不会重复开班；停摆的旧 active board 可被新一轮替换。
 - 自动建队失败（如模型不在该 Provider 目录）只写宿主日志，不打断当前对话。
-- 声明支持 DSH `0.2.2-rc.5` 与 `0.2.3-alpha.4`。当前候选版的真实 Host、Web、Provider 和模型结果必须分别按 [异机验收](TESTING.md) 记录；源码测试或单一通道结果不代表两套宿主都已通过。
+- 声明支持 DSH `0.2.2-rc.5` 与 `0.2.3-alpha.4`。本版的真实 Host、Web、Provider 和模型结果必须分别按 [异机验收](TESTING.md) 记录；源码测试或单一通道结果不代表两套宿主都已完成真机验收。
 
 ## 文档
 

@@ -132,7 +132,7 @@ test('one distribution name across manifest, lockfile, client bundle, Typert and
     assert.equal(typeof SwarmRemote.prototype[method], 'function')
     assert.deepEqual(service[method]('args'), [method, 'args'])
   }
-  assert.ok(patch.includes("id: agy-swarm\n      name: '" + manifest.name + "'"))
+  assert.ok(patch.replace(/\r\n/g, '\n').includes("id: agy-swarm\n      name: '" + manifest.name + "'"))
 
   // 右栏类型 id 与 Session 事件是历史契约：包名再改，它们也不能跟着变。
   assert.ok(client.includes('id: `dsh-agy-swarm`, kind: `agy-swarm`'))

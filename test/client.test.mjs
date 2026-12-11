@@ -30,6 +30,7 @@ vm.runInContext(`${source.slice(start + startMarker.length, end)}\nglobalThis.pu
   hexRadii, buildHoneycomb, buildMentionEdges, hexAvatarLayout,
   memberLabel, memberIdentity, memberTitle, collectDisplayNames, fillDisplayNames, withWorkerRole, objectiveTailOf,
   worklineFor, boardStats,
+  pendingForMember, memberBlockInfo, recoveryRequestId, recoveryDraft, deliveryChain, deliverySummary, handoffItems,
 }`, context, { filename: 'client-pure.js' })
 const pure = context.pureApi
 
@@ -1872,4 +1873,70 @@ test('a review only counts for the report it reviewed', () => {
     { no: 7, at: '2026-12-10T00:04:00Z', from: 'verifier', to: ['tester'], kind: 'review', text: '@tester #6 [changes] fix it' }])
   assert.equal(changes.done, 3)
   assert.equal(changes.passed, false)
+})
+
+test('handoff facts expose queued work, recovery identity and one deterministic request body', () => {
+  const worker = { id: 'worker-id', name: 'tester', role: 'worker', brief: 'Test packages', briefNo: 2,
+    state: 'paused', started: false, cursor: 2, report: 0, verdict: 'pending', reviewer: 'verifier', fault: 'capacity' }
+  const verifier = { id: 'verifier-id', name: 'verifier', role: 'verifier', brief: 'Verify', state: 'waiting', started: false, cursor: 0, report: 0, verdict: 'pending' }
+  const board = {
+    id: 'board-id', title: 'Test', objective: 'Test the UI', phase: 'active',
+    members: [{ id: 'root', name: 'coordinator', role: 'coordinator', state: 'waiting', brief: '' }, worker, verifier],
+    posts: [
+      { no: 1, at: '2026-12-10T00:00:00Z', from: 'user', to: ['coordinator'], kind: 'goal', text: 'Test the UI' },
+      { no: 2, at: '2026-12-10T00:01:00Z', from: 'coordinator', to: ['tester'], kind: 'brief', text: 'Test packages', fact: { type: 'brief', memberId: 'worker-id', brief: 'Test packages', reviewer: 'verifier' } },
+      { no: 3, at: '2026-12-10T00:02:00Z', from: 'coordinator', to: ['tester'], kind: 'post', text: 'Continue when capacity is available.' },
+      { no: 4, at: '2026-12-10T00:03:00Z', from: 'coordinator', to: ['verifier'], kind: 'brief', text: 'Verify independently', fact: { type: 'brief', memberId: 'verifier-id', brief: 'Verify independently' } },
+    ],
+  }
+  assert.deepEqual(Array.from(pure.pendingForMember(board, worker).map(post => post.no)), [3])
+  assert.deepEqual(Array.from(pure.pendingForMember(board, verifier)), [], 'a verifier brief alone does not activate before real work')
+  const info = pure.memberBlockInfo(board, worker)
+  assert.equal(info.reason, 'paused')
+  assert.equal(info.canRecover, true)
+  assert.equal(info.cursor, 2)
+  assert.equal(info.briefNo, 2)
+  const first = pure.recoveryRequestId(board.id, worker.id, info.cursor, info.briefNo, info.reportNo)
+  assert.equal(first, pure.recoveryRequestId(board.id, worker.id, 2, 2, 0))
+  assert.match(first, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+  assert.notEqual(first, pure.recoveryRequestId(board.id, worker.id, 3, 2, 0))
+  assert.equal(pure.recoveryDraft(board, worker), pure.recoveryDraft(board, worker))
+  assert.match(pure.recoveryDraft(board, worker), /@tester Resume the existing assignment after accepted board record #2/)
+  const items = pure.handoffItems(board)
+  assert.equal(items.length, 1)
+  assert.equal(items[0].member.name, 'tester')
+  assert.deepEqual(Array.from(items[0].pendingNos), [3])
+  assert.equal(items[0].openBrief, 2)
+  const chain = pure.deliveryChain(board, worker)
+  assert.equal(chain.briefNo, 2)
+  assert.equal(chain.brief.text, 'Test packages')
+  assert.deepEqual(Array.from(chain.missing), ['report', 'review'])
+  const summary = pure.deliverySummary(board, worker)
+  assert.equal(summary, pure.deliverySummary(board, worker), 'copy and export use one stable payload')
+  assert.match(summary, /Brief: #2/)
+  assert.match(summary, /Missing evidence: report, review/)
+  assert.doesNotMatch(summary, /undefined/)
+})
+
+test('delivery details and handoff share verified brief-report-review facts', () => {
+  const worker = { id: 'worker-id', name: 'tester', role: 'worker', brief: 'Test packages', briefNo: 2,
+    state: 'waiting', started: true, cursor: 4, report: 3, verdict: 'pass', reviewer: 'verifier' }
+  const verifier = { id: 'verifier-id', name: 'verifier', role: 'verifier', brief: 'Verify', state: 'waiting', started: true, cursor: 4, report: 0, verdict: 'pending' }
+  const posts = [
+    { no: 1, at: '2026-12-10T00:00:00Z', from: 'user', to: ['coordinator'], kind: 'goal', text: 'Test the UI' },
+    { no: 2, at: '2026-12-10T00:01:00Z', from: 'coordinator', to: ['tester'], kind: 'brief', text: 'Test packages', fact: { type: 'brief', memberId: 'worker-id', brief: 'Test packages', reviewer: 'verifier' } },
+    { no: 3, at: '2026-12-10T00:02:00Z', from: 'tester', to: ['verifier'], kind: 'report', text: 'All tests pass', fact: { type: 'report', memberId: 'worker-id', briefNo: 2, reviewer: 'verifier' } },
+    { no: 4, at: '2026-12-10T00:03:00Z', from: 'verifier', to: ['coordinator'], kind: 'review', text: '@tester #3 [pass] checked', fact: { type: 'review', memberId: 'worker-id', workerName: 'tester', reviewerId: 'verifier-id', briefNo: 2, reportNo: 3, verdict: 'pass', evidence: 'checked' } },
+  ]
+  const board = { id: 'board-id', title: 'Test', objective: 'Test the UI', phase: 'complete', members: [{ id: 'root', name: 'coordinator', role: 'coordinator', state: 'waiting', brief: '' }, worker, verifier], posts }
+  const chain = pure.deliveryChain(board, worker)
+  assert.equal(chain.brief.no, 2)
+  assert.equal(chain.report.no, 3)
+  assert.equal(chain.review.no, 4)
+  assert.equal(chain.verdict, 'pass')
+  assert.deepEqual(Array.from(chain.missing), [])
+  assert.equal(pure.memberBlockInfo(board, worker).canRecover, false)
+  assert.equal(pure.handoffItems(board).length, 0)
+  assert.match(pure.deliverySummary(board, worker), /Verdict: pass/)
+  assert.match(pure.deliverySummary(board, worker), /Reviewer: @verifier/)
 })

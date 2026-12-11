@@ -83,7 +83,9 @@ test('会话页改成宿主滚动 + 吸顶页签，面板自己不再是滚动�
   }
   // 面板自己不能再出现「内层滚动容器」的写法：overflow:auto + overscroll-behavior:contain 的组合
   // 在真机上会让滚轮被一个不可滚的 scroll container 吞掉。
-  assert.doesNotMatch(source, /\.agy-session-scroll\{[^}]*overscroll-behavior:contain/);
+  const mainScroll = /(?:^|\n)\s*\.agy-session-scroll\{[^}]*\}/.exec(source)?.[0];
+  assert.ok(mainScroll, 'the unscoped main-session scroll rule exists');
+  assert.doesNotMatch(mainScroll, /overscroll-behavior:contain/);
   // 「最新 ↓」要固定在视口上（面板随宿主滚动，absolute 会滚出屏幕），并抬到宿主 composer 之上。
   assert.match(source, /\.agy-latest-button\{position:fixed;right:24px;bottom:calc\(var\(--dsh-composer-height,152px\) \+ 176px\)/);
   // 吸顶过滤条排在页签行下面：偏移量走 --agy-sticky-tabs，且窄屏覆写必须写在基础值之后
@@ -192,7 +194,14 @@ test('右侧栏标签复用 SessionPage 窄栏形态并保持四页签与页签�
   const root = block('.agy-session.is-side-panel');
   assert.match(root, /--agy-sticky-tabs:44px/);
   assert.match(root, /overflow-x:clip/);
-  assert.doesNotMatch(root, /overflow:(auto|scroll|hidden)/);
+  assert.match(root, /height:100%;min-height:0/);
+  assert.match(root, /overflow:hidden/, 'the plugin clips only its root; the dedicated inner pane owns vertical scrolling');
+  const sideScroll = /\.agy-session\.is-side-panel \.agy-session-scroll\{flex:1 1 auto[^}]*\}/.exec(source)?.[0];
+  assert.ok(sideScroll, 'the right sidebar has a dedicated flex scrollport');
+  assert.match(sideScroll, /min-height:0/);
+  assert.match(sideScroll, /overflow-y:auto/);
+  assert.match(sideScroll, /overscroll-behavior:contain/);
+  assert.match(sideScroll, /scrollbar-gutter:stable/);
   assert.match(block('.agy-session.is-side-panel .agy-live-note'), /display:none/);
   // 按视口宽度的双列/六格在这些断点下不会生效，必须显式单列。
   assert.match(block('.agy-session.is-side-panel .agy-overview-grid'), /grid-template-columns:minmax\(0,1fr\)/);
@@ -222,11 +231,8 @@ test('真实 Edge：右栏 420/600px 四页均无横向溢出', {
     clientSource: instrumentClient(source).source,
     reactSource, reactDomSource,
     data: createPreviewData(),
-    page: 'session', locale: 'zh', mode: 'normal', timeoutMs: 15000, constrainSession: true,
-  }).replace(
-    "const props = page === 'settings' ? {} : { sessionId: slots.current.sessionId, useProjection };",
-    "const props = page === 'settings' ? {} : { sessionId: slots.current.sessionId, useProjection, sidePanel: true };",
-  );
+    page: 'session', locale: 'zh', mode: 'normal', timeoutMs: 15000, constrainSession: true, sidePanel: true,
+  });
   assert.match(html, /sidePanel: true/, 'the preview must mount the side-panel shape');
   const measure = `(() => {
     const page = document.documentElement;
@@ -339,7 +345,7 @@ test('概览与关系图使用与服务端、导出器相同的验收事实读�
   const embedded = source.split('// __AGY_FACTS_START__')[1].split('// __AGY_FACTS_END__')[0];
   assert.equal(embedded.trim().replace(/\r\n/g, '\n'), facts.split('export {')[0].trim().replace(/\r\n/g, '\n'));
   // 概览的工作线也走 posts 口径，避免与关系图两套算法
-  assert.match(source, /const line = worklineFor\(member, posts, members\)/);
+  assert.match(source, /const line = worklineFor\(member, board\.posts, board\.members\)/);
   assert.match(source, /const worklines = liveWorkers\.map\(item => worklineFor\(item, board\.posts, board\.members\)\)/);
   assert.match(source, /const passedCount = worklines\.filter\(item => item\.passed\)\.length/);
 });

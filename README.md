@@ -9,7 +9,7 @@
 ## 安装
 
 ```sh
-dsh plugin --profile desktop add @tigaly/dsh-whale-pod@0.8.3 --registry=https://registry.npmjs.org
+dsh plugin --profile desktop add @tigaly/dsh-whale-pod@0.8.4 --registry=https://registry.npmjs.org
 dsh --profile desktop --dump-config   # 应只有一条：id: agy-swarm / name: @tigaly/dsh-whale-pod
 ```
 
@@ -42,8 +42,8 @@ dsh --profile desktop --dump-config   # 应只有一条：id: agy-swarm / name: 
 
 | 页面 | 看什么 |
 | --- | --- |
-| 概览 | 目标、下一步该谁动、本轮进度 n/m、工作线与团队卡 |
-| 讨论板 | 完整时间线，正序跟随最新；按成员/关键词筛选，点 `#编号` 跳回原帖 |
+| 概览 | 目标、下一步该谁动、本轮进度 n/m、工作线与团队卡；「交接与恢复」只按已有事件列出未接纳投递与未签收报告 |
+| 讨论板 | 完整时间线，正序跟随最新；按成员/关键词筛选，点 `#编号` 跳回原帖；**点成员头像直接打开该子代理的对话**（协调者/监控者除外） |
 | 成员 | 角色、模型、简报、派给它的任务、最近一条通信；可改简报或移除 |
 | 关系图 | 谁在等谁、谁验收谁；支持回放、步进、倍速与全屏 |
 

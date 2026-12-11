@@ -88,20 +88,28 @@ body.preview-session.preview-page { min-height: 100vh; overflow: visible; }
 body.preview-session.preview-page #app { min-height: 100vh; }
 `;
 
+// 真实右栏 SidebarRight.module.css 的 tabBody：固定高度、纵向 flex、min-height:0、overflow:hidden。
+// 与主区 .scrollBody 完全不同，必须单独覆盖，才能防止测试只证明主区滚动而漏掉右栏裁切。
+const sidePanelCss = `
+body.preview-session.preview-side-panel { height: 100vh; overflow: hidden; }
+body.preview-side-panel #app, body.preview-side-panel #app > .dsw-plugin-shell { height: 100%; min-height: 0; }
+body.preview-side-panel .tabBody { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; min-width: 0; overflow: hidden; }
+`;
+
 function serialize(value) {
   return JSON.stringify(value).replaceAll('<', '\\u003c');
 }
 
-export function buildPreviewHtml({ clientSource, reactSource, reactDomSource, data, page, locale, mode, timeoutMs, constrainSession = true }) {
+export function buildPreviewHtml({ clientSource, reactSource, reactDomSource, data, page, locale, mode, timeoutMs, constrainSession = true, sidePanel = false }) {
   return `<!doctype html>
 <html lang="${locale === 'en' ? 'en' : 'zh-CN'}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Whale Pod preview: ${page} / ${mode}</title>
-<style>${themeCss}${constrainSession ? constrainedSessionCss : pageSessionCss}</style>
+<style>${themeCss}${sidePanel ? sidePanelCss : constrainSession ? constrainedSessionCss : pageSessionCss}</style>
 </head>
-<body class="${page === 'session' ? 'preview-session' : 'preview-settings'}${page === 'session' && !constrainSession ? ' preview-page' : ''}">
+<body class="${page === 'session' ? 'preview-session' : 'preview-settings'}${page === 'session' && !constrainSession && !sidePanel ? ' preview-page' : ''}${page === 'session' && sidePanel ? ' preview-side-panel' : ''}">
 <div id="app"></div>
 <script>
 window.__previewError = '';
@@ -135,7 +143,7 @@ window.__ModuleLoader__ = {
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   async function remoteCall(name, payload) {
-    window.__remoteEvents.push({ name, type: 'call', at: Date.now() });
+    window.__remoteEvents.push({ name, type: 'call', at: Date.now(), payload: copy(payload) });
     if (name === 'config' || name === 'options') {
       if (mode === 'unsupported') {
         const error = new Error('404 Method not found: ' + name);
@@ -146,6 +154,7 @@ window.__ModuleLoader__ = {
       if (mode === 'timeout' && name === 'options') return new Promise(() => {});
       await delay(40);
     }
+    if (mode === 'slow-post' && (name === 'post' || name === 'tell')) await delay(180);
     let result;
     if (name === 'config') result = { config: copy(data.config) };
     else if (name === 'options') result = copy(data.options);
@@ -172,12 +181,15 @@ window.__ModuleLoader__ = {
     else if (name === 'comment' || name === 'startBoard' || name === 'assign') result = copy(data.board);
     else throw new Error('Unknown fake remote method: ' + name);
     window.__remoteEvents.push({ name, type: 'resolved', at: Date.now() });
+    if (name === 'post' && updatePreviewBoard) window.ReactDOM.flushSync(() => updatePreviewBoard(copy(data.board)));
     return result;
   }
 
   const dictionary = window.__swarmPreview[locale] || window.__swarmPreview.zh;
   const t = (key, params = {}) => String(dictionary[key] || key).replace(/\\{([a-zA-Z]+)\\}/g, (_, name) => String(params[name] ?? ''));
-  const components = window.__swarmPreview.createComponents(React, t, remoteCall);
+  window.__previewSessionOpens = [];
+  const openSession = (target) => { window.__previewSessionOpens.push(copy(target)); };
+  const components = window.__swarmPreview.createComponents(React, t, remoteCall, openSession);
   const slots = { current: { sessionId: 'session-preview' } };
   let updatePreviewBoard = null;
   const useProjection = () => {
@@ -217,7 +229,7 @@ window.__ModuleLoader__ = {
           React.createElement('div', { className: 'composerCard' }, '宿主会话输入栏（composerSeat）')))));
   const App = page === 'settings' ? components.SettingsPage : components.SessionPage;
   const rootClass = page === 'settings' ? 'dsw-plugin-shell agy-settings-shell' : 'dsw-plugin-shell';
-  const props = page === 'settings' ? {} : { sessionId: slots.current.sessionId, useProjection };
+  const props = page === 'settings' ? {} : { sessionId: slots.current.sessionId, useProjection, sidePanel: ${sidePanel ? 'true' : 'false'} };
   class PreviewBoundary extends React.Component {
     constructor(props) { super(props); this.state = { failed: false }; }
     static getDerivedStateFromError() { return { failed: true }; }
@@ -232,7 +244,9 @@ window.__ModuleLoader__ = {
   const renderedAt = Date.now();
   const constrain = ${constrainSession ? 'true' : 'false'};
   const app = React.createElement(PreviewBoundary, null, React.createElement(App, props));
-  const content = page === 'session' && constrain ? hostFrame(app) : app;
+  const content = page === 'session' && ${sidePanel ? 'true' : 'false'}
+    ? React.createElement('div', { className: 'tabBody', 'data-sidebar-right-tab': 'preview-whale' }, app)
+    : page === 'session' && constrain ? hostFrame(app) : app;
   window.ReactDOM.flushSync(() => root.render(React.createElement('div', { className: rootClass }, content)));
   // 宿主会把自己 composer 座位的高度发布成 --dsh-composer-height（ConversationContent 的
   // seatResizeRef）。浮动的「最新 ↓」按它抬到输入栏之上，这里同样发布。

@@ -2,6 +2,11 @@
 
 > 关系图节点自 0.5.2 起为圆形；本文件 0.5.2 之前的条目只记录当时的实现，不代表现状。
 
+- 0.8.2：README 重写为面向使用者的短文档 + 5 张真实界面截图。
+  - 结构：一句话 → 安装（npm / 本地 tgz）→ 两种开局 → 四页导览（配图）→ 设置页（配图）→ 命令速查 → 已知边界 → 文档。
+  - 移出：0.2.1–0.6.3 的历史变更段落、实现与官方接口对照表、头像来源长文、组队预演与验收单的详细说明；这些内容分别在 CHANGELOG 更早条目、ARCHITECTURE、docs/ 与 git 历史里。
+  - 新增 docs/images/ 5 张图（概览 / 讨论板 / 成员 / 关系图 / 设置页），由 tools/preview/render.mjs 用真实 Edge 渲染真实组件（演示数据），并裁掉预览壳。包内 files 增加 docs/images 与 CHANGELOG.md，保证 npm 页面能显示图片。
+  - 运行时零改动。
 - 0.8.1：**修复 0.8.0 的致命注册错误**（`typert: invalid invocation namespace "@tigaly/dsh-whale-pod"`，导致设置页读不到鲸群配置、DSH 启动即崩，只能禁用插件）。
   - 根因：Typert 的 namespace / Cordis service key 只接受 `[A-Za-z0-9_$.-]`，0.8.0 把带 `@` 与 `/` 的 npm 包名直接当 RPC 标识使用，违反宿主校验。
   - 修法：拆成两个身份。`PACKAGE = @tigaly/dsh-whale-pod` 只用于 npm 包名与 Web ModuleLoader id；`SERVICE = dsh-whale-pod` 用于 Cordis service key、Typert serviceKey/namespace、Remote namespace 与 `remote.<namespace>` 访问器；descriptor id 按官方格式 `<package>#<namespace>/<method>`。

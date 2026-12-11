@@ -2,9 +2,9 @@
 
 > **本地候选版交接**　源码已基于 0.8.2 更新至 0.8.3-rc.1。下方记录的发行、Desktop 与发布平台状态属于之前的发布。此次候选包的验证边界和异机步骤见 [TESTING.md](../TESTING.md)，源码部署步骤见第 4 节。
 
-> 文档基线：当前分发包 **`@tigaly/dsh-whale-pod` 0.8.2**（README 精简 + 界面截图；运行时与 0.8.1 相同）；0.8.0 因 Typert namespace 崩溃已 deprecated。
+> 文档基线：当前源码为 **`@tigaly/dsh-whale-pod` 0.8.3-rc.1 本地候选版**；最近正式发布为 **0.8.2**（README 精简 + 界面截图；运行时与 0.8.1 相同）。候选版不得继承正式版的“已发布 / 已验收”结论；0.8.0 因 Typert namespace 崩溃已 deprecated。
 >
-> 上一已发布基线：**0.7.11**，`master@99b48c5`（tag `v0.7.11`）。
+> 更早的发布基线：**0.7.11**，`master@99b48c5`（tag `v0.7.11`）。
 >
 > 源码：`D:\pi\dsh-agy-swarm`（历史目录名，不是 npm 包名）。
 >
@@ -20,7 +20,7 @@
 
 | 项 | 当前事实 | 接手后先做什么 |
 | --- | --- | --- |
-| 版本 | 当前 `package.json` 为 **0.8.2**，`name` 为 **`@tigaly/dsh-whale-pod`**，**已发布**（npm + GitHub Release + Confluence）。Loader `id: agy-swarm` 不变。0.8.0 因 Typert namespace 崩溃不可用，已 deprecated。F2 为**右侧栏标签**（会话行/行菜单 → 右栏四页），0.7.11 的主区切换链路与 `#whale-pod` 深链已删除；历史审查文档 `docs/dsh-agy-swarm-0.7.11-代码审查与迭代计划.md` 中成立的 P1 已修（设置保存清策略、publish 后缺最后一道准入、退员替补路由、CLI 输入覆盖、验收单丢报告、`disabled` 预演、建队先开板后校验等）。`docs/REVIEW-ACTIONS.md` 记录判定与落点。 | README 位于 tgz 内，文档变更后必须重新 pack；不要复用文档修改前计算的字节数或 hash。 |
+| 版本 | 当前 `package.json` 为 **0.8.3-rc.1**，`name` 为 **`@tigaly/dsh-whale-pod`**；这是**本地候选版**，不能据此宣称已发布或已完成 RC/Alpha 真机验收。最近正式发布为 **0.8.2**（npm + GitHub Release + Confluence），Loader `id: agy-swarm` 不变。0.8.0 因 Typert namespace 崩溃不可用，已 deprecated。F2 为**右侧栏标签**（会话行/行菜单 → 右栏四页）。0.8.1 全面评审的 2.1–2.8 与候选实现对应关系见 `docs/候选版修复对照.md`，仍须按 `TESTING.md` 留下真实结果。 | README 位于 tgz 内，文档变更后必须重新 pack；不要复用文档修改前计算的字节数或 hash。 |
 | Git | 0.8.2 已推送：annotated tag `v0.8.2`，指向发布提交；上一已发布提交为 `a68ed12` / `v0.7.13`。 | 改动后重新核对 `git rev-parse HEAD origin/master` 与 `git ls-remote --tags origin v0.8.2`，不要复用同名 tag。 |
 | GitHub Release | `v0.8.2` 已发布（<https://github.com/tigaly/dsh-agy-swarm/releases/tag/v0.8.2>），资产 `tigaly-dsh-whale-pod-0.8.2.tgz` 为 **1,018,506 B**，`gh release view v0.8.2 --json assets` 回读 `digest = sha256:20f2a4bf81e7c264ae95950a48e5d26baeb92bcb2c043042765fb9fafbd69342`，与本地文件一致。创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 后续补丁要重新打包并 bump 版本；不要覆盖同名 tag/资产。GitHub 直连偶发 `Recv failure`/`Could not connect`，push 与 `gh` 都需要重试并回读确认。 |
 | npm | `@tigaly/dsh-whale-pod@0.8.2` 已发布，`dist-tags` 的 `latest` 与 `next` 均为 `0.8.2`；`0.8.0` 已 `npm deprecate`（Typert namespace 崩溃）。安装命令：`dsh plugin --profile <p> add @tigaly/dsh-whale-pod@0.8.2`。注意本机默认 registry 是华为镜像（只读），发布必须显式 `--registry=https://registry.npmjs.org`（`publishConfig.registry` 已固定该值）。 | 同名版本不可覆盖；发布失败先回读 registry 实际状态，再决定补丁版本。`npm publish <dir>/x.tgz` 会把路径当 git spec，必须用 `./dist/x.tgz` 或绝对路径。 |

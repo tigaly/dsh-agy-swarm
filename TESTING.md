@@ -24,7 +24,7 @@ dsh --profile swarm-acceptance --dump-config
 dsh --profile swarm-acceptance
 ```
 
-确认配置中只有一个鲸群插件条目，且为 `id: agy-swarm` / `name: @tigaly/dsh-whale-pod`；完整 `dump-config` 输出不得含 `name mismatch` / `skipping`。若从旧版升级，还必须比对有效 `quietMs`、`autoAssign`、`rules`、`blockedModels` / `maxWorkersPerRound` 等值与升级前一致，不能只凭 id/name 判定 override 已生效。Web 命令选择器能找到 `/swarm`。在普通新会话中输入 `/swarm help` 应显示帮助，`/swarm status` 应提示当前没有 Whale Pod。发送普通问题，应保持正常对话。配置显示插件只证明 bundle 被组合，仍需验证下面的实际工作流。
+确认配置中只有一个鲸群插件条目，且为 `id: agy-swarm` / `name: @tigaly/dsh-whale-pod`；完整 `dump-config` 输出不得含 `name mismatch` / `skipping`。若从旧版升级，还必须比对有效 `quietMs`、`autoAssign`、`rules`、`blockedModels` / `maxWorkersPerRound` 等值与升级前一致，不能只凭 id/name 判定 override 已生效。Web 命令选择器能找到 `/swarm`。在普通新会话中输入 `/swarm help` 应显示帮助，`/swarm status` 应提示当前没有 Whale Pod。保持「启用鲸群协作」为默认关闭时，发送普通问题应保持正常对话。配置显示插件只证明 bundle 被组合，仍需验证下面的实际工作流。
 
 ## 配置页和会话页
 
@@ -45,6 +45,16 @@ dsh --profile swarm-acceptance
 针对 0.7.13 → 0.8.0 的分发名迁移，另准备一份**非默认** override，例如 `quietMs: 15000`、`autoAssign: false`、自定义规则、模型黑名单和人数上限。迁移后确认 `- id: agy-swarm` 同级的顶层 `name` 已在 YAML 中写成 `name: '@tigaly/dsh-whale-pod'`，且上述有效配置值全部保留。若 `dump-config` 虽显示正确 id/name，却出现 `name mismatch` / `skipping` 或回落为 `quietMs: 30000` 等默认值，本项明确失败。
 
 ## 真实模型闭环
+
+### 普通消息自动组队
+
+1. 在隔离 profile 配一条含唯一关键词 `whale-real-smoke` 的规则，安排两名职责不同的 worker，并使用真实可调用的 Provider/模型。新建根会话，在「模型与推理等级」中开启「启用鲸群协作」。
+2. **不输入 `/swarm`**，直接发送 `whale-real-smoke：分别核对两个独立输入并给出结果`。记录首个协调者模型请求、实际创建的两个 worker 子会话及独立 verifier 的会话 ID、Provider/模型/推理强度和公开简报帖号。只有内存板或静态预览不算真实模型验收。
+3. 确认同一目标只创建一轮，worker 的 `swarm_report` 使用参数 `brief` 引用各自实际收到的简报帖号；verifier 亲自核对产物后用当前报告号提交 `swarm_review`。全部当前报告通过后协调者才能 `swarm_finish`。保留报告、评审和收尾帖号作为证据。
+4. 本轮仍在运行时再发一条普通消息，不得重复开班。另开根会话发送不含任何规则关键词的普通任务：可以先只有 coordinator + monitor，但首个协调者请求必须能看到 `swarm_board` / `swarm_assign` 并实际派工，不能把“空队已开班”写成“自动创建 worker 成功”。
+5. 记录命中的规则名、实际包版本和首个模型请求证据。若自动启动失败，应只有 Host warning，原对话继续；不得把 warning、仅有 goal 帖或只有 roster 当成真实模型闭环通过。
+
+### `/swarm` 手动命令对照
 
 1. 在一个可回滚的测试工作区放入 `left.txt` 和 `right.txt`，两份文件的初值都是 `pending`。在 DSH 中打开这个目录，选定可调用工具的模型。
 2. 输入下列任务。观察同一主会话下的两份公开分工、两条不同的子会话 ID、两名执行者及一名验证者。先后次序可不同，两个执行者应能同时工作。
@@ -116,8 +126,8 @@ npm test
 # 只校验锁文件；未提供 runtime 的通道明确 SKIP，矩阵显示 INCOMPLETE
 npm run release:check
 
-# RC 包通道：使用 npm ci 锁定的 0.2.2-rc.5，先核对真实包版本再跑 npm test
-npm run release:check -- --channel rc --runtime ./index.js
+# RC 包通道：--runtime 必须是解包后的 DSH 宿主入口（插件源码入口会被拒绝），不是 ./index.js
+npm run release:check -- --channel rc --runtime /path/to/rc/dsh/index.js
 
 # 真宿主通道：分别传入对应版本解包后的入口；加 --browser 同时跑真实 Edge
 npm run release:check -- --channel rc --runtime /path/to/rc/dsh/index.js --browser

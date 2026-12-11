@@ -155,10 +155,11 @@ npm pack --dry-run --ignore-scripts --json
 使用原 DSH Desktop/Web 的重启入口，加载同一个 profile；不要另起无关服务后声称原 GUI 已更新。重启后：
 
 1. 打开「账号菜单 → 设置 → 鲸群」，读取并保存一项可回滚的配置变更，确认 Provider/模型目录与草稿恢复。
-2. 在测试会话启动 `/swarm`，检查「概览 / 讨论板 / 成员 / 关系图」、公开/定向消息、交付和独立验收。
-3. 重点看 375px 与全屏关系图：监控者独立节点、无空标题行、一圈一人、圆形头像、标签不裁切、底部无大片空白。
-4. 重开原主会话验证 board/开关/游标恢复；普通 fork 不应接管原队伍。
-5. 按 `TESTING.md` 继续真实模型闭环和异常路径。
+2. 在新根会话开启「启用鲸群协作」，**不输入 `/swarm`**，直接发送一条命中测试规则的普通消息。记录真实协调者/子会话模型调用、成员路由、简报/报告/评审帖号；只有 board 或 goal 帖不算通过。再发送一条未命中消息，确认协调者拿到 `swarm_board` / `swarm_assign` 并实际派工。
+3. 在另一测试会话启动 `/swarm` 作手动对照，检查「概览 / 讨论板 / 成员 / 关系图」、公开/定向消息、交付和独立验收。
+4. 重点看 375px 与全屏关系图：监控者独立节点、无空标题行、一圈一人、圆形头像、标签不裁切、底部无大片空白。
+5. 重开原主会话验证 board/开关/游标恢复；普通 fork 不应接管原队伍。
+6. 按 `TESTING.md` 继续真实模型闭环和异常路径。
 
 ### 4.3 回滚
 
@@ -267,16 +268,16 @@ for a in atts:
 | 离线预览过绿 | preview 使用 fake Remote，只证明真实 Client 在测试桩下的行为；Host 鉴权、Provider、Session 重开、profile 写回仍须真机验收。 |
 | manifest 覆盖 | 只替换 profile `node_modules` 不够；重启会按 manifest 重装。安装与回滚都必须处理 `file:` spec。 |
 | 重试发布 | push、gh 或附件上传超时后先读取远端状态，避免重复 tag、Release 或附件版本。 |
-| 模式开着却不建队 | 自动建队/`open()` 只能按「这一轮是否真的在跑」判断，不能只看 `phase === 'active'`：一轮没收尾就会永久拦截。判据是 `boardIsLive()`（非协调者 working，或最近 `max(2min, quietMs)` 内有帖子）。排查时先看 board 的 `posts.at(-1).at` 与成员 state。 |
+| 模式开着却不建队 | 自动建队/`open()` 只能按「这一轮是否真的在跑」判断，不能只看 `phase === 'active'`：一轮没收尾就会永久拦截。判据是 `boardIsLive()`（非协调者 working、投递/激活在途，或最近 `max(2min, quietMs)` 内有帖子）。排查时先看 board 的 `posts.at(-1).at`、成员 state 与 runtime inflight。 |
 | 监控者刷屏 | 空 board（无 worker）不能发「All members are quiet」提醒：它没有任何可跟进的报告/评审，只会变成会话里的一条 user 消息。`monitor()` 先判 `members.some(role==='worker' && state!=='killed')`，再做原有的「实质变化」去重。 |
 | 注入消息插队 | 插件不要用 `root.followup(userMessage)` 给协调者补上下文——那条消息会排在用户消息后面等下一轮，真机观感就是「插件自己发了一段话」。自动路径的说明走 `systemPrompt.section('agy-swarm:role')`；只有命令路径（`/swarm <任务>`，文本不进模型上下文）才用 followup。 |
-| 进度两套算法 | 工作线进度只能有一个实现（`worklineFor(member, posts)`）。曾经的坑：概览按 `member.verdict`、关系图按帖子收件人，而通过帖 `to` 是协调者 → 图里 0/5、概览 4/5。评审归属用正文 `@别名 #报告号` 判定，并保留回放语义。 |
+| 进度两套算法 | Host 收尾、Web 工作线/回放和 PR 导出必须共同使用 `src/facts.js` 的事实读取器；Client 内的同步副本由 `node tools/sync-wire.mjs` 校验。新记录按 `post.fact` 绑定简报、成员、报告和当时的 verifier；旧记录只按固定简报/评审格式兼容解析，证据正文里的 `@别人` 或 `[pass]` 不得改变归属与结论。缺失或冲突证据显示未核实，不能只看孤立的 `member.verdict`。 |
 | 显示名静默消失 | `displayName` 必须同时出现在 `config.resolveAutoAssignment`、`board.memberSchema`、`wire.viewSchema`（同一个 schema）三处；跳过任一处，zod 会静默剥掉字段，界面只剩 `@别名`，而日志里没有任何报错。回归：`test/board.test.js` 的回放/wire 用例 + `test/config.test.js` 的自动分派用例。 |
 | 发帖框变宽 | 发帖框必须在 `.agy-discussion-panel` 内部；挂到 `.agy-session-stage` 会按整块面板算宽度，比消息卡宽 40px 以上。改完用 `--metrics` 比对 `spot.composer` 与 `spot.post`。 |
 
 ## 8. 未完成项与残余风险
 
-1. **真机 GUI 观感待用户确认。** 自动化与 14 个 Edge 场景全绿，不替代用户对实际桌面/Web 字体、密度、颜色和滚动的验收。
+1. **真机 GUI 观感待用户确认。** 即使自动化与当前 15 个真实 Edge 场景全绿，也不替代用户对实际桌面/Web 字体、密度、颜色和滚动的验收。
 2. **`+N` 分支当前生产不可达。** `hexAvatarLayout()` 有多人裁剪与 `hidden` 逻辑，但 `buildHoneycomb()` 已是一圈一人，生产调用总是一个成员，且当前半径下一人可放下；纯函数多人测试不能当作该徽标的生产验收。若将来恢复一圈多人，必须新增从真实 board 到 `+N` 的端到端用例。
 3. **紧凑布局的 0.5px / 空盒重叠仍待处理。** 现有几何断言含 0.5px 容差，紧凑节点的外接空盒/边缘仍可能出现观感重叠；“数值测试通过”不能关闭这个视觉项。修时同时检查节点圆、foreignObject、标签与相邻节点，不只放宽 tolerance。
 4. **恢复可能重投同帖号。** 对端接受与 cursor 提交之间存在崩溃窗口；按帖号去重并核查实际文件副作用。

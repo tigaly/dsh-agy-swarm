@@ -198,5 +198,5 @@ node tools/preview/preview.mjs --page messages --scroll top --width 800 --out .a
 
 ## 已知测试边界
 
-- `src/auto.js` 的「已有 active board 就跳过」守卫没有独立断言；同一不变量由 `src/runtime.js` 的 `open()` 兜底（会直接 throw），删掉这层守卫只会多跑一次 `validateRoute`，不影响正确性。补断言时建议断言「board active 时不产生任何 start 尝试」。
+- 自动开班守卫已有内存回归：`test/mode.test.js` 覆盖启用后从直接用户文本开班、活跃 board 不重复、同根会话在途 start 合并、无规则回退不注入伪用户消息、纯附件/超长按边界处理；`test/runtime.test.js` 另覆盖完成轮替换与进行轮拒绝。这些证明受控 Host 接口下的逻辑，不替代首个真实模型请求中的工具可见性、真实路由和子会话激活验收。
 - 关系图节点的几何断言用与实现同源的判定：圆形只有「圆心距 + 头像半径 ≤ 节点半径 − 3px」一条（`test/client.test.mjs` 的 `inside()`）。历史：六边形时代要按六条边的法线判定，4 轴 + 4×45° 采样会漏掉斜边（漏过 2.48px）；现在不要退回采样断言。验证方法：把 `inside()` 改回采样，`node --test test/client.test.mjs` 应出现 1 fail。

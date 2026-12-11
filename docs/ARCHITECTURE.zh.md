@@ -187,8 +187,8 @@ SwarmRuntime.startConfigured
 1. 事件来自直接人类输入：`data.source.kind === 'user'`；
 2. 当前 Agent 是真实根会话，不是子会话；
 3. `agySwarmMode.enabled` 为真；
-4. 上一轮**还没在跑**：`boardIsLive(board)` 为假。判据只有两条——存在非协调者的 `working` 成员，或最近 `max(LIVE_WINDOW_MS=2 分钟, quietMs)` 内有帖子。0.7.2 及之前只判 `phase === 'active'`，于是「协调者忘了 swarm_finish / 会话被压缩 / 用户直接关掉」的一轮会把后续每条消息都挡掉，表现为「鲸群模式开着却再也不建队」；
-5. 文本非空、不以 `/swarm` 开头且不超过 50,000 字符；
+4. 上一轮**还没在跑**：`boardIsLive(board)` 为假。判据有三类——存在非协调者的 `working` 成员、存在投递/激活在途请求，或最近 `max(LIVE_WINDOW_MS=2 分钟, quietMs)` 内有帖子。0.7.2 及之前只判 `phase === 'active'`，于是「协调者忘了 swarm_finish / 会话被压缩 / 用户直接关掉」的一轮会把后续每条消息都挡掉，表现为「鲸群模式开着却再也不建队」；
+5. 文本非空、不以 `/swarm` 开头且不超过 50,000 字符；纯附件消息没有文本目标，不触发。自动路径向 `startConfigured` 传空附件列表，需要附件随目标显式交接时使用 `/swarm <任务>`；
 6. 同一根会话没有另一个在途 start。
 
 停摆的一轮不会先被「关闭」再建队，而是直接被新一轮的 `open` 记录取代（投影里仍是单 board）；`SwarmRuntime.open()` 使用同一条判据，所以手动 `/swarm` 也不会被停摆的一轮卡死。
@@ -245,36 +245,38 @@ coordinator swarm_finish
 
 ### 6.1 七个 Agent 工具
 
-| 工具 | 可用角色 | 作用 |
+| 工具 | 可用角色 | 参数与作用 |
 | --- | --- | --- |
-| `swarm_assign` | coordinator | 一次性发布一批分工；每最多四名 worker 自动配一名 verifier。 |
-| `swarm_board` | coordinator / worker / verifier | 按游标和成员读取公开 roster、验收状态与帖子。 |
-| `swarm_post` | 同上 | 公开发帖；`to` 显式指定唤醒对象，空数组只发布不唤醒。 |
-| `swarm_report` | worker | 提交或重交当前交付及证据。 |
-| `swarm_review` | verifier | 对准确 report 帖号记录 `changes` 或 `pass`。 |
-| `swarm_manage` | coordinator | `revise`、`remove` 或等待/暂停成员换模。 |
-| `swarm_finish` | coordinator | 全部当前 worker 通过后收尾。 |
+| `swarm_assign` | coordinator | `workers` 必填，`title` / `verifier_route` 可选；每个 worker 至少需要 `name` 与 `brief`，可另带 `displayName/group/cwd/isolated/route`。一次性发布一批分工，每最多四名 worker 自动配一名 verifier。 |
+| `swarm_board` | coordinator / worker / verifier | 可选 `after`（非负整数帖号）与 `member`（不带 @），按游标和成员读取公开 roster、验收状态与帖子。 |
+| `swarm_post` | 同上 | `text` 必填；可选 `to` 显式指定唤醒对象，空数组只发布不唤醒。 |
+| `swarm_report` | worker | `evidence` 必填；新简报及每次修订后必须传 `brief=<已收到的简报帖号>`。只有旧版留下、已收件且从未修订的唯一首次简报允许省略，以兼容升级中的旧调用。 |
+| `swarm_review` | verifier | `worker`, `report`, `verdict`, `evidence` 均必填；只能由指定 verifier 对当前 pending 报告记录 `changes` 或 `pass`。 |
+| `swarm_manage` | coordinator | `action`, `member` 必填；`revise` 需要完整 `brief`，`model` 需要 `route`，也可 `remove`。换模仅接受等待/暂停且当前无在途请求的 worker/verifier。 |
+| `swarm_finish` | coordinator | `summary` 必填；全部未移除 worker 都有与当前简报、报告和指定 verifier 相符的有效 pass 后才收尾。 |
 
 `/swarm` 另提供用户命令：`board [编号] [@成员]`、`status`、`post`、`tell`、`revise`、`model`、`remove`、`stop`、`help`。`tell` 走 DSH 子会话用户消息，不把正文复制到公开板。命令控制词开头有歧义时，用 `/swarm start <完整任务>` 强制按任务处理。
 
 ### 6.2 十二个 Remote 端点
 
-| 端点 | 参数（除列出的字段外均拒绝） | 用途 |
+下表列出全部许可字段，额外字段一律拒绝。除标为“可选”的参数外，其余字段都是当前 Host 的必填项；尤其不能用旧版只带 `sessionId` 的写请求操作现有 board。
+
+| 端点 | 参数 | 用途 |
 | --- | --- | --- |
 | `config` | 无 | 读取规范化配置副本。 |
-| `saveConfig` | `config` | 校验后经 configEditor 保存并更新当前 runtime config。 |
+| `saveConfig` | `config`；可选 `baseline` | 在 configEditor 锁内按显式修改字段合并；带 baseline 时，同字段并发冲突会拒绝。 |
 | `options` | 无 | 任务/角色/模板与真实 Provider 目录；Provider 失败可降级。 |
 | `models` | `provider` | 读取指定 Provider 的真实模型目录。 |
 | `modelInfo` | `provider`, `model` | 读取推理强度及默认值。 |
 | `start` | `sessionId`, `objective` | 从 Web 开启一轮，目标最长 50,000 字符。 |
-| `post` | `sessionId`, `text` | 用户公开发帖，正文最长 50,000 字符。 |
-| `tell` | `sessionId`, `name`, `text` | 定向消息给已启动且未移除的 worker/verifier。 |
-| `revise` | `sessionId`, `name`, `brief` | 替换 worker 简报并作废旧验收。 |
-| `removeMember` | `sessionId`, `name` | 移除成员；不能命名为 `remove`，以免撞 Cordis 生命周期方法。 |
-| `stop` | `sessionId` | 停止本轮并中断相关执行。 |
+| `post` | `sessionId`, `boardId`, `text`；可选 `clientRequestId` | 用户公开发帖，正文最长 50,000 字符；请求 ID 必须是 UUID，用于同服务实例、同轮次内重试去重。 |
+| `tell` | `sessionId`, `boardId`, `memberId`, `name`, `text`；可选 `clientRequestId`, `visibility` | 给已启动且未移除的 worker/verifier 发私信。worker/verifier 的 visibility 默认为 `private`；协调者必须显式传 `board`，正文成为公开定向帖。 |
+| `revise` | `sessionId`, `boardId`, `memberId`, `name`, `brief`；可选 `expectedBriefNo` | 替换 worker 简报（最长 10,000 字符）并作废旧验收；带预期简报帖号时可拒绝并发覆盖。 |
+| `removeMember` | `sessionId`, `boardId`, `memberId`, `name` | 移除成员；不能命名为 `remove`，以免撞 Cordis 生命周期方法。 |
+| `stop` | `sessionId`, `boardId` | 停止确认时看到的那一轮并中断相关执行；旧 boardId 会被拒绝。 |
 | `setMode` | `sessionId`, `enabled` | 保存并 flush 每消息自动协作开关。 |
 
-`root(sessionId)` 要求 ID 对应内存中的真实根 Agent，且 `session.header.id` 与 `subagents.rootOf()` 都匹配。`start` 和 `setMode` 只要求真实根会话；操作现有队伍的端点还要求活动 board 中的 coordinator 身份。
+`root(sessionId)` 要求 ID 对应内存中的真实根 Agent，且 `session.header.id` 与 `subagents.rootOf()` 都匹配。`start` 和 `setMode` 只要求真实根会话；操作现有队伍的端点还要求活动 board 中的 coordinator 身份。`post/tell` 的短期请求缓存不保存私信正文，但只覆盖当前服务实例内的有限重试，不构成跨进程恰好一次保证；公开回执只确认登板，私信回执只确认 Host 已接纳。
 
 ## 7. Client 状态与图形不变量
 
@@ -292,7 +294,7 @@ board 投影按主会话隔离。讨论板草稿以 `board.id` 为 scope，启�
 | --- | --- | --- |
 | 发帖框与消息卡同宽 | 发帖框（`.agy-composer-wrap`）必须渲染在讨论板 `.agy-discussion-panel` 内部，宽度由同一套内边距决定；不要再挂到 `.agy-session-stage` 上按整块面板算宽度。讨论板尾部不留空白，否则吸底元素滚到底时会「落地」并露出空隙。 | `node tools/preview/render.mjs --page session --tab messages --metrics …`，比对 `spot.composer` 与 `spot.post` 的 `x/width`（420/600/768/1000/1200 均应为 0 误差）。 |
 | 关系图不留空带 | 面板布局的行位置由 `ROW_TOP=24`、`ROW_GAP=292` 直接推出；协调者取首末行中点；监控者挂在协调者下方；画布高度由最底部节点 `+24` 反推。不要再把任务整体下移一条「监控带」。 | 纯函数测试断言 `min(y-ry) ∈ [16,40]`、`height - max(y+ry+labelHeight) ∈ [8,40]`。 |
-| 进度只有一个算法 | 工作线的四个里程碑（简报 / 报告 / 评审 / 通过）由 `worklineFor(member, posts)` 一处实现，概览、完成明细、团队卡、关系图（含回放）全部调用它。**「验收通过」的 review 帖 `to` 是协调者**（返工才发给执行者），所以评审归属必须认正文 `@别名 #报告号`，不能只看收件人。 | `test/client.test.mjs` 的 pass-review 用例 + 概览/图一致性用例。 |
+| 进度共用事实读取器 | Host `finish/currentPass`、Web 的 `worklineFor` 与 `boardAt` 回放、PR 导出都读取 `src/facts.js` 的 `deliveryFacts/currentPass`；Client 内同一实现由 `sync-wire` 同步。新记录以 `post.fact` 关联简报、成员、报告与当时 verifier；旧记录只从固定简报/评审格式兼容读取。**「验收通过」的 review 帖 `to` 是协调者**（返工才发给执行者），所以不能只看收件人；证据正文里的其他成员名或判词文本不改变归属。缺失、乱序或冲突证据必须显示未核实。 | `test/board.test.js` 的结构化签收/逐帧 roster、`test/client.test.mjs` 的概览/图一致性，以及 `test/acceptance.test.mjs` 的同链导出。 |
 | 名称紧贴头像 | 关系图节点的「脸块」高度 = `节点高/2 + 头像高/2`，头像贴底（圆心不变），名称再跟 8px；不要用整节点高度做脸块，否则头像下方会空出半个节点。讨论板头像列宽 36px，标签盒允许向外扩 7px 放 12px 的角色名。 | 浏览器断言 `titleTop - avatar.block.bottom ∈ [4, 24]`。 |
 | 身份一律「@别名 · 显示名」 | 工作线首行、成员卡、团队卡使用 `memberIdentity()`；消息头保留 `@别名`（点击即筛选），显示名放头像下方（没有显示名时回退角色名：协调者/监控者/验收者/执行者）；关系图主标签用 `memberTitle()`。 | 结构断言 + 截图人工核对。 |
 

@@ -8,6 +8,8 @@ import { normalizeConfig as hostNormalizeConfig } from '../src/config.js'
 import { configurationOptions } from '../src/options.js'
 
 const clientUrl = new URL('../lib/client.js', import.meta.url)
+// Locale namespace and RPC identity both follow SERVICE, never the scoped package name.
+const NS = 'dsh-whale-pod'
 const clientPath = fileURLToPath(clientUrl)
 const source = readFileSync(clientUrl, 'utf8')
 const startMarker = '// __AGY_PURE_START__'
@@ -15,7 +17,7 @@ const endMarker = '// __AGY_PURE_END__'
 const start = source.indexOf(startMarker)
 const end = source.indexOf(endMarker)
 assert.ok(start >= 0 && end > start, 'pure-function extraction markers must exist')
-const context = vm.createContext({ PACKAGE: '@tigaly/dsh-whale-pod', URL })
+const context = vm.createContext({ PACKAGE: '@tigaly/dsh-whale-pod', SERVICE: 'dsh-whale-pod', URL })
 vm.runInContext(`${source.slice(start + startMarker.length, end)}\nglobalThis.pureApi = {
   unwrapRemoteResult, descriptorsFor, argsCodec, createWorker, createRule, isPlainObject, stableJson,
   normalizeConfig, cleanConfig, validateConfig, parseKeywords, utf8Length, moveItem,
@@ -76,9 +78,9 @@ test('Remote descriptors match the twelve Host endpoints and avoid Cordis lifecy
   const descriptors = pure.descriptorsFor('@tigaly/dsh-whale-pod', endpoints)
   assert.deepEqual(Array.from(descriptors, item => item.method), endpoints)
   for (const [index, descriptor] of descriptors.entries()) {
-    assert.equal(descriptor.id, `@tigaly/dsh-whale-pod#@tigaly/dsh-whale-pod/${endpoints[index]}`)
-    assert.equal(descriptor.service, '@tigaly/dsh-whale-pod')
-    assert.equal(descriptor.namespace, '@tigaly/dsh-whale-pod')
+    assert.equal(descriptor.id, `@tigaly/dsh-whale-pod#dsh-whale-pod/${endpoints[index]}`)
+    assert.equal(descriptor.service, 'dsh-whale-pod')
+    assert.equal(descriptor.namespace, 'dsh-whale-pod')
     assert.equal(descriptor.invocation.kind, 'direct')
     assert.equal(descriptor.result.mode, 'src-json')
     assert.equal(descriptor.parameters.length, 1)
@@ -483,7 +485,7 @@ test('module registers settings, session conversation tab and legacy slots witho
   }
   client.apply(ctx)
   assert.equal(dictionaries.length, 1)
-  assert.equal(dictionaries[0][0], '@tigaly/dsh-whale-pod')
+  assert.equal(dictionaries[0][0], NS)
   // 这个 ctx 没有右侧栏服务：按产品决定，整组「类型 + 正文 + 行/菜单入口」都不装。
   assert.equal(registrations.length, 7)
   const bySlot = new Map()
@@ -499,7 +501,7 @@ test('module registers settings, session conversation tab and legacy slots witho
   assert.equal(only('settings.section').id, 'agy-swarm')
   assert.equal(only('settings.section').order, 12)
   assert.equal(only('settings.section').label(), 'settings.tab')
-  assert.equal(only('settings.section').locale, '@tigaly/dsh-whale-pod')
+  assert.equal(only('settings.section').locale, NS)
   assert.equal(only('settings.section.icon').id, 'agy-swarm')
   assert.equal(bySlot.has('settings.plugins.tab'), false)
   assert.equal(only('conversation.view').id, 'agy-swarm')
@@ -515,7 +517,7 @@ test('module registers settings, session conversation tab and legacy slots witho
   assert.equal(bySlot.has('conversation.session.header.actions'), false)
   const modeSlot = only('conversation.input.model.options')
   assert.equal(modeSlot.id, 'agy-swarm-mode')
-  assert.equal(modeSlot.locale, '@tigaly/dsh-whale-pod')
+  assert.equal(modeSlot.locale, NS)
   // list slot 按 priority 再 order 排序；显式 order 保证我们的行恒定紧贴内置行、不随激活次序漂移。
   assert.equal(modeSlot.order, 10)
   assert.equal(typeof modeSlot.inject, 'function')
@@ -711,7 +713,7 @@ test('session-row entries work with the real Host owner props and never rely on 
     const entries = harness.registrations.filter(item => item.name === name)
     assert.deepEqual(entries.map(item => item.descriptor.id), ['agy-swarm-overview', 'agy-swarm-messages'])
     assert.deepEqual(entries.map(item => item.descriptor.order), [300, 310])
-    assert.ok(entries.every(item => item.descriptor.locale === '@tigaly/dsh-whale-pod'))
+    assert.ok(entries.every(item => item.descriptor.locale === NS))
   }
   // 不再注册那个拿不到 selectView 的 header 桥接插槽。
   assert.equal(harness.registrations.some(item => item.name === 'conversation.session.header.actions'), false)

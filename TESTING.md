@@ -8,7 +8,7 @@
 
 ```sh
 dsh --profile swarm-acceptance --from-default-profile web --dump-config
-dsh plugin --profile swarm-acceptance add ./tigaly-dsh-whale-pod-0.8.0.tgz
+dsh plugin --profile swarm-acceptance add ./tigaly-dsh-whale-pod-0.8.1.tgz
 dsh --profile swarm-acceptance --dump-config
 dsh --profile swarm-acceptance
 ```

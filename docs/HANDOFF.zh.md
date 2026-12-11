@@ -1,6 +1,6 @@
 # Whale Pod 交接与发布 SOP
 
-> 文档基线：当前分发包 **`@tigaly/dsh-whale-pod` 0.8.0（改名工作树，尚未发布）**；最近已发布版本为 **0.7.13**（F2 右侧栏入口在真机上不出现的修复）。
+> 文档基线：当前分发包 **`@tigaly/dsh-whale-pod` 0.8.1**（修复 0.8.0 的 Typert namespace 崩溃）；最近已发布的正常版本为 **0.7.13**（F2 右侧栏入口在真机上不出现的修复）。
 >
 > 上一已发布基线：**0.7.11**，`master@99b48c5`（tag `v0.7.11`）。
 >
@@ -10,7 +10,7 @@
 >
 > 架构依据：[ARCHITECTURE.zh.md](ARCHITECTURE.zh.md)
 >
-> 0.8.0 独立验收（2026-12-11）：`npm test` 为 **226 tests / 211 pass / 0 fail / 15 skipped**；`SWARM_PREVIEW_BROWSER_TEST=1 npm test` 为 **226/226**。这是带日期的实测证据，后续改动以当次实跑为准，不沿用这里的计数。
+> 0.8.1 独立验收（2026-12-11）：`npm test` 为 **227 tests / 212 pass / 0 fail / 15 skipped**；`SWARM_PREVIEW_BROWSER_TEST=1 npm test` 为 **227/227**。0.8.0 因 Typert namespace 崩溃不可用。这是带日期的实测证据，后续改动以当次实跑为准，不沿用这里的计数。
 >
 > 0.7.13 已发布基线验证：`npm test` 为 **221 tests / 206 pass / 0 fail / 15 skipped**；`SWARM_PREVIEW_BROWSER_TEST=1 npm test` 为 **221 tests / 221 pass / 0 fail / 0 skipped**。Alpha 真宿主通道未实测，不把 RC 结果当作 Alpha 通过。
 
@@ -37,7 +37,7 @@
 ```bash
 # 第一条只用于移除 0.7.13 及更早的旧分发包。
 dsh plugin --profile web remove dsh-agy-swarm
-dsh plugin --profile web add ./tigaly-dsh-whale-pod-0.8.0.tgz
+dsh plugin --profile web add ./tigaly-dsh-whale-pod-0.8.1.tgz
 ```
 
 **步骤 2：迁移已保存的 override。** 检查 `$DSH_HOME/profiles/<profile>/cordis.patch.yml`。如果存在 `- id: agy-swarm` 的鲸群 override，只把这一块中与 `id` **同级的顶层 `name:`** 改为 `name: '@tigaly/dsh-whale-pod'`（YAML 必须加引号，`@` 不能开始未加引号的标量）；`id` 和整个 `config` 必须原样保留，尤其不能误改 `config.rules[].name`。没有该 override 时跳过本步。不要做全局文本替换，也不要改动其他插件条目。
@@ -79,7 +79,7 @@ dsh plugin --profile web add @tigaly/dsh-whale-pod@next
 dsh --profile web --dump-config
 ```
 
-核对包内 manifest/patch、`dump-config` 和真实工作流；通过后才执行 `npm dist-tag add @tigaly/dsh-whale-pod@0.8.0 latest`，并用 `npm dist-tag ls @tigaly/dsh-whale-pod` 回读。任一步失败都先读取 registry 实际状态，不盲目重发同一版本。
+核对包内 manifest/patch、`dump-config` 和真实工作流；通过后才执行 `npm dist-tag add @tigaly/dsh-whale-pod@0.8.1 latest`，并用 `npm dist-tag ls @tigaly/dsh-whale-pod` 回读。任一步失败都先读取 registry 实际状态，不盲目重发同一版本。
 
 本仓库没有自动 `npm publish` 流程。当前发布路径是：源码检查 → 本地 tgz → profile 真机验收 → 具备 npm 凭据后先发 `next` → GitHub Release 资产与 Confluence 正文/附件 → 回读验收 → 最后才提升 `latest`。
 
@@ -183,7 +183,7 @@ GitHub 推送曾出现间歇超时。超时**不等于没有推送成功**，重
 
 ```bash
 git rev-parse HEAD
-git ls-remote origin refs/heads/master refs/tags/v0.8.0
+git ls-remote origin refs/heads/master refs/tags/v0.8.1
 ```
 
 只有远端仍缺目标提交/tag 时才重试对应 push。若提交已上去而 Release 未建，继续 Release 步骤，不要重新制造提交或同名 tag。
@@ -205,16 +205,16 @@ gh repo view tigaly/dsh-agy-swarm
 先检查现状，避免把超时重试变成重复发布：
 
 ```bash
-gh release view v0.8.0 --repo tigaly/dsh-agy-swarm
+gh release view v0.8.1 --repo tigaly/dsh-agy-swarm
 ```
 
 若确认 Release 不存在，且 tag 指向最终提交：
 
 ```bash
-gh release create v0.8.0 \
-  dist/tigaly-dsh-whale-pod-0.8.0.tgz \
+gh release create v0.8.1 \
+  dist/tigaly-dsh-whale-pod-0.8.1.tgz \
   --repo tigaly/dsh-agy-swarm \
-  --title 'Whale Pod 0.8.0' \
+  --title 'Whale Pod 0.8.1' \
   --notes-file '<发布说明.md>'
 ```
 
@@ -231,8 +231,8 @@ $env:PYTHONIOENCODING = 'utf-8'
 
 python -X utf8 "$scripts\conf_client.py" me
 python -X utf8 "$scripts\conf_client.py" get --id 461473105 --body storage --chars 1200
-python -X utf8 "$scripts\conf_client.py" update --id 461473105 --md '<页面正文.md>' --message 'Whale Pod 0.8.0'
-python -X utf8 "$scripts\conf_client.py" attach --id 461473105 --replace '<绝对路径>\tigaly-dsh-whale-pod-0.8.0.tgz' --comment '0.8.0'
+python -X utf8 "$scripts\conf_client.py" update --id 461473105 --md '<页面正文.md>' --message 'Whale Pod 0.8.1'
+python -X utf8 "$scripts\conf_client.py" attach --id 461473105 --replace '<绝对路径>\tigaly-dsh-whale-pod-0.8.1.tgz' --comment '0.8.1'
 python -X utf8 "$scripts\conf_client.py" verify --id 461473105 --hash
 node "$scripts\shot.mjs" --ids 461473105 --out-dir N:\conf-auth\shots
 ```
@@ -257,7 +257,7 @@ import sys; sys.path.insert(0, r'D:\DSH_HOME\skills\confluence-publish\scripts')
 from conf_client import Client
 cli = Client()
 atts = cli.get('/rest/api/content/461473105/child/attachment?limit=100')['results']
-keep = 'tigaly-dsh-whale-pod-0.8.0.tgz'
+keep = 'tigaly-dsh-whale-pod-0.8.1.tgz'
 for a in atts:
     if a['title'].endswith('.tgz') and a['title'] != keep:
         assert cli.s.delete(cli.base + '/rest/api/content/' + a['id'], timeout=60).status_code == 204

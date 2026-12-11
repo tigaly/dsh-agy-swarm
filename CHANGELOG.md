@@ -2,7 +2,12 @@
 
 > 关系图节点自 0.5.2 起为圆形；本文件 0.5.2 之前的条目只记录当时的实现，不代表现状。
 
-- 0.8.0：分发包改名为 **`@tigaly/dsh-whale-pod`**；**尚未发布到 npm**。
+- 0.8.1：**修复 0.8.0 的致命注册错误**（`typert: invalid invocation namespace "@tigaly/dsh-whale-pod"`，导致设置页读不到鲸群配置、DSH 启动即崩，只能禁用插件）。
+  - 根因：Typert 的 namespace / Cordis service key 只接受 `[A-Za-z0-9_$.-]`，0.8.0 把带 `@` 与 `/` 的 npm 包名直接当 RPC 标识使用，违反宿主校验。
+  - 修法：拆成两个身份。`PACKAGE = @tigaly/dsh-whale-pod` 只用于 npm 包名与 Web ModuleLoader id；`SERVICE = dsh-whale-pod` 用于 Cordis service key、Typert serviceKey/namespace、Remote namespace 与 `remote.<namespace>` 访问器；descriptor id 按官方格式 `<package>#<namespace>/<method>`。
+  - 新增契约测试：`SERVICE` 必须匹配 Typert 段语法，且 descriptor 的 service/namespace 一律取 `SERVICE`，防止再次把包名当 RPC 标识。
+  - 其余行为与 0.7.13 一致；**0.8.0 不要使用**，请直接装 0.8.1。
+- 0.8.0：分发包改名为 **`@tigaly/dsh-whale-pod`**。
   - 改名动机：npm 上的 `dsh-agy-swarm@0.4.0` 是 higekibaka 维护的无关同名项目。为避免网络故障、registry 回退或手工搜索时误装另一套代码，鲸群从 0.8.0 起只使用 `@tigaly/dsh-whale-pod` 作为 npm 分发名。
   - 本次只改变分发/装载身份，不改变协作协议。冻结项包括：Loader `id: agy-swarm`；Session 记录键 `plugin:dsh-agy-swarm/change` 与 `plugin:dsh-agy-swarm/mode`；投影键 `agySwarm` / `agySwarmMode`；`/swarm` 命令；七个 `swarm_*` 工具；右侧栏 `id: dsh-agy-swarm` / `kind: agy-swarm`；设置页 `settings.section` 与 `settings.section.icon` 的 `id: agy-swarm`；命令 `definitionId: dsh-agy-swarm`。这些含旧字符串的值都是 legacy 协议/界面标识，不是 npm 包名。
   - 从 0.7.13 迁移（先备份 profile manifest 与已有的 `cordis.patch.yml`；desktop 将 `web` 换成 `desktop`）：

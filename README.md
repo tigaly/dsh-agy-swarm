@@ -11,7 +11,7 @@
 ### 本地 tgz（当前可用）
 
 ```sh
-dsh plugin --profile web add ./tigaly-dsh-whale-pod-0.8.0.tgz
+dsh plugin --profile web add ./tigaly-dsh-whale-pod-0.8.1.tgz
 dsh --profile web --dump-config
 dsh --profile web
 ```
@@ -21,7 +21,7 @@ dsh --profile web
 npm 包名是 `@tigaly/dsh-whale-pod`，按精确版本安装；如果 registry 上还没有该版本，就改用上面的本地 tgz：
 
 ```sh
-dsh plugin --profile web add @tigaly/dsh-whale-pod@0.8.0
+dsh plugin --profile web add @tigaly/dsh-whale-pod@0.8.1
 dsh --profile web --dump-config
 dsh --profile web
 ```

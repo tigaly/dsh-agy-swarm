@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import TYPERT, { ENDPOINTS, argsCodec, buildInvocation, resultCodec } from '../lib/typert.host.js'
+import TYPERT, { ENDPOINTS, SERVICE, argsCodec, buildInvocation, resultCodec } from '../lib/typert.host.js'
 import { Config, name as pluginName } from '../index.js'
 import { MODE_EVENT, MODE_KEY, modeProjection } from '../src/mode.js'
+
+// Mirrors @deepseek-ai/dsh-typert-protocol: namespaces, service keys and Remote
+// accessors all have to survive this grammar (no '@', no '/').
+const RPC_SEGMENT = /^[A-Za-z0-9_$.-]+$/
 
 test('typert descriptors expose exactly the fixed Remote endpoint contract', () => {
   assert.equal(Array.isArray(TYPERT.invocations), true)
@@ -13,9 +17,9 @@ test('typert descriptors expose exactly the fixed Remote endpoint contract', () 
   assert.equal(TYPERT.face, 'host')
   for (const item of TYPERT.invocations) {
     const endpoint = item.method
-    assert.equal(item.id, `@tigaly/dsh-whale-pod#@tigaly/dsh-whale-pod/${endpoint}`)
-    assert.equal(item.service, '@tigaly/dsh-whale-pod')
-    assert.equal(item.namespace, '@tigaly/dsh-whale-pod')
+    assert.equal(item.id, `@tigaly/dsh-whale-pod#dsh-whale-pod/${endpoint}`)
+    assert.equal(item.service, 'dsh-whale-pod')
+    assert.equal(item.namespace, 'dsh-whale-pod')
     assert.equal(item.method, endpoint)
     assert.deepEqual(item.invocation, { kind: 'direct' })
     assert.equal(item.parameters[0].name, 'args')
@@ -113,7 +117,9 @@ test('one distribution name across manifest, lockfile, client bundle, Typert and
   assert.ok(client.includes('const PACKAGE = `' + manifest.name + '`'))
   assert.equal(TYPERT.package, manifest.name)
   assert.ok(srcTypert.includes("const PACKAGE = '" + manifest.name + "'"))
-  for (const line of [`super(ctx, '${manifest.name}')`, `serviceKey: '${manifest.name}'`, `namespace: '${manifest.name}'`]) {
+  assert.equal(SERVICE, 'dsh-whale-pod')
+  assert.match(SERVICE, RPC_SEGMENT, 'Typert only accepts [A-Za-z0-9_$.-] in a namespace')
+  for (const line of [`super(ctx, SERVICE)`, 'serviceKey: SERVICE', 'namespace: SERVICE']) {
     assert.ok(service.includes(line), `service must expose ${line}`)
   }
   assert.ok(patch.includes("id: agy-swarm\n      name: '" + manifest.name + "'"))

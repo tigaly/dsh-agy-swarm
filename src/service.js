@@ -1,13 +1,14 @@
 /** Build the row-local Cordis Service without sharing runtime state across activations. */
+const SERVICE = 'dsh-whale-pod'
 export function createSwarmService(Service, remote) {
   return class SwarmRemoteService extends Service {
     constructor(ctx) {
-      super(ctx, '@tigaly/dsh-whale-pod')
+      super(ctx, SERVICE)
       // Construct inside the Cordis constructor: afterwards `this` may be a proxy.
       this.typertRemote = Object.freeze({
         service: this,
-        serviceKey: '@tigaly/dsh-whale-pod',
-        namespace: '@tigaly/dsh-whale-pod',
+        serviceKey: SERVICE,
+        namespace: SERVICE,
       })
     }
 

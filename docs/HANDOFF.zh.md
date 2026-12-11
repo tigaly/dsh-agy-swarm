@@ -92,7 +92,7 @@ dsh plugin --profile web add @tigaly/dsh-whale-pod@next
 dsh --profile web --dump-config
 ```
 
-核对包内 manifest/patch、`dump-config` 和真实工作流；通过后才执行 `npm dist-tag add @tigaly/dsh-whale-pod@0.8.1 latest`，并用 `npm dist-tag ls @tigaly/dsh-whale-pod` 回读。任一步失败都先读取 registry 实际状态，不盲目重发同一版本。
+核对包内 manifest/patch、`dump-config` 和真实工作流；通过后才执行 `npm dist-tag add @tigaly/dsh-whale-pod@0.8.2 latest`，并用 `npm dist-tag ls @tigaly/dsh-whale-pod` 回读。任一步失败都先读取 registry 实际状态，不盲目重发同一版本。
 
 本仓库没有自动 `npm publish` 流程。当前发布路径是：源码检查 → 本地 tgz → profile 真机验收 → 具备 npm 凭据后先发 `next` → GitHub Release 资产与 Confluence 正文/附件 → 回读验收 → 最后才提升 `latest`。
 
@@ -196,7 +196,9 @@ GitHub 推送曾出现间歇超时。超时**不等于没有推送成功**，重
 
 ```bash
 git rev-parse HEAD
-git ls-remote origin refs/heads/master refs/tags/v0.8.1
+> 本节命令中的版本号以当前 `package.json` 为准（示例为 0.8.2），发版时整体替换。
+
+git ls-remote origin refs/heads/master refs/tags/v0.8.2
 ```
 
 只有远端仍缺目标提交/tag 时才重试对应 push。若提交已上去而 Release 未建，继续 Release 步骤，不要重新制造提交或同名 tag。
@@ -218,16 +220,16 @@ gh repo view tigaly/dsh-agy-swarm
 先检查现状，避免把超时重试变成重复发布：
 
 ```bash
-gh release view v0.8.1 --repo tigaly/dsh-agy-swarm
+gh release view v0.8.2 --repo tigaly/dsh-agy-swarm
 ```
 
 若确认 Release 不存在，且 tag 指向最终提交：
 
 ```bash
-gh release create v0.8.1 \
-  dist/tigaly-dsh-whale-pod-0.8.1.tgz \
+gh release create v0.8.2 \
+  dist/tigaly-dsh-whale-pod-0.8.2.tgz \
   --repo tigaly/dsh-agy-swarm \
-  --title 'Whale Pod 0.8.1' \
+  --title 'Whale Pod 0.8.2' \
   --notes-file '<发布说明.md>'
 ```
 
@@ -244,8 +246,8 @@ $env:PYTHONIOENCODING = 'utf-8'
 
 python -X utf8 "$scripts\conf_client.py" me
 python -X utf8 "$scripts\conf_client.py" get --id 461473105 --body storage --chars 1200
-python -X utf8 "$scripts\conf_client.py" update --id 461473105 --md '<页面正文.md>' --message 'Whale Pod 0.8.1'
-python -X utf8 "$scripts\conf_client.py" attach --id 461473105 --replace '<绝对路径>\tigaly-dsh-whale-pod-0.8.1.tgz' --comment '0.8.1'
+python -X utf8 "$scripts\conf_client.py" update --id 461473105 --md '<页面正文.md>' --message 'Whale Pod 0.8.2'
+python -X utf8 "$scripts\conf_client.py" attach --id 461473105 --replace '<绝对路径>\tigaly-dsh-whale-pod-0.8.2.tgz' --comment '0.8.2'
 python -X utf8 "$scripts\conf_client.py" verify --id 461473105 --hash
 node "$scripts\shot.mjs" --ids 461473105 --out-dir N:\conf-auth\shots
 ```
@@ -270,7 +272,7 @@ import sys; sys.path.insert(0, r'D:\DSH_HOME\skills\confluence-publish\scripts')
 from conf_client import Client
 cli = Client()
 atts = cli.get('/rest/api/content/461473105/child/attachment?limit=100')['results']
-keep = 'tigaly-dsh-whale-pod-0.8.1.tgz'
+keep = 'tigaly-dsh-whale-pod-0.8.2.tgz'
 for a in atts:
     if a['title'].endswith('.tgz') and a['title'] != keep:
         assert cli.s.delete(cli.base + '/rest/api/content/' + a['id'], timeout=60).status_code == 204

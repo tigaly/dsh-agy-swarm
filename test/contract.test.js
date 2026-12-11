@@ -119,6 +119,7 @@ test('one distribution name across manifest, lockfile, client bundle, Typert and
   assert.ok(srcTypert.includes("const PACKAGE = '" + manifest.name + "'"))
   assert.equal(SERVICE, 'dsh-whale-pod')
   assert.match(SERVICE, RPC_SEGMENT, 'Typert only accepts [A-Za-z0-9_$.-] in a namespace')
+  assert.equal(manifest.name.includes('#'), false, 'a Remote package name must not contain #')
   for (const line of [`super(ctx, SERVICE)`, 'serviceKey: SERVICE', 'namespace: SERVICE']) {
     assert.ok(service.includes(line), `service must expose ${line}`)
   }

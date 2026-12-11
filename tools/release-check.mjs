@@ -17,14 +17,14 @@ const help = `Whale Pod reproducible release checks
 
 Usage:
   node tools/release-check.mjs
-  node tools/release-check.mjs --channel rc --runtime /path/to/dsh/index.js
-  node tools/release-check.mjs --channel alpha --runtime /path/to/dsh/index.js --browser
+  node tools/release-check.mjs --channel rc --runtime /path/to/node_modules/@deepseek-ai/dsh/lib/bin.js
+  node tools/release-check.mjs --channel alpha --runtime /path/to/node_modules/@deepseek-ai/dsh/lib/bin.js --browser
   node tools/release-check.mjs --strict
-  DSH_RC_RUNTIME=/rc/dsh/index.js DSH_ALPHA_RUNTIME=/alpha/dsh/index.js node tools/release-check.mjs
+  DSH_RC_RUNTIME=/path/to/rc/node_modules/@deepseek-ai/dsh/lib/bin.js DSH_ALPHA_RUNTIME=/path/to/alpha/node_modules/@deepseek-ai/dsh/lib/bin.js node tools/release-check.mjs
 
 Options:
   --channel rc|alpha   Check one host channel (default: both, when their env vars exist)
-  --runtime FILE       Extracted dsh/index.js for the single selected channel
+  --runtime FILE       Host entry inside the DSH package (e.g. .../node_modules/@deepseek-ai/dsh/lib/bin.js)
   --browser            Also run real Edge cases (equivalent to SWARM_PREVIEW_BROWSER_TEST=1)
   --strict             Release gate: a supported channel without a runtime is a failure, not a SKIP
   -h, --help           Show this help
@@ -100,7 +100,7 @@ export function packageVersions(runtimeEntry, packages = PACKAGES) {
   const owner = nearestPackage(absolute)
   if (owner?.name === PLUGIN.name) {
     throw new Error(`${absolute} belongs to the plugin source (${owner.name}); pass the extracted DSH Host entry `
-      + '(for example <resources>/app.asar.unpacked/dsh/index.js) instead.')
+      + '(for example <unpacked>/node_modules/@deepseek-ai/dsh/lib/bin.js) instead.')
   }
   const require = createRequire(absolute)
   const versions = {}
@@ -168,7 +168,7 @@ async function main(argv) {
       || (options.channel && process.env.DSH_RUNTIME_ENTRY)
     if (!runtime) {
       skipped++
-      console.log(`SKIP ${channel}: provide ${CHANNELS[channel].variable}=/path/to/${channel}/dsh/index.js; this channel was not tested.`)
+      console.log(`SKIP ${channel}: provide ${CHANNELS[channel].variable}=/path/to/${channel}/node_modules/@deepseek-ai/dsh/lib/bin.js; this channel was not tested.`)
       continue
     }
     runChannel(channel, runtime, options.browser, options.strict)

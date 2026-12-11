@@ -112,9 +112,9 @@ npm test
 
 `tools/test-loader.mjs` 按以下顺序解析 `@deepseek-ai/*`：
 
-1. 显式 `DSH_RUNTIME_ENTRY=/path/to/extracted/dsh/index.js`（或 `DSH_ASAR=/path/to/app.asar`，但必须有对应的 `app.asar.unpacked` 兄弟目录）；显式通道优先，避免混用宿主版本。
+1. 显式 `DSH_RUNTIME_ENTRY=/path/to/extracted/node_modules/@deepseek-ai/dsh/lib/bin.js`（或 `DSH_ASAR=/path/to/app.asar`，但必须有对应的 `app.asar.unpacked` 兄弟目录）；显式通道优先，避免混用宿主版本。
 2. 未显式指定时，优先使用 `npm ci` 安装的本地锁定 devDependencies，普通离线回归不依赖某台机器的 DSH 目录。
-3. 本地包不存在时，自动探测项目相对 `.runtime/dsh/index.js` 和 Windows/macOS/Linux 常见安装位置。
+3. 本地包不存在时，自动探测项目相对 `.runtime/node_modules/@deepseek-ai/dsh/lib/bin.js` 和 Windows/macOS/Linux 常见安装位置。
 
 显式路径不存在会给出可读错误，不再回退到 `N:/pi-tmp/dsh-asar` 等个人路径。`tools/release-check.mjs` 对未提供 runtime 的宿主通道标记 `SKIP`；离线测试则通过本地 devDependencies 正常运行，不会把缺失宿主静默伪装成通道通过。
 
@@ -127,11 +127,11 @@ npm test
 npm run release:check
 
 # RC 包通道：--runtime 必须是解包后的 DSH 宿主入口（插件源码入口会被拒绝），不是 ./index.js
-npm run release:check -- --channel rc --runtime /path/to/rc/dsh/index.js
+npm run release:check -- --channel rc --runtime /path/to/rc/node_modules/@deepseek-ai/dsh/lib/bin.js
 
 # 真宿主通道：分别传入对应版本解包后的入口；加 --browser 同时跑真实 Edge
-npm run release:check -- --channel rc --runtime /path/to/rc/dsh/index.js --browser
-npm run release:check -- --channel alpha --runtime /path/to/alpha/dsh/index.js --browser
+npm run release:check -- --channel rc --runtime /path/to/rc/node_modules/@deepseek-ai/dsh/lib/bin.js --browser
+npm run release:check -- --channel alpha --runtime /path/to/alpha/node_modules/@deepseek-ai/dsh/lib/bin.js --browser
 ```
 
 也可用 `DSH_RC_RUNTIME`、`DSH_ALPHA_RUNTIME` 一次提供两个入口。脚本读取 `dsh-llm`、`dsh-session`、`dsh-tools` 的实际版本，发现错通道会立即失败。没有 Alpha runtime 时只能记录 `SKIP alpha / matrix INCOMPLETE`，不得声称 Alpha 已通过；真实 Web profile 验收仍按本文开头步骤执行。

@@ -2,7 +2,7 @@
 
 在两套各自可对话的 DSH 环境中分别验收 `0.2.2-rc.5` 和 `0.2.3-alpha.4`。下面列的是预期结果。请在实际运行后记录 DSH 版本、Node 版本、模型 ID、相关帖号和观察到的结果。
 
-## 0.8.3-rc.1 的异机放行条件
+## 0.8.3 的异机放行条件
 
 候选包基于 0.8.2。请分别在支持 RC 和 Alpha 的 Node 上运行；Alpha 的 Node 要求为 `^24.22.3 || >=26.13.1`。新宿主与新 Web 资产应一起装载。建议先复制一份含非默认规则、黑名单、旧任务历史的验收 profile，记录实际 tgz 哈希与版本。
 
@@ -19,7 +19,7 @@
 
 ```sh
 dsh --profile swarm-acceptance --from-default-profile web --dump-config
-dsh plugin --profile swarm-acceptance add ./tigaly-dsh-whale-pod-0.8.3-rc.1.tgz
+dsh plugin --profile swarm-acceptance add @tigaly/dsh-whale-pod@0.8.3
 dsh --profile swarm-acceptance --dump-config
 dsh --profile swarm-acceptance
 ```

@@ -58,6 +58,16 @@ dsh --profile web --dump-config
 
 随后重启原 DSH 服务，打开「设置 → 鲸群」复核已保存规则，再重开原主会话；旧 board 仍在，因为 `plugin:dsh-agy-swarm/change`、`plugin:dsh-agy-swarm/mode` 和 `agySwarm` / `agySwarmMode` 都是冻结的 legacy 键，迁移不重写 Session 数据。最后按 `TESTING.md` 验收 `/swarm`、右栏和原 board 恢复。
 
+### 1.15 0.8.0 事故与 0.8.1 修复（2026-12-11）
+
+**0.8.0 不可用，已从 npm 标为 deprecated，latest 指向 0.8.1。** 已装 0.8.0 的机器会出现 `typert: invalid invocation namespace "@tigaly/dsh-whale-pod"`，设置页读不到鲸群配置，客户端装载失败，只能禁用插件才能启动 DSH。
+
+根因：Typert 的 namespace / Cordis service key 只接受 `/^[A-Za-z0-9_$.-]+$/`（`dsh-typert-registry` 的 `validateWireName`），0.8.0 把带 `@` 与 `/` 的 npm 包名直接当 RPC 标识使用。
+
+修法：拆成两个身份。`PACKAGE = @tigaly/dsh-whale-pod` 只用于 npm 包名与 Web ModuleLoader id；`SERVICE = dsh-whale-pod` 用于 Cordis service key、Typert serviceKey/namespace、Remote namespace 与 `remote.<namespace>` 访问器；descriptor id 按官方格式 `<package>#<namespace>/<method>`。契约测试已加段语法断言。
+
+升级：装 0.8.1 后重启即可，配置与 board 无需迁移（legacy 键未变）。若某台机器因 0.8.0 崩溃导致 profile `cordis.patch.yml` 被压缩丢了其它 override，用同一目录下 DSH 自动生成的 `cordis.patch.yml.bak-*` 备份把缺失条目补回，注意保留用户之后对 `llm-pi-ai` 等条目的更新。
+
 ### 1.2 npm 发布前置条件与 `next` 先行
 
 发布者必须先在仓库外配置对 `@tigaly/dsh-whale-pod` 有发布权限的 npm 账号/token，并满足 npm 的 2FA 要求；不得把 token 写入仓库、文档、命令回显或验收帖。

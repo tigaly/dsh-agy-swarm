@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import test from 'node:test'
 import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { findRuntimeEntry, runtimeCandidates } from '../../tools/test-loader.mjs'
 import { checkLockfile, packageVersions, parseArgs, verifyChannel } from '../../tools/release-check.mjs'
 
@@ -41,14 +41,43 @@ test('R7 npm lockfile matches the manifest without modifying dependency declarat
 })
 
 test('R7 runtime discovery is portable and explicit missing paths fail readably', () => {
+  const hostSuffix = join('node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
   const candidates = runtimeCandidates({ LOCALAPPDATA: 'C:\\Users\\Example\\AppData\\Local' }, 'win32')
+  assert.equal(candidates[0], resolve('.runtime', hostSuffix))
   assert.ok(candidates.some(path => path.includes('Example') && path.includes('app.asar.unpacked')))
-  const installCandidates = candidates.filter(path => path !== resolve('.runtime', 'dsh', 'index.js'))
+  const installCandidates = candidates.slice(1)
+  assert.ok(installCandidates.every(path => path.endsWith(hostSuffix)))
   assert.ok(installCandidates.every(path => !path.includes('pi-tmp') && !path.includes('dsh-asar')))
-  assert.throws(() => findRuntimeEntry({ DSH_RUNTIME_ENTRY: resolve('missing-runtime', 'dsh', 'index.js') }),
-    /selected DSH runtime does not exist[\s\S]*DSH_RUNTIME_ENTRY/)
+  for (const platform of ['darwin', 'linux']) {
+    const paths = runtimeCandidates({}, platform)
+    assert.equal(paths[0], resolve('.runtime', hostSuffix))
+    assert.ok(paths.slice(1).every(path => path.endsWith(hostSuffix)))
+  }
+
+  const root = mkdtempSync(join(tmpdir(), 'whale-loader-'))
+  try {
+    const localAppData = join(root, 'Users', 'Example', 'AppData', 'Local')
+    const installation = join(localAppData, 'Programs', 'DeepSeek Harness')
+    const archive = join(installation, 'resources', 'app.asar')
+    const hostLib = join(installation, 'resources', 'app.asar.unpacked', 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'lib')
+    const entry = join(hostLib, 'bin.js')
+    mkdirSync(hostLib, { recursive: true })
+    writeFileSync(archive, '')
+    writeFileSync(entry, '')
+    const expected = pathToFileURL(entry).href
+    assert.equal(findRuntimeEntry({ LOCALAPPDATA: localAppData }, 'win32'), expected,
+      'automatic discovery selects the real Host package entry')
+    assert.throws(() => findRuntimeEntry({ DSH_ASAR: archive }, 'win32'),
+      /DSH_ASAR cannot be used directly[\s\S]*@electron\/asar extract[\s\S]*DSH_RUNTIME_ENTRY=<dir>\/dsh\/node_modules\/@deepseek-ai\/dsh\/lib\/bin\.js/,
+      'even a complete unpacked directory does not make the ASAR archive itself a resolver')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+
+  assert.throws(() => findRuntimeEntry({ DSH_RUNTIME_ENTRY: resolve('missing-runtime', hostSuffix) }),
+    /selected DSH runtime does not exist[\s\S]*DSH_RUNTIME_ENTRY[\s\S]*lib\/bin\.js/)
   assert.throws(() => findRuntimeEntry({ DSH_ASAR: resolve('missing-runtime', 'app.asar') }),
-    /app\.asar\.unpacked[\s\S]*archive alone cannot satisfy/)
+    /DSH_ASAR cannot be used directly[\s\S]*@electron\/asar extract[\s\S]*DSH_RUNTIME_ENTRY[\s\S]*lib\/bin\.js/)
 })
 
 test('R7 release-check validates channel arguments and refuses a plugin source entry as Host identity', () => {
@@ -65,22 +94,25 @@ test('R7 release-check validates channel arguments and refuses a plugin source e
 test('R7 dependency identity is read from an extracted Host entry, not from this plugin', () => {
   const directory = mkdtempSync(join(tmpdir(), 'agy-swarm-host-'))
   try {
-    const host = join(directory, 'app.asar.unpacked', 'dsh')
+    const runtime = join(directory, 'app.asar.unpacked', 'dsh')
+    const host = join(runtime, 'node_modules', '@deepseek-ai', 'dsh')
+    const entry = join(host, 'lib', 'bin.js')
     const expected = {
       '@deepseek-ai/dsh-llm': '0.2.2-rc.5',
       '@deepseek-ai/dsh-session': '0.2.2-rc.5',
       '@deepseek-ai/dsh-tools': '0.2.2-rc.5',
     }
-    writeFileSync(join(directory, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh' }))
     mkdirSync(host, { recursive: true })
-    writeFileSync(join(host, 'index.js'), '')
+    writeFileSync(join(host, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh' }))
+    mkdirSync(join(host, 'lib'), { recursive: true })
+    writeFileSync(entry, '')
     for (const [name, version] of Object.entries(expected)) {
-      const packageDirectory = join(host, 'node_modules', ...name.split('/'))
+      const packageDirectory = join(runtime, 'node_modules', ...name.split('/'))
       mkdirSync(packageDirectory, { recursive: true })
       writeFileSync(join(packageDirectory, 'package.json'), JSON.stringify({ name, version }))
       writeFileSync(join(packageDirectory, 'index.js'), '')
     }
-    assert.deepEqual(packageVersions(join(host, 'index.js')), expected)
+    assert.deepEqual(packageVersions(entry), expected)
   } finally { rmSync(directory, { recursive: true, force: true }) }
 })
 

@@ -112,9 +112,9 @@ npm test
 
 `tools/test-loader.mjs` 按以下顺序解析 `@deepseek-ai/*`：
 
-1. 显式 `DSH_RUNTIME_ENTRY=/path/to/extracted/node_modules/@deepseek-ai/dsh/lib/bin.js`（或 `DSH_ASAR=/path/to/app.asar`，但必须有对应的 `app.asar.unpacked` 兄弟目录）；显式通道优先，避免混用宿主版本。
+1. 显式 `DSH_RUNTIME_ENTRY=/path/to/node_modules/@deepseek-ai/dsh/lib/bin.js`（npm 安装或完整解包后的宿主包）；显式通道优先，避免混用宿主版本。`DSH_ASAR` 本身不能当 Node 包解析根使用：stock Desktop 的 `app.asar.unpacked/dsh` 里只有 Electron 解包的原生模块，没有 `@deepseek-ai/dsh`。请先 `npx @electron/asar extract <app.asar> <dir>`，再设 `DSH_RUNTIME_ENTRY=<dir>/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js`。
 2. 未显式指定时，优先使用 `npm ci` 安装的本地锁定 devDependencies，普通离线回归不依赖某台机器的 DSH 目录。
-3. 本地包不存在时，自动探测项目相对 `.runtime/node_modules/@deepseek-ai/dsh/lib/bin.js` 和 Windows/macOS/Linux 常见安装位置。
+3. 本地包不存在时，自动探测项目相对 `.runtime/node_modules/@deepseek-ai/dsh/lib/bin.js` 与完整解包的 `app.asar.unpacked/dsh`；stock Desktop 的 native-only 解包目录不参与自动发现。
 
 显式路径不存在会给出可读错误，不再回退到 `N:/pi-tmp/dsh-asar` 等个人路径。`tools/release-check.mjs` 对未提供 runtime 的宿主通道标记 `SKIP`；离线测试则通过本地 devDependencies 正常运行，不会把缺失宿主静默伪装成通道通过。
 

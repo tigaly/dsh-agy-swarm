@@ -1,8 +1,26 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { EVENT, byName, finish, message, openBoard, plan, projection, report, retire, review, revise } from '../src/board.js'
+import { EVENT, boardText, byName, finish, message, openBoard, plan, projection, report, retire, review, revise } from '../src/board.js'
+import { boardAt, deliveryFacts } from '../src/facts.js'
 
 const root = { id: 'root-a', model: { current: () => ({ provider: 'test', model: 'base' }) } }
+
+test('member pages include reviews of that worker in both latest and explicit cursor mode', () => {
+  const board = openBoard(root, 'Paging')
+  board.posts = [
+    { no: 1, kind: 'post', from: 'user', to: ['ada'], text: 'first' },
+    { no: 2, kind: 'report', from: 'ada', to: ['verifier'], text: 'delivery' },
+    { no: 3, kind: 'review', from: 'verifier', to: ['coordinator'], text: '@ada #2 [pass] checked' },
+    { no: 4, kind: 'post', from: 'user', to: [], text: 'other' },
+  ]
+  const latest = boardText(board, { member: 'ada', limit: 1, latest: true })
+  assert.match(latest, /^#3 /m)
+  assert.doesNotMatch(latest, /^#(?:1|2|4) |\/swarm board/m)
+  const cursor = boardText(board, { member: 'ada', limit: 1, after: 1 })
+  assert.match(cursor, /^#2 /m)
+  assert.match(cursor, /\/swarm board 2 @ada$/)
+})
+
 function journal() {
   let seq = 0
   let state = projection.init({ id: root.id }, 0)
@@ -49,16 +67,24 @@ test('a changed report or replacement brief invalidates approval', () => {
   const w = () => byName(j.board, 'fix-1')
   const v = () => byName(j.board, 'verifier')
   const check = (n, verdict) => review(j.board, v(), { worker: w().name, report: n, verdict, evidence: 'Independently ran the check.' })
-  j.append(report(j.board, w(), 'first version'))
+  const originalBrief = w().briefNo
+  j.append({ update: [{ id: w().id, cursor: originalBrief }] })
+  j.append(report(j.board, w(), 'first version', originalBrief))
   const first = w().report
   assert.throws(() => review(j.board, w(), { worker: w().name, report: first }), /assigned verifier/)
   assert.deepEqual(j.append(check(first, 'changes')).posts.at(-1).to, ['fix-1'])
-  j.append(report(j.board, w(), 'updated version'))
+  j.append(report(j.board, w(), 'updated version', originalBrief))
   assert.throws(() => check(first, 'pass'), /latest/)
   j.append(check(w().report, 'pass'))
   j.append(revise(j.board, 'user', w(), 'Exercise another case.'))
   assert.throws(() => finish(j.board, 'done'), /pending/)
-  j.append(report(j.board, w(), 'case included'))
+  const replacement = w().briefNo
+  assert.throws(() => report(j.board, w(), 'late old work', originalBrief), /numbered brief/)
+  assert.throws(() => report(j.board, w(), 'undelivered assignment', replacement), /numbered brief/)
+  j.append({ update: [{ id: w().id, cursor: replacement }] })
+  assert.throws(() => report(j.board, w(), 'late after delivery', originalBrief), /numbered brief/)
+  assert.throws(() => report(j.board, w(), 'no reference'), /numbered brief/)
+  j.append(report(j.board, w(), 'case included', replacement))
   j.append(check(w().report, 'pass'))
   assert.equal(j.append(finish(j.board, 'verified')).phase, 'complete')
 })
@@ -66,12 +92,72 @@ test('a changed report or replacement brief invalidates approval', () => {
 test('retiring a verifier transfers pending reports to a new identity', () => {
   const j = journal()
   j.append(plan(j.board, { workers: workers(1) }))
-  j.append(report(j.board, byName(j.board, 'fix-1'), 'artifact'))
+  const worker = byName(j.board, 'fix-1')
+  j.append({ update: [{ id: worker.id, cursor: worker.briefNo }] })
+  j.append(report(j.board, byName(j.board, 'fix-1'), 'artifact', worker.briefNo))
   j.append(retire(j.board, byName(j.board, 'verifier')))
   assert.equal(byName(j.board, 'verifier').state, 'killed')
   assert.equal(byName(j.board, 'fix-1').reviewer, 'verifier-2')
   assert.deepEqual(j.board.posts.at(-1).to, ['verifier-2'])
   assert.throws(() => message(j.board, 'user', '@verifier old target'), /retired/)
+  j.append(review(j.board, byName(j.board, 'verifier-2'), { worker: worker.name, report: byName(j.board, worker.name).report,
+    verdict: 'pass', evidence: 'Verified after the handoff.' }))
+  assert.equal(finish(j.board, 'done').phase, 'complete')
+})
+
+test('typed signoffs ignore names and verdicts in evidence; each replay frame keeps its own roster', () => {
+  const j = journal()
+  j.append(plan(j.board, { workers: workers(2) }))
+  const worker = () => byName(j.board, 'fix-1')
+  const verifier = () => byName(j.board, 'verifier')
+  const brief = worker().briefNo
+  j.append({ update: [{ id: worker().id, cursor: brief }] })
+  j.append(report(j.board, worker(), 'work evidence', brief))
+  j.append(review(j.board, verifier(), { worker: worker().name, report: worker().report, verdict: 'changes',
+    evidence: 'Expected [pass] but tests fail. Cross-checked with @fix-2.' }))
+  const before = j.board.posts.length
+  assert.equal(deliveryFacts(worker(), j.board.posts, j.board.members).passed, false)
+  assert.equal(deliveryFacts(byName(j.board, 'fix-2'), j.board.posts, j.board.members).review, null)
+  j.append(retire(j.board, verifier()))
+  const atReview = boardAt(j.board, before)
+  assert.ok(atReview.members.some(m => m.name === 'verifier' && m.state !== 'killed'))
+  assert.ok(!atReview.members.some(m => m.name === 'verifier-2'))
+  assert.equal(byName(atReview, 'fix-1').reviewer, 'verifier')
+  assert.equal(byName(atReview, 'fix-1').verdict, 'changes')
+  assert.equal(boardAt(j.board, 1).members.filter(m => m.role === 'worker').length, 0)
+})
+
+test('an existing v1 assignment can receive a version-bound report after upgrade', () => {
+  const j = journal()
+  const legacy = plan(j.board, { workers: workers(1) })
+  for (const m of legacy.add) delete m.briefNo
+  for (const p of legacy.posts) delete p.fact
+  j.append(legacy)
+  const w = () => byName(j.board, 'fix-1')
+  const no = j.board.posts.at(-1).no
+  j.append({ update: [{ id: w().id, cursor: no }] })
+  assert.equal(report(j.board, w(), 'in-flight legacy invocation').posts[0].fact.briefNo, no)
+  j.append(report(j.board, w(), 'Delivered after upgrade.', no))
+  j.append(review(j.board, byName(j.board, 'verifier'), { worker: w().name, report: w().report,
+    verdict: 'pass', evidence: 'Checked the files.' }))
+  assert.equal(finish(j.board, 'Verified.').phase, 'complete')
+})
+
+test('a v1 revision after a rollback restores the correct brief number when the journal is reopened', () => {
+  const j = journal()
+  j.append(plan(j.board, { workers: workers(1) }))
+  const worker = () => byName(j.board, 'fix-1')
+  const initial = worker().briefNo
+  const text = 'Revised assignment. Submit a new report.\nNew scope'
+  j.append(message(j.board, 'user', text, [worker().name]))
+  assert.equal(deliveryFacts(worker(), j.board.posts, j.board.members).briefNo, initial, 'ordinary text cannot revise the assignment')
+  j.append({ update: [{ id: worker().id, brief: 'New scope', report: 0, verdict: 'pending' }],
+    posts: [{ at: new Date(0).toISOString(), from: 'user', to: [worker().name], kind: 'post', text }] })
+  const next = worker().briefNo
+  assert.equal(next, j.board.posts.at(-1).no)
+  j.append({ update: [{ id: worker().id, cursor: next }] })
+  assert.throws(() => report(j.board, worker(), 'old', initial), /numbered brief/)
+  assert.equal(j.append(report(j.board, worker(), 'new', next)).posts.at(-1).fact.briefNo, next)
 })
 
 test('replay restores the board on its original root and skips inherited or unrelated records', () => {
@@ -92,8 +178,8 @@ test('an isolated worker reports its actual DSH checkout', () => {
   const worker = () => byName(j.board, 'fix-1')
   assert.throws(() => report(j.board, worker(), 'not yet'), /worktree/)
   const checkout = { path: '/tmp/test-tree', branch: 'fix-1', baseCommit: 'abc', repositoryRoot: '/tmp/project' }
-  j.append({ update: [{ id: worker().id, checkout }] })
-  j.append(report(j.board, worker(), 'verified artifact'))
+  j.append({ update: [{ id: worker().id, checkout, cursor: worker().briefNo }] })
+  j.append(report(j.board, worker(), 'verified artifact', worker().briefNo))
   assert.match(j.board.posts.at(-1).text, /Branch: fix-1/)
 })
 

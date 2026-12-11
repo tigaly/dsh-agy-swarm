@@ -59,7 +59,7 @@ Windows 示例使用 `$env:DSH_HOME` 设置环境变量；bash 示例使用 `DSH
 
 工具从 patch 中读取：
 
-- `id: agy-swarm`，或 `name: @tigaly/dsh-whale-pod` 的 `config`；为读取已有 profile，模拟器继续兼容历史 `name: dsh-agy-swarm`。这三个标识都可定位同一鲸群配置，其中 Loader `id: agy-swarm` 与旧 `name` 属于 legacy 兼容入口，0.8.0 的新 npm 包名是 `@tigaly/dsh-whale-pod`；
+- 本版支持只按 `id: agy-swarm` 覆盖，可附上准确的包名 `name: '@tigaly/dsh-whale-pod'`。遇到旧名、仅有包名而无目标 id 的覆盖、或 id 与模块名不一致时会拒绝预演。审阅历史配置可直接传入当时的独立 config。
 - `id: agent-default-model` 或 `name: "@deepseek-ai/dsh-agent-default-model"` 的 `config`，作为协调者默认路由。
 
 重复的任一目标条目会被拒绝，避免静默选择错误配置。desktop profile 中的默认模型只是静态配置；如果当前会话临时切换过模型，请用 `--coordinator` / `--effort` 指定实际路由。
@@ -142,17 +142,9 @@ JSON 顶层字段顺序固定：
 }
 ```
 
-## YAML 支持边界（无新增依赖）
+## YAML 与宿主组合边界
 
-仓库没有 `yaml` / `js-yaml` 依赖，本工具不安装新包，只实现 agy-swarm 配置所需的极小子集：
-
-- 空格缩进的 block mapping 和 block list；
-- 普通、单引号、双引号标量，布尔值、数字、`null` 和注释；
-- JSON 语法的行内数组/对象，例如 `[]`、`["api"]`、`{}`。
-
-不支持锚点、别名、tag、`!!js`、`|`/`>` 多行标量、tab 缩进，以及非 JSON 语法的 flow collection（例如 `[api]`）；遇到这些语法会明确报错，不会静默生成错误计划。请改用缩进列表和逐行 mapping 写法。
-
-读取 loader patch 时只解析两个目标条目，其他插件条目即使使用不支持的 YAML 特性也不会影响预演。若需要完整 YAML 1.2 或宿主组合语义（多层 patch、`!!js` 求值、变量展开），应在宿主内读取最终配置后导出为单独 JSON，再传给 `--config`；本 CLI 不执行这些表达式。
+源码工具使用锁定的 YAML 1.2 解析器。序列首键、带引号的 ID、换序键、多行标量、锚点和注释按 YAML 语义处理。包名以 `@` 开头时要加引号。预演只检查鲸群与默认模型条目里的静态配置，其他插件行的标签保持惰性；涉及宿主表达式的目标配置应先在目标机导出解析后的 JSON。单份 profile patch 不代表整个宿主的多层组合结果。
 
 ## 回归验证
 

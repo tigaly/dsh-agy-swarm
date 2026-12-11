@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 
 import { EVENT, LEAD, MONITOR, byName, line, note, openBoard, plan, retire } from './board.js'
@@ -33,6 +34,16 @@ const sameEffort = (a, b) => (a?.reasoningEffort ?? undefined) === (b?.reasoning
 const faultText = error => String(error?.message ?? error).slice(0, 400)
 const addressed = (post, name) => post.kind !== 'goal' && post.to.includes(name)
 
+// listModels has no AbortSignal parameter. Release the caller immediately while its read settles.
+async function readCatalog(llm, provider, signal) {
+  signal.throwIfAborted()
+  const cancelled = Promise.withResolvers()
+  const abort = () => cancelled.reject(signal.reason)
+  signal.addEventListener('abort', abort, { once: true })
+  try { return await Promise.race([cancelled.promise, llm.listModels(provider)]) }
+  finally { signal.removeEventListener('abort', abort) }
+}
+
 export class SwarmRuntime {
   constructor(ctx, projection, quietMs, appendRecord, getConfig = () => ({})) {
     this.ctx = ctx
@@ -43,6 +54,7 @@ export class SwarmRuntime {
     this.inflight = new Map()
     this.timers = new Map()
     this.epochs = new Map()
+    this.lifetime = new AbortController()
     // 自动建队那一轮的说明：不再发一条 user 消息插队，而是作为系统提示的一部分交给协调者。
     this.roundNotes = new Map()
     this.closed = false
@@ -109,7 +121,8 @@ export class SwarmRuntime {
     return this.board(root)
   }
 
-  open(root, objective) {
+  open(root, objective, prepare) {
+    if (this.closed || this.ctx.agents.get(root.id) !== root) throw new Error('The coordinator session was closed. Reopen it and retry.')
     if (this.ctx.subagents.rootOf(root) !== root) throw new Error('Start a swarm in its coordinator conversation.')
     const active = this.board(root)
     if (active?.phase === 'active') {
@@ -117,12 +130,13 @@ export class SwarmRuntime {
       if (boardIsLive(active, Date.now(), this.quietMs, this.busy(root))) {
         throw new Error('A swarm is active. Use /swarm post or continue in this conversation.')
       }
-      this.ctx.logger.warn('agy-swarm: replacing idle active board ' + active.id + ' with a new round')
     }
-    this.roundNotes.delete(root.id)
     if (!this.ctx.subagents.getProvider('spawn')) throw new Error('The profile needs the DSH in-process spawn provider.')
     const board = openBoard(root, objective)
+    prepare?.(board)
     this.appendRecord(root.session, EVENT, { version: 1, rootId: root.id, boardId: board.id, open: board })
+    if (active) this.roundNotes.delete(active.id)
+    if (active?.phase === 'active') this.ctx.logger.warn('agy-swarm: replaced idle active board ' + active.id)
     return board
   }
 
@@ -136,8 +150,7 @@ export class SwarmRuntime {
     const board = this.open(root, objective)
     try {
       if (delivery === 'prompt') {
-        this.roundNotes.set(root.id, 'No staffing rule matched this message, so this Whale Pod currently has only the coordinator and monitor. '
-          + 'Staff it with swarm_assign: name independent workers, one self-contained brief per worker. The board is the shared record; do not re-run /swarm as a command.')
+        this.roundNotes.set(board.id, 'No staffing rule matched the original request.')
       } else {
         root.followup(createUserMessage({ source: GUIDANCE_SOURCE,
           content: [...attachments, ...blocks(guidance(objective, 'Coordinate this objective using swarm_assign.'))] }))
@@ -151,7 +164,13 @@ export class SwarmRuntime {
   }
 
   /** Start from live Remote configuration, falling back to the legacy coordinator flow. */
-  async startConfigured(root, objective, attachments, config, signal = new AbortController().signal, delivery = 'followup') {
+  async startConfigured(root, objective, attachments, config, signal = new AbortController().signal, delivery = 'followup',
+    canStart = () => true) {
+    signal = AbortSignal.any([signal, this.lifetime.signal])
+    signal.throwIfAborted()
+    if (!canStart()) throw new Error('Automatic staffing has been turned off.')
+    const previous = this.board(root)
+    const initialPolicy = this.policy()
     const assignment = resolveAutoAssignment(config, objective)
     // Both automatic and coordinator-only followup paths inherit the root route.
     assertRouteAllowed(root.model.current(), assignment.config.blockedModels ?? [])
@@ -163,36 +182,44 @@ export class SwarmRuntime {
     // Reject unauthorized or unavailable configured routes before creating a board.
     await Promise.all([...routes.values()].map(route => this.validateRoute(root, route, signal)))
     signal.throwIfAborted()
-    // Validation is asynchronous; recheck the inherited coordinator route against the latest policy.
-    assertRouteAllowed(root.model.current(), this.policy().blockedModels ?? [])
+    if (!canStart()) throw new Error('Automatic staffing has been turned off.')
+    const active = this.board(root)
+    if (active?.id !== previous?.id || active?.phase !== previous?.phase)
+      throw new Error('The round changed while preparing the team. Read the board again.')
+    const policy = this.policy()
+    if (initialPolicy.rules !== policy.rules || initialPolicy.autoAssign !== policy.autoAssign) {
+      const latest = resolveAutoAssignment(policy, objective)
+      if (assignment.mode !== latest.mode || !isDeepStrictEqual(assignment.rules, latest.rules))
+        throw new Error('The matching team configuration changed while preparing this round. Retry with the current settings.')
+    }
+    assertRouteAllowed(root.model.current(), policy.blockedModels ?? [])
+    for (const route of routes.values()) this.assertRouteAuthorized(root, route)
     const selection = root.model.current()
     const defaultRoute = selection && { provider: selection.provider, model: selection.model,
       ...(selection.reasoningEffort && { reasoningEffort: selection.reasoningEffort }) }
-    // 先把「这一轮还活着」的拒绝放回原位：候选校验不能让存活轮次的提示变成人数错误。
-    if (boardIsLive(this.board(root), Date.now(), this.quietMs, this.busy(root))) {
-      throw new Error('A swarm is active. Use /swarm post or continue in this conversation.')
-    }
-    // 候选建队完全在内存里算一遍：人数上限/黑名单拒绝时不能先 append 一块“新开又停止”的失败板
-    // 把用户正在看的上一轮覆盖掉（v0.7.11 评审 F1）。提交前的 open() 仍会重新检查轮次是否还活着。
-    const candidate = openBoard(root, objective)
-    const delta = plan(candidate, { workers: assignment.workers }, defaultRoute)
-    this.validateAssignments(candidate, delta, assignment.config)
-    assertRouteAllowed(root.model.current(), this.policy().blockedModels ?? [])
-    const board = this.open(root, objective)
+    // open checks round ownership once and invokes prepare synchronously before its first append.
+    let delta
+    const board = this.open(root, objective, candidate => {
+      delta = plan(candidate, { workers: assignment.workers }, defaultRoute)
+      // A caller can supply a narrower initial policy. A live edit supersedes it.
+      if (initialPolicy.maxWorkersPerRound === policy.maxWorkersPerRound &&
+        initialPolicy.blockedModels === policy.blockedModels) this.validateAssignments(candidate, delta, assignment.config)
+      this.validateAssignments(candidate, delta, policy)
+    })
     try {
-      this.validateAssignments(board, delta, assignment.config)
       // The explicit followup below is the coordinator's copy of the goal (and attachments).
       delta.update = [...(delta.update ?? []), { id: root.id, cursor: board.posts.at(-1)?.no ?? 0 }]
       await this.publish(root, board.id, delta)
-      signal.throwIfAborted()
+      // Turning off automatic mode only cancels unpublished candidates. The committed team owns its round.
+      if (delivery !== 'prompt') signal.throwIfAborted()
       // 投递等待期间用户可能已经停止/换轮：这时不能再往协调者补旧任务提示（v0.7.8 评审 P1）。
-      if (!this.current(root, board.id)) return { board: this.board(root), mode: 'auto' }
+      if (!this.current(root, board.id)) throw new Error('The round changed or closed before staffing completed.')
       // 自动建队不再 root.followup 一条 user 消息（那会排在用户消息后面「插队」）。
       // 需要的上下文改用系统提示片段下发，见 tools.js 的 coordinator 策略。
       const names = assignment.rules.map(rule => rule.name).join(', ')
-      const note = `This round was staffed automatically by rules: ${names}. The workers and verifiers already have their briefs; `
-        + 'coordinate the existing team, do not create duplicate assignments, and use swarm_board to read the shared record.'
-      if (delivery === 'prompt') this.roundNotes.set(root.id, note)
+      const note = `This round was staffed automatically by rules: ${names}. Initial assignments were published with their briefs; `
+        + 'do not create duplicate assignments. Use swarm_board to check the current roster and work.'
+      if (delivery === 'prompt') this.roundNotes.set(board.id, note)
       else {
         // 最后一个 await 之后策略可能已经变了：给协调者排「下一次模型工作」之前必须再走同一条准入闸门。
         // 只看 current(board) 不够——轮次没换，不代表协调者的模型仍然允许（v0.7.11 评审 B）。
@@ -214,24 +241,27 @@ export class SwarmRuntime {
     return { board: this.board(root), mode: 'auto' }
   }
 
-  async validateRoute(root, route, signal, human = false) {
-    if (!route) return
-    // This must precede the identical-route fast path: switching back to the current route is still forbidden.
+  assertRouteAuthorized(root, route, human = false) {
     assertRouteAllowed(route, this.policy().blockedModels ?? [])
-    const current = root.model.current()
-    // Only an identical call route may skip DSH's reasoning-effort validation.
-    // Authorization below intentionally compares provider/model only.
-    if (sameRoute(current, route) && sameEffort(current, route)) return
     const allowed = this.projection.stateOf(root.session).allowedRoutes
-    if ((!human || allowed !== null) && !allowed?.some(r => sameRoute(r, route))) {
+    // An explicit list takes precedence over inheritance. Without one, tools can only reuse
+    // the parent's provider/model; the human /swarm model command can choose another route.
+    if (allowed == null ? !human && !sameRoute(root.model.current(), route) : !allowed.some(r => sameRoute(r, route))) {
       throw new Error('Select an authorized DSH child model route, or ask the user to use /swarm model.')
     }
-    const catalog = await this.ctx.llm.listModels(route.provider)
+  }
+
+  async validateRoute(root, route, signal, human = false) {
+    if (!route) return
+    this.assertRouteAuthorized(root, route, human)
+    const current = root.model.current()
+    if (sameRoute(current, route) && sameEffort(current, route)) return
+    const catalog = await readCatalog(this.ctx.llm, route.provider, signal)
     signal.throwIfAborted()
     if (!catalog.some(m => m.id === route.model)) throw new Error('Model is absent from the selected provider’s DSH model catalog.')
     await this.ctx.llm.resolveCallConfig(route, signal)
     // Policy may have changed while the provider catalog or call config was in flight.
-    assertRouteAllowed(route, this.policy().blockedModels ?? [])
+    this.assertRouteAuthorized(root, route, human)
   }
 
   /** A member is blocked when either its projected or its distinct live route is blocked. */
@@ -252,8 +282,17 @@ export class SwarmRuntime {
   }
 
   pending(board, m) {
-    if (m.state === 'killed' || m.state === 'paused' || m.role === 'monitor') return []
-    const pending = board.posts.filter(p => p.no > m.cursor && addressed(p, m.name))
+    if (!m || m.state === 'killed' || m.state === 'paused' || m.role === 'monitor') return []
+    const posts = board.posts
+    if (!posts.length || posts.at(-1).no <= m.cursor) return []
+    // Projection post numbers are contiguous and one-based. Seek by number for older sparse snapshots too.
+    let lo = 0, hi = posts.length
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      if (posts[mid].no <= m.cursor) lo = mid + 1
+      else hi = mid
+    }
+    const pending = posts.slice(lo).filter(post => addressed(post, m.name))
     // A verifier reads its brief with the first real assignment or mention.
     if (m.role === 'verifier' && !m.started && pending.every(p => p.kind === 'brief')) return []
     return pending
@@ -325,7 +364,9 @@ export class SwarmRuntime {
           if (m.started) {
             await this.ctx.subagents.sendMessage(root, m.id, blocks(text), { signal })
           } else {
-            const prompt = `Swarm objective:\n${board.objective}\n\nYou are @${m.name} (${m.role}). Your public brief:\n${m.brief}\n\nShared board:\n${text}`
+            const version = m.role === 'worker' && m.briefNo
+              ? '\nUse swarm_report with brief: ' + m.briefNo + ' for this assignment. If revised, complete and cite the new brief instead.' : ''
+            const prompt = `Swarm objective:\n${board.objective}\n\nYou are @${m.name} (${m.role}). Your public brief:\n${m.brief}${version}\n\nShared board:\n${text}`
             const activation = await this.ctx.subagents.startActivation({
               provider: 'spawn', parent: root, childId: m.id, name: this.hostName(m), label: '@' + m.name,
               prompt: blocks(prompt), delivery: 'caller', signal,
@@ -399,7 +440,12 @@ export class SwarmRuntime {
   }
 
   onEnd(info) {
-    const root = this.ctx.agents.get(info.parentSessionId)
+    const parent = this.ctx.agents.get(info.parentSessionId)
+    if (!parent) return
+    // DSH capacity is pooled per tree root. A nested native child can release a slot for our queue.
+    let root
+    try { root = this.ctx.subagents.rootOf(parent) }
+    catch { return }
     const board = root && this.board(root)
     if (board?.phase !== 'active') return
     const m = board.members.find(m => m.id === info.id)
@@ -428,7 +474,8 @@ export class SwarmRuntime {
           this.pause(parent, parentBoard.id, m, faultText(error))
           return
         }
-        if (!sameRoute(agent.model.current(), route)) agent.model.select(route)
+        const current = agent.model.current()
+        if (!sameRoute(current, route) || !sameEffort(current, route)) agent.model.select(route)
         this.change(parent, parentBoard.id, { update: [{ id: m.id, pendingRoute: false }] })
       }
       if (!this.epochs.has(m.id)) this.epochs.set(m.id, { root: parent })
@@ -458,7 +505,7 @@ export class SwarmRuntime {
       this.timers.delete(id)
       const board = this.current(root, id)
       if (!board || root.status === 'running' || byName(board, LEAD).state === 'paused') return
-      if (board.members.some(m => m.state === 'working' || this.inflight.has(id + '/' + m.id))) return
+      if (board.members.some(m => m.state === 'working') || this.busy(root)) return
       // 没有 worker 的 board（命令回退或等待协调者派工）没有「缺报告/缺评审」可言：
       // 提醒只会变成会话里的一条噪声消息（真机上就是这样冒出来的）。
       if (!board.members.some(m => m.role === 'worker' && m.state !== 'killed')) return
@@ -507,14 +554,14 @@ export class SwarmRuntime {
     // retire() 让替补验收员继承原验收员的路由。若那条路由刚被黑名单禁用，替补一启动就会暂停，
     // 待审报告仍无签收人，连续退员只会继续复制同一个禁用路由（v0.7.11 评审 P1）。
     // 这时不能“先写新指派再解释”：保留原指派，让用户显式换到允许的模型后再退。
-    const inherited = (delta.add ?? []).find(member => {
-      try { assertRouteAllowed(member.route, this.policy().blockedModels ?? []); return false }
-      catch { return true }
-    })
-    if (inherited) {
-      const key = `${inherited.route.provider}/${inherited.route.model}`
-      throw new Error(`Refusing to retire @${m.name}: the replacement verifier would inherit blocked model ${key}. `
-        + `Switch @${m.name} to an allowed model first (swarm_manage model), then retire.`)
+    for (const replacement of delta.add ?? []) {
+      const route = replacement.route ?? root.model.current()
+      try {
+        assertRouteAllowed(route, this.policy().blockedModels ?? [])
+      } catch (cause) {
+        throw new Error(`Refusing to retire @${m.name}: the replacement verifier would inherit blocked model ${route.provider}/${route.model}. `
+          + `Switch @${m.name} to an allowed model first (swarm_manage model), then retire.`, { cause })
+      }
     }
     this.change(root, board.id, delta)
     this.cancelMember(root, board.id, m)
@@ -527,19 +574,25 @@ export class SwarmRuntime {
    */
   busy(root) {
     const board = this.board(root)
-    if (!board) return false
+    if (board?.phase !== 'active') return false
     const prefix = board.id + '/'
     for (const key of this.inflight.keys()) if (key.startsWith(prefix)) return true
-    return false
+    // Capacity refusals leave the persisted outbox untouched after the in-flight promise settles.
+    return board.members.some(member => isChild(member) && this.pending(board, member).length > 0)
   }
 
   /** Coordinator-visible note for the current round ('' when none). */
   roundNote(root) {
-    return root ? this.roundNotes.get(root.id) ?? '' : ''
+    const board = root && this.board(root)
+    if (board?.phase !== 'active') return ''
+    const count = board.members.filter(member => member.role === 'worker' && member.state !== 'killed').length
+    const roster = count ? `The current roster has ${count} retained ${count === 1 ? 'worker' : 'workers'}. Use swarm_board to check their assignments.`
+      : 'There are no retained workers. Staff the board with swarm_assign: give each independent worker a self-contained brief.'
+    return [this.roundNotes.get(board.id), roster].filter(Boolean).join(' ')
   }
 
   close(root, board, delta) {
-    this.roundNotes.delete(root.id)
+    this.roundNotes.delete(board.id)
     const update = board.members.filter(m => m.state !== 'killed').map(m => ({ id: m.id,
       state: delta.phase === 'stopped' && isChild(m) ? 'killed' : 'waiting' }))
     this.change(root, board.id, { ...delta, update })
@@ -552,11 +605,16 @@ export class SwarmRuntime {
     if (this.closed) return
     for (const slot of this.inflight.values()) if (slot.root === root) slot.controller.abort()
     const board = this.board(root)
-    if (board) { clearTimeout(this.timers.get(board.id)); this.timers.delete(board.id) }
+    if (board) {
+      this.roundNotes.delete(board.id)
+      clearTimeout(this.timers.get(board.id)); this.timers.delete(board.id)
+    }
   }
 
   async dispose() {
     this.closed = true
+    this.lifetime.abort()
+    this.roundNotes.clear()
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.timers.clear()
     for (const slot of this.inflight.values()) slot.controller.abort()

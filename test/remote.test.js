@@ -25,7 +25,7 @@ function fixture(t, options = {}) {
   } })
   const editor = options.editor === false ? undefined : {
     async edit(entry, update) {
-      const current = { quietMs: 30_000, legacy: 'preserve-me' }
+      const current = options.stored ?? { ...currentConfig, legacy: 'preserve-me' }
       const next = update(current)
       edits.push({ entry, current, next })
       return next
@@ -184,7 +184,7 @@ test('Remote endpoints reject non-root sessions, malformed arguments and operati
   const started = await f.remote.start({ sessionId: 'root', objective: 'Manual task' })
   assert.equal(started.mode, 'followup')
   await assert.rejects(f.remote.start({ sessionId: 'root', objective: 'second' }), /A swarm is active/)
-  await f.remote.stop({ sessionId: 'root' })
+  await f.remote.stop({ sessionId: 'root', boardId: started.board.id })
   await assert.rejects(f.remote.post({ sessionId: 'root', text: 'late' }), /unavailable/)
 })
 
@@ -193,14 +193,19 @@ test('post, tell, revise, removeMember and stop operate on the authenticated act
   const started = await f.remote.start({ sessionId: 'root', objective: 'Fix API' })
   const alpha = started.board.members.find(member => member.name === 'alpha')
   assert.equal(alpha.started, true)
-  const posted = await f.remote.post({ sessionId: 'root', text: '@alpha please check the tests' })
-  assert.deepEqual(posted.board.posts.at(-1).to, ['alpha'])
-  const told = await f.remote.tell({ sessionId: 'root', name: 'alpha', text: 'direct detail' })
+  const posted = await f.remote.post({ sessionId: 'root', boardId: started.board.id, text: '@alpha please check the tests' })
+  assert.deepEqual(posted.addressed, ['alpha'])
+  const told = await f.remote.tell({ sessionId: 'root', name: 'alpha', boardId: started.board.id, memberId: alpha.id, text: 'direct detail' })
   assert.equal(told.ok, true)
   assert.equal(told.messageId, 'm-1')
   // 给协调者的「定向消息」没有私有通道：落成板上的定向帖（发起者是 user），由投递链异步交给它
-  const toLead = await f.remote.tell({ sessionId: 'root', name: 'coordinator', text: 'please review the ranking first' })
-  const leadPost = toLead.board.posts.at(-1)
+  const leadTarget = { sessionId: 'root', name: 'coordinator', boardId: started.board.id, memberId: f.root.id }
+  const before = f.rt.board(f.root).posts.length
+  await assert.rejects(f.remote.tell({ ...leadTarget, text: 'private draft' }), /visibility/)
+  assert.equal(f.rt.board(f.root).posts.length, before)
+  const toLead = await f.remote.tell({ ...leadTarget, visibility: 'board', text: 'please review the ranking first' })
+  assert.deepEqual(toLead.addressed, ['coordinator'])
+  const leadPost = f.rt.board(f.root).posts.at(-1)
   assert.equal(leadPost.from, 'user')
   assert.deepEqual(leadPost.to, ['coordinator'])
   assert.equal(leadPost.text, 'please review the ranking first')
@@ -209,13 +214,20 @@ test('post, tell, revise, removeMember and stop operate on the authenticated act
   assert.match(f.prompts[0].requestId, /^[0-9a-f-]{36}$/)
   assert.equal(f.prompts[0].childSessionId, alpha.id)
   assert.equal(f.prompts[0].delivery, 'steer')
-  const revised = await f.remote.revise({ sessionId: 'root', name: 'alpha', brief: 'Fix API and add regression tests' })
+  const revised = await f.remote.revise({ sessionId: 'root', name: 'alpha', boardId: started.board.id, memberId: alpha.id, brief: 'Fix API and add regression tests' })
   assert.equal(revised.board.members.find(member => member.name === 'alpha').brief, 'Fix API and add regression tests')
-  const removed = await f.remote.removeMember({ sessionId: 'root', name: 'alpha' })
+  const target = { sessionId: 'root', name: 'alpha', boardId: started.board.id, memberId: alpha.id }
+  const beforeConflict = f.rt.board(f.root).posts.length
+  await assert.rejects(f.remote.revise({ ...target, brief: 'stale second editor', expectedBriefNo: alpha.briefNo }), /changed while you were editing/)
+  assert.equal(f.rt.board(f.root).posts.length, beforeConflict)
+  const currentBrief = revised.board.members.find(member => member.id === alpha.id)
+  const fresh = await f.remote.revise({ ...target, brief: 'based on the latest', expectedBriefNo: currentBrief.briefNo })
+  assert.equal(fresh.board.members.find(member => member.id === alpha.id).brief, 'based on the latest')
+  const removed = await f.remote.removeMember({ sessionId: 'root', name: 'alpha', boardId: started.board.id, memberId: alpha.id })
   assert.equal(removed.board.members.find(member => member.name === 'alpha').state, 'killed')
-  await assert.rejects(f.remote.tell({ sessionId: 'root', name: 'alpha', text: 'late' }), /started member/)
+  await assert.rejects(f.remote.tell({ sessionId: 'root', name: 'alpha', boardId: started.board.id, memberId: alpha.id, text: 'late' }), /started member/)
   f.root.status = 'running'
-  const stopped = await f.remote.stop({ sessionId: 'root' })
+  const stopped = await f.remote.stop({ sessionId: 'root', boardId: started.board.id })
   assert.equal(stopped.board.phase, 'stopped')
   assert.deepEqual(f.cancels, [{ kind: 'user' }])
 })
@@ -234,7 +246,7 @@ test('direct messages pass an AbortSignal and return the host message id', async
   const f = fixture(t, { config: autoConfig() })
   const started = await f.remote.start({ sessionId: 'root', objective: 'Fix API' })
   const alpha = started.board.members.find(member => member.name === 'alpha')
-  const told = await f.remote.tell({ sessionId: 'root', name: 'alpha', text: 'please re-run the failing case' })
+  const told = await f.remote.tell({ sessionId: 'root', name: 'alpha', boardId: started.board.id, memberId: alpha.id, text: 'please re-run the failing case' })
   assert.equal(f.signals.length, 1)
   assert.ok(f.signals[0] instanceof AbortSignal, '必须把 AbortSignal 作为第二个参数传给宿主 prompt')
   assert.equal(f.signals[0].aborted, false)
@@ -247,11 +259,11 @@ test('Web tell rejects a newly blocked member route without prompting, while all
   const f = fixture(t, { config: autoConfig() })
   const started = await f.remote.start({ sessionId: 'root', objective: 'Fix API' })
   const member = started.board.members.find(item => item.name === 'alpha')
-  const allowed = await f.remote.tell({ sessionId: 'root', name: 'alpha', text: 'allowed detail' })
+  const allowed = await f.remote.tell({ sessionId: 'root', name: 'alpha', memberId: member.id, boardId: started.board.id, text: 'allowed detail' })
   assert.equal(allowed.messageId, 'm-1')
   assert.equal(f.prompts.length, 1)
   await f.remote.saveConfig({ config: { ...autoConfig(), rules: [], blockedModels: ['test/fast'] } })
-  await assert.rejects(f.remote.tell({ sessionId: 'root', name: 'alpha', text: 'blocked detail' }), {
+  await assert.rejects(f.remote.tell({ sessionId: 'root', name: 'alpha', memberId: member.id, boardId: started.board.id, text: 'blocked detail' }), {
     message: 'Model test/fast is blocked for this Whale Pod. Remove it from blockedModels or pick another model.',
   })
   assert.equal(f.prompts.length, 1, 'the blocked call adds no Host prompt')
@@ -268,6 +280,9 @@ test('a stale panel cannot stop or mutate a newer round', async t => {
   await f.remote.stop({ sessionId: 'root', boardId: stale })
   const second = await f.remote.start({ sessionId: 'root', objective: 'Fix API again' })
   assert.notEqual(second.board.id, stale)
+  await assert.rejects(f.remote.stop({ sessionId: 'root' }), /boardId requires text/)
+  await assert.rejects(f.remote.tell({ sessionId: 'root', boardId: second.board.id, name: 'alpha', memberId: 'expired', text: 'private' }), /member changed/)
+  assert.equal(f.prompts.length, 0)
   for (const call of [
     () => f.remote.stop({ sessionId: 'root', boardId: stale }),
     () => f.remote.revise({ sessionId: 'root', name: 'alpha', brief: 'new brief', boardId: stale }),
@@ -286,12 +301,35 @@ test('post returns its own new post number', async t => {
   const f = fixture(t, { config: autoConfig() })
   const started = await f.remote.start({ sessionId: 'root', objective: 'Fix API' })
   const before = started.board.posts.length
-  const first = await f.remote.post({ sessionId: 'root', text: '@alpha left one' })
-  const second = await f.remote.post({ sessionId: 'root', text: '@alpha right two' })
+  const first = await f.remote.post({ sessionId: 'root', boardId: started.board.id, text: '@alpha left one' })
+  const second = await f.remote.post({ sessionId: 'root', boardId: started.board.id, text: '@alpha right two' })
   assert.equal(first.post, before + 1)
   assert.equal(second.post, before + 2)
   const byNo = no => f.rt.board(f.root).posts.find(post => post.no === no)
   assert.equal(byNo(first.post).text, '@alpha left one')
   assert.equal(byNo(second.post).text, '@alpha right two')
   assert.deepEqual(byNo(first.post).to, ['alpha'])
+})
+
+test('a partial save uses the locked editor values and rejects conflicting updates to the same field', async t => {
+  const f = fixture(t, { stored: { blockedModels: ['p/m'], maxWorkersPerRound: 2, quietMs: 700 } })
+  const initial = f.remote.config({}).config
+  const saved = await f.remote.saveConfig({ config: { ...initial, autoAssign: false }, baseline: initial })
+  assert.deepEqual(saved.config.blockedModels, ['p/m'])
+  assert.equal(saved.config.maxWorkersPerRound, 2)
+  assert.equal(saved.config.quietMs, 700)
+  await assert.rejects(f.remote.saveConfig({ config: { ...initial, quietMs: 900 }, baseline: initial }), /changed in another editor/)
+  assert.equal(f.edits.length, 1)
+})
+
+test('concurrent RPC retries return the same receipt and never publish another copy', async t => {
+  const f = fixture(t, { config: autoConfig() })
+  const { board } = await f.remote.start({ sessionId: 'root', objective: 'Fix API' })
+  const request = { sessionId: 'root', boardId: board.id, text: '@alpha one post', clientRequestId: '54df4d66-38d8-48db-83fd-2d4ed0c1505d' }
+  const [a, b] = await Promise.all([f.remote.post(request), f.remote.post(request)])
+  assert.deepEqual(a, b)
+  assert.deepEqual(a.addressed, ['alpha'])
+  assert.equal(f.rt.board(f.root).posts.filter(p => p.text === request.text).length, 1)
+  await assert.rejects(f.remote.post({ ...request, text: 'another draft' }), /another draft/)
+  assert.equal((await f.remote.post(request)).post, a.post)
 })

@@ -1,11 +1,6 @@
-// npm/ModuleLoader identity (may be scoped). RPC identity must match Typert's
-// segment grammar /^[A-Za-z0-9_$.-]+$/, so the scope and slash stay out of it.
-const PACKAGE = '@tigaly/dsh-whale-pod'
-export const SERVICE = 'dsh-whale-pod'
-const ARGS_SYMBOL = PACKAGE + '/typert#EndpointArgs'
+import { PACKAGE, SERVICE, ENDPOINTS, RPC_ARGS_SYMBOL, invocationFor } from './rpc-contract.js'
+export { SERVICE, ENDPOINTS }
 const RESULT_SYMBOL = PACKAGE + '/typert#JsonResult'
-// `remove` is Cordis Service's lifecycle method; the RPC action is deliberately named removeMember.
-export const ENDPOINTS = Object.freeze(['config', 'saveConfig', 'options', 'models', 'modelInfo', 'start', 'post', 'tell', 'revise', 'removeMember', 'stop', 'setMode'])
 
 function isPlainObject(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
@@ -30,7 +25,7 @@ function assertMarshalable(value, seen) {
 }
 
 export function argsCodec() {
-  return { mode: 'strict', typeSymbol: ARGS_SYMBOL, create: () => ({
+  return { mode: 'strict', typeSymbol: RPC_ARGS_SYMBOL, create: () => ({
     parse(value) {
       if (!isPlainObject(value)) throw new TypeError(PACKAGE + ': endpoint args must be a plain object')
       return value
@@ -47,15 +42,8 @@ export function resultCodec() {
 }
 
 export function buildInvocation(packageName, endpoint) {
-  if (packageName !== PACKAGE || !ENDPOINTS.includes(endpoint)) throw new Error(`Unknown ${PACKAGE} endpoint: ${endpoint}`)
   return {
-    id: packageName + '#' + SERVICE + '/' + endpoint,
-    service: SERVICE,
-    namespace: SERVICE,
-    method: endpoint,
-    invocation: { kind: 'direct' },
-    parameters: [{ name: 'args', wire: 'args', source: 'json', codec: argsCodec() }],
-    result: resultCodec(),
+    ...invocationFor(packageName, endpoint, argsCodec(), resultCodec()),
     sourceLocation: { file: 'lib/typert.host.js', line: 1, column: 1 },
   }
 }

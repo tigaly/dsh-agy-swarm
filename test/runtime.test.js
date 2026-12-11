@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { SwarmAutoStart } from '../src/auto.js'
 import { command } from '../index.js'
 import { byName, message, note, plan, projection } from '../src/board.js'
 import { normalizeConfig } from '../src/config.js'
@@ -76,8 +77,12 @@ test('capacity pressure leaves work queued and the next end edge admits it', { t
   })
   await f.publish(plan(f.read(), two))
   assert.equal(byName(f.read(), 'right').started, false)
+  assert.equal(f.rt.busy(f.root), true, 'the durable outbox still owns the round after capacity is refused')
   room = true
-  f.rt.onEnd({ parentSessionId: f.root.id, id: byName(f.read(), 'left').id, runId: 'r1', stopReason: 'completed' })
+  const parent = { id: 'native-sibling' }
+  const lookup = f.ctx.agents.get
+  f.ctx.agents.get = id => id === parent.id ? parent : lookup(id)
+  f.rt.onEnd({ parentSessionId: parent.id, id: 'nested-child', runId: 'r1', stopReason: 'completed' })
   await resumed.promise
   await f.rt.deliver(f.root, f.read().id)
   assert.equal(byName(f.read(), 'right').started, true)
@@ -530,6 +535,54 @@ test('a live round still wins over a capacity error', async t => {
   }), /A swarm is active/)
 })
 
+test('settings changes, cancellation and disposal during preflight make no board writes', async t => {
+  for (const action of ['lower-limit', 'disable', 'dispose']) {
+    const config = { maxWorkersPerRound: 8, rules: [{ id: 'api', name: 'API', keywords: ['api'],
+      workers: two.workers.map(worker => ({ ...worker, provider: 'test', model: 'fast' })) }] }
+    const f = fixture(t, undefined, 60_000, false, config)
+    const gate = Promise.withResolvers(), entered = Promise.withResolvers()
+    f.ctx.llm.listModels = async () => { entered.resolve(); await gate.promise; return [{ id: 'fast' }] }
+    let enabled = true
+    const auto = new SwarmAutoStart({ rt: f.rt, config: f.getConfig, mode: { enabled: () => enabled } })
+    const observed = auto.maybeStart(f.root, { source: { kind: 'user' }, content: [{ type: 'text', text: 'fix api' }] })
+    const toolWait = auto.waitForStart(f.root)
+    await entered.promise
+    if (action === 'lower-limit') f.setConfig({ ...config, maxWorkersPerRound: 1 })
+    if (action === 'disable') { enabled = false; auto.cancel(f.root); enabled = true }
+    if (action === 'dispose') await f.rt.dispose()
+    if (action !== 'lower-limit') {
+      // Cancellation releases first-step tools even if the Host's catalog read has not returned.
+      await assert.rejects(toolWait, { name: 'AbortError' })
+    }
+    gate.resolve()
+    await assert.rejects(toolWait)
+    await observed
+    assert.equal(f.read(), null, action)
+    assert.equal(f.starts.length, 0, action)
+  }
+})
+
+test('explicit model choices respect a supplied allowlist even for the current route', async t => {
+  const f = fixture(t, undefined, 60_000, false)
+  const signal = new AbortController().signal
+  const route = f.root.model.current()
+  f.rt.projection = { stateOf: () => ({ allowedRoutes: [] }) }
+  await assert.rejects(f.rt.validateRoute(f.root, route, signal), /authorized/)
+  f.rt.projection = { stateOf: () => ({ allowedRoutes: null }) }
+  const changed = { ...route, reasoningEffort: 'low' }
+  await f.rt.validateRoute(f.root, changed, signal)
+  assert.deepEqual(f.resolvedRoutes, [changed])
+})
+
+test('a caught-up member skips the post history; sparse post numbers retain unread deliveries', async t => {
+  const f = fixture(t)
+  const member = { name: 'left', role: 'worker', state: 'waiting', cursor: 100 }
+  const board = { posts: [{ get no() { throw new Error('old post scanned') } }, { no: 100 }] }
+  assert.deepEqual(f.rt.pending(board, member), [])
+  const posts = [2, 9, 20].map(no => ({ no, kind: 'post', to: ['left'] }))
+  assert.deepEqual(f.rt.pending({ posts }, { ...member, cursor: 8 }).map(p => p.no), [9, 20])
+})
+
 test('automatic staffing no longer queues a user message, it rides the system prompt', { timeout: 5000 }, async t => {
   const f = fixture(t, undefined, 60_000, false)
   const signal = new AbortController().signal
@@ -570,6 +623,18 @@ test('the manual command path still hands the objective over with a followup', {
   assert.equal(f.coordinatorInbox.length, 1)
   assert.match(f.coordinatorInbox[0].content[0].text, /^Swarm objective: please fix the parser/)
   assert.doesNotMatch(f.coordinatorInbox[0].content[0].text, /^\s*\//)
+})
+
+test('coordinator guidance describes the live roster after a manually staffed automatic round', async t => {
+  const f = fixture(t, undefined, 60_000, false)
+  await f.rt.startConfigured(f.root, 'Unmatched task', [], { rules: [] }, new AbortController().signal, 'prompt')
+  assert.match(f.rt.roundNote(f.root), /no retained workers/i)
+  await f.publish(plan(f.read(), two))
+  assert.match(f.rt.roundNote(f.root), /No staffing rule matched the original request/)
+  assert.match(f.rt.roundNote(f.root), /2 retained worker/)
+  assert.doesNotMatch(f.rt.roundNote(f.root), /no retained workers/i)
+  await f.rt.remove(f.root, f.read(), 'left')
+  assert.match(f.rt.roundNote(f.root), /1 retained worker/)
 })
 
 test('a board with no workers never nags the conversation', { timeout: 5000 }, async t => {
@@ -660,6 +725,16 @@ test('a policy change during the publish window stops the coordinator followup',
 })
 
 // v0.7.11 评审 P1：退掉使用禁用模型的验收员时，替补不能继承那条禁用路由。
+test('a verifier with no saved route also checks the inherited root model before handing off', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two))
+  assert.equal(byName(f.read(), 'verifier').route, undefined)
+  f.setConfig({ blockedModels: ['test/base'] })
+  const count = f.read().posts.length
+  await assert.rejects(f.rt.remove(f.root, f.read(), 'verifier'), /inherit blocked model test\/base/)
+  assert.equal(f.read().posts.length, count)
+})
+
 test('retiring a verifier on a blocked route keeps the assignment instead of copying the blocked route', async t => {
   const f = fixture(t)
   await f.publish(plan(f.read(), two, { provider: 'test', model: 'base' }))

@@ -68,7 +68,7 @@ function runtimeFixture(t) {
   return { rt, root, calls }
 }
 
-test('standalone YAML supports the configuration block subset without dependencies', () => {
+test('standalone YAML reads plain, quoted, block and flow configuration', () => {
   const parsed = parseYaml(`
 autoAssign: true
 blockedModels: []
@@ -93,7 +93,11 @@ rules:
   assert.equal(parsed.rules[0].workers[0].brief, 'Fix the API')
   assert.deepEqual(parsed.rules[0].keywords, ['API', '接口'])
   assert.deepEqual(parsed.blockedModels, [])
-  assert.throws(() => parseYaml('rules:\n  - id: bad\n    brief: |\n      unsupported\n'), /Unsupported YAML feature/)
+  assert.equal(parseYaml('brief: |\n  line one\n  line two\n').brief, 'line one\nline two\n')
+  assert.throws(() => parseYaml('name: @tigaly/dsh-whale-pod'), /YAML/)
+  assert.equal(parseConfiguration('{quietMs: 5000, rules: []}', '.yml').config.quietMs, 5000)
+  assert.throws(() => parseConfiguration('{quietMs: 5000, rules: []}', '.json'), /Invalid JSON configuration/)
+  assert.throws(() => parseConfiguration('- id: agy-swarm\n  name: dsh-agy-swarm\n'), /name mismatch/i)
 })
 
 test('profile loading reads only agy-swarm and coordinator defaults from a patch', () => {
@@ -108,7 +112,7 @@ test('profile loading reads only agy-swarm and coordinator defaults from a patch
     model: base
     reasoningEffort: max
 - id: agy-swarm
-  name: dsh-agy-swarm
+  name: '@tigaly/dsh-whale-pod'
   config:
     quietMs: 30000
     autoAssign: true
@@ -257,18 +261,11 @@ test('BOM JSON is parsed and duplicate agy-swarm entries are rejected as ambiguo
 `), /more than one agy-swarm entry/)
 })
 
-test('loader entries are found by dash-line id, by name, and by a dash-line default-model id', () => {
-  // 只有 name（id 无关）的插件条目也要被识别。
-  const byName = parseConfiguration(`
-- id: unrelated-entry
-  name: dsh-agy-swarm
-  config:
-    quietMs: 5000
-    rules: []
-`)
-  assert.deepEqual(byName.config, { quietMs: 5000, rules: [] })
-  assert.equal(byName.disabled, false)
-  assert.deepEqual(byName.coordinatorRoute, null)
+test('loader overrides must target the installed id, and the default model can start on the dash line', () => {
+  const config = "  name: '@tigaly/dsh-whale-pod'\n  config:\n    quietMs: 5000\n    rules: []"
+  assert.throws(() => parseConfiguration('- id: unrelated-entry\n' + config), /id mismatch/)
+  assert.throws(() => parseConfiguration("- name: '@tigaly/dsh-whale-pod'\n  config: {}"), /id mismatch/)
+  assert.equal(parseConfiguration('- id: agy-swarm\n' + config).config.quietMs, 5000)
   // 默认模型条目用短横线内联 id 声明。
   const withDefault = parseConfiguration(`
 - id: agy-swarm

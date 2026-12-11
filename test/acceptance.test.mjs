@@ -35,9 +35,10 @@ function productionSnapshot() {
   }] }, root.model.current()))
   const worker = () => board.members.find(member => member.name === 'developer')
   const verifier = () => board.members.find(member => member.name === 'verifier')
-  apply(report(board, worker(), '变更文件：\n- tools/acceptance.mjs：初版\n命令与结果：\n- node tools/acceptance.mjs --demo：失败，未保留返工\n风险：\n- 需要补充返工覆盖'))
+  apply({ update: [{ id: worker().id, cursor: worker().briefNo }] })
+  apply(report(board, worker(), '变更文件：\n- tools/acceptance.mjs：初版\n命令与结果：\n- node tools/acceptance.mjs --demo：失败，未保留返工\n风险：\n- 需要补充返工覆盖', worker().briefNo))
   apply(review(board, verifier(), { worker: 'developer', report: worker().report, verdict: 'changes', evidence: '独立复跑确认返工历史缺失。' }))
-  apply(report(board, worker(), '变更文件：\n- tools/acceptance.mjs：保留完整评审时间线\n命令与结果：\n- node --check tools/acceptance.mjs：通过\n- node tools/acceptance.mjs --demo：通过\n风险：\n- 无'))
+  apply(report(board, worker(), '变更文件：\n- tools/acceptance.mjs：保留完整评审时间线\n命令与结果：\n- node --check tools/acceptance.mjs：通过\n- node tools/acceptance.mjs --demo：通过\n风险：\n- 无', worker().briefNo))
   apply(review(board, verifier(), { worker: 'developer', report: worker().report, verdict: 'pass', evidence: '独立重跑语法与 demo 检查，结果一致。' }))
   apply(finish(board, '生产投影构造的轮次已完成，报告和评审均可重放。'))
   return { board: projection.wire.viewSchema.parse(board) }
@@ -141,6 +142,31 @@ test('evidence-less pass is not exported as a final pass', () => {
   assert.match(markdown, /pass 缺少可核对的独立验证者结论/)
 })
 
+test('a pass needs an earlier, existing, uniquely numbered report and a current pass verdict', () => {
+  for (const modify of [
+    board => { board.posts = board.posts.filter(post => post.no !== 6) },
+    board => { board.posts[6].no = 5 },
+    board => { board.posts.push({ ...board.posts[5] }) },
+    board => { board.members.find(member => member.name === 'developer').verdict = 'changes' },
+    board => { board.posts[6].text = 'Someone quoted @developer #6 [pass] yes.' },
+    board => { board.posts[6].text = '@developer #6 [changes] expected [pass]' },
+  ]) {
+    const board = structuredClone(DEMO_BOARD)
+    modify(board)
+    assert.doesNotMatch(renderAcceptance(board), /最终通过：#/)
+  }
+})
+
+test('fenced text in a declared risk or checks section is kept verbatim without creating new sections', () => {
+  const content = ['Risks:', '```log', 'timeout in integration tests', 'Tests: PASS is only sample output', '```'].join('\n')
+  assert.deepEqual(extractReportSections(content), {
+    changes: '', checks: '', risks: 'timeout in integration tests\nTests: PASS is only sample output',
+  })
+  const board = structuredClone(DEMO_BOARD)
+  board.posts[5].text = content
+  assert.match(renderAcceptance(board), /## 未完成与风险\n\n- @developer 当前报告 #6：timeout/)
+})
+
 test('a pass signed before its verifier was replaced still counts as the final pass', () => {
   const board = structuredClone(DEMO_BOARD)
   const worker = board.members.find(member => member.name === 'developer')
@@ -151,6 +177,7 @@ test('a pass signed before its verifier was replaced still counts as the final p
   const markdown = renderAcceptance(board)
   assert.match(markdown, /最终通过：#7（报告 #6）/)
   assert.doesNotMatch(markdown, /未找到对报告 #6 的独立验证者 pass 帖/)
+  assert.doesNotMatch(markdown, /不是 @developer 指定的/)
 })
 
 test('reports whose author is missing from the snapshot are retained verbatim, not dropped', () => {
@@ -182,7 +209,7 @@ test('--print-schema is derived from and checked against the live projection sch
   const member = board.shape.members.element
   const post = board.shape.posts.element
   assert.deepEqual(printed.board.required, Object.keys(board.shape))
-  assert.deepEqual(printed.post.required, Object.keys(post.shape))
+  assert.deepEqual(printed.post.required, Object.entries(post.shape).filter(([, field]) => !field.safeParse(undefined).success).map(([name]) => name))
   const requiredMemberFields = Object.entries(member.shape)
     .filter(([, schema]) => !schema.safeParse(undefined).success)
     .map(([field]) => field)

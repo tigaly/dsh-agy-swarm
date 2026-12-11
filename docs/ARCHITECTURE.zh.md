@@ -1,10 +1,21 @@
 # Whale Pod 架构设计
 
-> 适用版本：`@tigaly/dsh-whale-pod` 0.8.1
+> 适用版本：`@tigaly/dsh-whale-pod` 0.8.3-rc.1
 >
 > 代码基线：0.8.1（2026-12-11）
 >
 > 本文描述当前实现，不把 0.4.x / 0.5.x 的历史行为当作现状。用户入口见 [README](../README.md)，发布与运维见 [交接文档](HANDOFF.zh.md)。
+
+## 本版的状态归属
+
+| 问题 | 唯一写入或判定位置 | 读取和失效时机 |
+| --- | --- | --- |
+| 哪份交付可以完成任务 | `src/board.js` 写简报、报告、改派与评审事件；`src/facts.js` 读取同一事件链 | 宿主收尾、Web 和导出按板内帖号及当时授权验收员判断。修订后旧报告仍可查看，不再满足新任务。 |
+| 待启动任务是否仍有效 | `SwarmAutoStart` 管待启动请求与取消，`SwarmRuntime` 在首笔写入前重查所有权和最新策略 | 模式关掉、会话替换、实例销毁使准备阶段失效；排队交付从未接纳的板记录恢复。 |
+| 这一条文字能发到哪里 | 编辑器保存草稿版本及板/目标/投递范围；`SwarmRemote` 验证这些标识并返回本次操作回执 | 目标或板变更须重新选择。服务实例内短期去重不等于跨进程恰好一次；公开回执只确认登板。 |
+| 两端怎样找到同一 RPC | `src/rpc-contract.js` 定义包名、服务名、方法、作用范围及描述符公共字段 | `src/typert.js` 提供宿主 codec；自包含 Web 与 Host 元数据由 `node tools/sync-wire.mjs --write` 同步，`npm run check` 校验漂移。 |
+
+保持原有 Loader id、Session 记录名与投影键。新增验收字段挂在 v1 事件外壳内。旧活动会话和证据不足时的读取策略见 [验收单说明](ACCEPTANCE.zh.md)。历史命令结果按当时输出显示，当前实时板需要明确的轮次身份。
 
 ## 1. 目标与边界
 
@@ -30,7 +41,7 @@ flowchart LR
   CMD --> RT[SwarmRuntime]
   MODE --> AUTO[SwarmAutoStart]
   AUTO --> RT
-  RPC --> SVC[@tigaly/dsh-whale-pod Cordis Service]
+  RPC --> SVC[dsh-whale-pod Cordis Service]
   SVC --> REMOTE[SwarmRemote]
   REMOTE --> RT
   RT --> BOARD[board.js：状态与协议不变量]

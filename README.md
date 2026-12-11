@@ -8,20 +8,16 @@
 
 ## 安装
 
-**npm（推荐）**
+本交付是基于 0.8.2 的本地候选版 **0.8.3-rc.1**。在异机验收 profile 中使用交付包附带的 tgz：
 
 ```sh
-dsh plugin --profile desktop add @tigaly/dsh-whale-pod@0.8.2
-dsh --profile desktop --dump-config   # 应只有一条：id: agy-swarm / name: @tigaly/dsh-whale-pod
+dsh plugin --profile desktop add ./tigaly-dsh-whale-pod-0.8.3-rc.1.tgz
+dsh --profile desktop --dump-config
 ```
 
-装完**重启 DSH**（插件在进程启动时加载，刷新页面不够）。卸载：`dsh plugin --profile desktop remove @tigaly/dsh-whale-pod`。
+配置里应只有一个 `id: agy-swarm`，包名为 `@tigaly/dsh-whale-pod`。重启同一 DSH 服务并刷新 Web 页面，使宿主与客户端同时使用候选版本。卸载使用 `dsh plugin --profile desktop remove @tigaly/dsh-whale-pod`。
 
-**本地 tgz**（打不开 npm 时）
-
-```sh
-dsh plugin --profile desktop add ./tigaly-dsh-whale-pod-0.8.2.tgz
-```
+如果要安装原有的 **0.8.2** 发布版，可使用 `dsh plugin --profile desktop add @tigaly/dsh-whale-pod@0.8.2`。两个版本的历史记录兼容范围与验收步骤见 [异机验收](TESTING.md)。
 
 > 别装错：npm 上的 `dsh-agy-swarm`（0.4.0）和 `dsh-whalepod`（0.6.1）都是无关项目。本插件唯一正确的包名是 `@tigaly/dsh-whale-pod`。
 
@@ -99,6 +95,7 @@ dsh plugin --profile desktop add ./tigaly-dsh-whale-pod-0.8.2.tgz
 - [交接与发布 SOP](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/HANDOFF.zh.md)：发布位、安装/回滚、迁移与已知坑
 - [架构设计](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/ARCHITECTURE.zh.md)：Host/Client 分层、投影与 Remote 契约
 - [异机验收](TESTING.md) · [组队预演](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/simulate.md) · [PR 验收单导出](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/ACCEPTANCE.zh.md)
+- [推荐功能 TODO](docs/功能TODO.md)
 - [变更记录](CHANGELOG.md)：0.7.x 起逐版本记录；更早版本的细节在 git 历史里
 
 ## 致谢

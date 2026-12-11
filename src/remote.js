@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { byName, message, nonblank, note, revise } from './board.js'
 import { LIMITS, copyConfig, normalizeConfig } from './config.js'
 import { configurationOptions } from './options.js'
 
-const endpoints = Object.freeze(['config', 'saveConfig', 'options', 'models', 'modelInfo', 'start', 'post', 'tell', 'revise', 'removeMember', 'stop', 'setMode'])
 const isPlainObject = value => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
   const proto = Object.getPrototypeOf(value)
@@ -24,9 +25,38 @@ function argsOf(value, allowed) {
  * 轮次已经换过就直接拒绝，让用户刷新面板。
  */
 function assertRound(board, value) {
-  if (value === undefined || value === null || value === '') return
   const boardId = text(value, 'boardId', 64)
   if (boardId !== board.id) throw new Error('This panel is out of date: that round already ended. Reopen the Whale Pod panel.')
+}
+
+function targetedMember(board, args) {
+  const member = byName(board, text(args.name, 'name', 32))
+  if (text(args.memberId, 'memberId', 256) !== member.id) throw new Error('This member changed. Select the current recipient again.')
+  return member
+}
+
+function mergeConfig(cached, stored, requested, baseline) {
+  const latest = { ...stored }
+  // Legacy rows without persisted rule ids should retain the id shown in this service.
+  if (Array.isArray(stored.rules)) {
+    latest.rules = stored.rules.map(rule => {
+      if (!isPlainObject(rule) || rule.id) return rule
+      const known = cached.rules.find(item => item.name === rule.name)
+      return known ? { ...rule, id: known.id } : rule
+    })
+  }
+  if (baseline === undefined) return normalizeConfig({ ...latest, ...requested })
+  const base = normalizeConfig(baseline)
+  const proposed = normalizeConfig({ ...base, ...requested })
+  const merged = normalizeConfig(latest)
+  for (const key of Object.keys(proposed)) {
+    if (isDeepStrictEqual(proposed[key], base[key])) continue
+    if (!isDeepStrictEqual(merged[key], base[key]) && !isDeepStrictEqual(merged[key], proposed[key])) {
+      throw new Error('The saved setting "' + key + '" changed in another editor. Reload the settings and retry.')
+    }
+    merged[key] = proposed[key]
+  }
+  return normalizeConfig(merged)
 }
 
 function text(value, field, max) {
@@ -43,6 +73,7 @@ export class SwarmRemote {
     this.getConfig = getConfig
     this.setConfig = setConfig
     this.mode = mode
+    this.messageRequests = new WeakMap()
   }
 
   root(sessionId) {
@@ -68,9 +99,10 @@ export class SwarmRemote {
   }
 
   async saveConfig(args) {
-    argsOf(args, ['config'])
+    argsOf(args, ['config', 'baseline'])
     if (!Object.hasOwn(args, 'config')) throw new Error('config is required.')
     if (!isPlainObject(args.config)) throw new Error('config must be an object.')
+    if (args.baseline !== undefined && !isPlainObject(args.baseline)) throw new Error('baseline must be an object.')
     const entry = this.ctx.fiber?.entry
     const editor = this.ctx.get?.('configEditor')
     if (entry === undefined || entry === null || typeof editor?.edit !== 'function') {
@@ -83,7 +115,7 @@ export class SwarmRemote {
     let next
     await editor.edit(entry, current => {
       const stored = isPlainObject(current) ? current : {}
-      next = normalizeConfig({ ...stored, ...this.getConfig(), ...args.config })
+      next = mergeConfig(this.getConfig(), stored, args.config, args.baseline)
       return { ...stored, ...next }
     })
     if (!next) throw new Error('Configuration was not saved.')
@@ -131,57 +163,96 @@ export class SwarmRemote {
     return { board: structuredClone(result.board), mode: result.mode }
   }
 
+  // Retries within a live round share the same operation, without caching private draft text.
+  messageOnce(root, board, id, target, body, send) {
+    if (id === undefined) return send()
+    if (typeof id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))
+      throw new Error('clientRequestId must be a UUID.')
+    let cache = this.messageRequests.get(root)
+    if (!cache || cache.boardId !== board.id) {
+      cache = { boardId: board.id, entries: new Map() }
+      this.messageRequests.set(root, cache)
+    }
+    const digest = createHash('sha256').update(body).digest('hex')
+    const prior = cache.entries.get(id)
+    if (prior) {
+      if (prior.target !== target || prior.digest !== digest) throw new Error('This message request was already used for another draft.')
+      return prior.promise
+    }
+    if (cache.entries.size >= 128) {
+      const oldest = [...cache.entries].find(([, entry]) => entry.done)
+      if (!oldest) throw new Error('Too many messages are already being sent. Retry after one finishes.')
+      cache.entries.delete(oldest[0])
+    }
+    const entry = { digest, target, done: false }
+    entry.promise = send().then(result => { entry.done = true; return result }, error => {
+      cache.entries.delete(id)
+      throw error
+    })
+    cache.entries.set(id, entry)
+    return entry.promise
+  }
+
+  async publishMessage(root, board, delta) {
+    const post = board.posts.length + 1
+    // A public receipt acknowledges the board append. The persisted outbox handles delivery.
+    this.rt.change(root, board.id, delta)
+    this.rt.later(() => this.rt.deliver(root, board.id))
+    return { ok: true, boardId: board.id, post, addressed: delta.posts[0].to }
+  }
+
   async post(args) {
-    argsOf(args, ['sessionId', 'text', 'boardId'])
+    argsOf(args, ['sessionId', 'text', 'boardId', 'clientRequestId'])
     const { root, board } = this.active(args.sessionId)
     assertRound(board, args.boardId)
     const body = text(args.text, 'text', LIMITS.message)
-    // 并发发帖时「最后一帖」会变；帖号在同一次同步写入里就是 length+1，回执按它取帖。
-    const post = board.posts.length + 1
-    await this.rt.publish(root, board.id, message(board, 'user', body))
-    return { ...snapshot(this.rt.board(root)), post }
+    return this.messageOnce(root, board, args.clientRequestId, null, body,
+      () => this.publishMessage(root, board, message(board, 'user', body)))
   }
 
   async tell(args) {
-    argsOf(args, ['sessionId', 'name', 'text', 'boardId'])
+    argsOf(args, ['sessionId', 'name', 'text', 'boardId', 'memberId', 'clientRequestId', 'visibility'])
     const { root, board } = this.active(args.sessionId)
     assertRound(board, args.boardId)
-    const name = text(args.name, 'name', 32)
     const body = text(args.text, 'text', LIMITS.message)
-    const member = byName(board, name)
-    if (member.role === 'coordinator') {
-      // 协调者没有「私有通道」——它读的就是这块板。给它的定向留言落成板上的定向帖，
-      // 由正常投递链异步交给它，其他人也能在时间线上看到（人是发起者：user）。
-      const post = board.posts.length + 1
-      await this.rt.publish(root, board.id, { posts: [note('user', [member.name], 'post', body)] })
-      return { ...snapshot(this.rt.board(root)), post }
+    const member = targetedMember(board, args)
+    const visibility = args.visibility === undefined ? 'private' : args.visibility
+    if (visibility !== (member.role === 'coordinator' ? 'board' : 'private')) {
+      throw new Error('Message visibility changed. Select a private recipient or explicitly address the coordinator on the public board.')
     }
-    if (!['worker', 'verifier'].includes(member.role) || !member.started || member.state === 'killed') {
-      throw new Error('Select a started member that has not been removed.')
-    }
-    // 宿主的 prompt(request, signal) 需要第二个参数 AbortSignal：漏传时真实宿主抛 TypeError，
-    // 收件数为 0（v0.7.8 评审 P1）。
-    const receipt = await this.rt.promptMember(root, member, body, new AbortController().signal)
-    return { ok: true, ...(receipt?.messageId ? { messageId: receipt.messageId } : {}) }
+    return this.messageOnce(root, board, args.clientRequestId, member.id, body, async () => {
+      if (member.role === 'coordinator')
+        return this.publishMessage(root, board, { posts: [note('user', [member.name], 'post', body)] })
+      if (!['worker', 'verifier'].includes(member.role) || !member.started || member.state === 'killed') {
+        throw new Error('Select a started member that has not been removed.')
+      }
+      const receipt = await this.rt.promptMember(root, member, body, this.rt.lifetime.signal)
+      return { ok: true, private: true, boardId: board.id, memberId: member.id,
+        ...(receipt?.messageId ? { messageId: receipt.messageId } : {}) }
+    })
   }
 
   async revise(args) {
-    argsOf(args, ['sessionId', 'name', 'brief', 'boardId'])
+    argsOf(args, ['sessionId', 'name', 'brief', 'boardId', 'memberId', 'expectedBriefNo'])
     const { root, board } = this.active(args.sessionId)
     assertRound(board, args.boardId)
-    const name = text(args.name, 'name', 32)
+    const member = targetedMember(board, args)
     const brief = text(args.brief, 'brief', LIMITS.brief)
-    await this.rt.publish(root, board.id, revise(board, 'user', byName(board, name), brief))
-    return snapshot(this.rt.board(root))
+    const delivery = this.rt.publish(root, board.id, revise(board, 'user', member, brief, args.expectedBriefNo))
+    const committed = snapshot(this.rt.board(root))
+    await delivery
+    return committed
   }
 
   async removeMember(args) {
-    argsOf(args, ['sessionId', 'name', 'boardId'])
+    argsOf(args, ['sessionId', 'name', 'boardId', 'memberId'])
     const { root, board } = this.active(args.sessionId)
     assertRound(board, args.boardId)
-    const name = text(args.name, 'name', 32)
-    await this.rt.remove(root, board, name)
-    return snapshot(this.rt.board(root))
+    const member = targetedMember(board, args)
+    const delivery = this.rt.remove(root, board, member.name)
+    const committed = snapshot(this.rt.board(root))
+    await delivery
+    return committed
   }
 
   async stop(args) {
@@ -209,4 +280,4 @@ export class SwarmRemote {
   }
 }
 
-export const REMOTE_ENDPOINTS = endpoints
+export { ENDPOINTS as REMOTE_ENDPOINTS } from './rpc-contract.js'

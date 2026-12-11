@@ -1,101 +1,57 @@
 #!/usr/bin/env node
-// Rewrite one DSH profile so it points at the freshly extracted plugin.
-//
-//   node tools/install-profile.mjs <targetDir> <manifestPath> <patchPath> <spec> <pkgId> <legacyIds>
-//
-// - the extracted tree must declare pkgId in its own package.json (guards against a stale tgz)
-// - dependencies[legacy...] are removed, dependencies[pkgId] = spec
-// - dsh.profile.bundles is rewritten in place, never grown into a second entry
-// - an existing `- id: agy-swarm` / `name: ...` override in the profile patch follows the new name
-// Every change is validated before the first write; callers keep a backup for rollback.
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { migrateOverride } from './profile-yaml.mjs'
 
-const [targetDir, manifestPath, patchPath, spec, pkgId, legacyCsv] = process.argv.slice(2)
-if (!targetDir || !manifestPath || !patchPath || !spec || !pkgId) {
-  console.error('usage: install-profile.mjs <targetDir> <manifestPath> <patchPath> <spec> <pkgId> <legacyIds>')
-  process.exit(2)
+const [source, manifestPath, patchPath, spec, pkgId, legacyCsv = ''] = process.argv.slice(2)
+if (!source || !manifestPath || !patchPath || !spec?.startsWith('file:') || !spec.slice(5).trim() || !pkgId) {
+  throw new Error('Usage: install-profile.mjs <package tree> <manifest> <patch> <file:tarball> <package name> <legacy names>')
 }
-const legacy = (legacyCsv || '').split(',').map(item => item.trim()).filter(Boolean)
-
+const legacy = legacyCsv.split(',').filter(Boolean)
 const required = ['lib/client.js', 'lib/avatar.js', 'lib/typert.host.js', 'index.js', 'src/service.js', 'src/runtime.js']
-for (const rel of required) {
-  if (!existsSync(targetDir + '/' + rel)) throw new Error('缺文件: ' + rel)
+for (const path of required) {
+  if (!existsSync(source + '/' + path)) throw new Error('Package is missing ' + path)
 }
+const pkg = JSON.parse(readFileSync(source + '/package.json', 'utf8'))
+if (pkg.name !== pkgId) throw new Error('Unexpected package identity: ' + pkg.name)
 
-const pkg = JSON.parse(readFileSync(targetDir + '/package.json', 'utf8'))
-if (pkg.name !== pkgId) throw new Error('解包出来的包名是 ' + pkg.name + '，不是 ' + pkgId)
-
-const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-manifest.dependencies = manifest.dependencies || {}
-const removed = []
-for (const oldId of legacy) {
-  if (oldId === pkgId) continue
-  if (Object.prototype.hasOwnProperty.call(manifest.dependencies, oldId)) {
-    delete manifest.dependencies[oldId]
-    removed.push(oldId)
-  }
-}
+const original = readFileSync(manifestPath, 'utf8')
+const manifest = JSON.parse(original)
+manifest.dependencies ??= {}
+for (const name of legacy) delete manifest.dependencies[name]
 manifest.dependencies[pkgId] = spec
+manifest.dsh ??= {}
+manifest.dsh.profile ??= {}
+const bundles = manifest.dsh.profile.bundles ?? []
+if (!Array.isArray(bundles)) throw new Error('Invalid dsh.profile.bundles: expected a list.')
+const nextBundles = []
+for (const name of bundles) {
+  const mapped = legacy.includes(name) ? pkgId : name
+  if (mapped !== pkgId || !nextBundles.includes(pkgId)) nextBundles.push(mapped)
+}
+if (!nextBundles.includes(pkgId)) nextBundles.push(pkgId)
+manifest.dsh.profile.bundles = nextBundles
 
-const bundles = manifest.dsh?.profile?.bundles
-let bundleState = 'not-listed'
-if (Array.isArray(bundles)) {
-  const next = []
-  let replaced = 0
-  let deduped = 0
-  let hasNew = false
-  for (const name of bundles) {
-    const mapped = name !== pkgId && legacy.includes(name) ? pkgId : name
-    if (mapped === pkgId) {
-      if (name !== pkgId) replaced += 1
-      // The profile may already list both names (or the legacy name twice) after a
-      // half-done migration; keep one entry at the first position instead of growing.
-      if (hasNew) { deduped += 1; continue }
-      hasNew = true
-    }
-    next.push(mapped)
+const patch = existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : ''
+const nextPatch = migrateOverride(patch, pkgId, legacy)
+const nextManifest = JSON.stringify(manifest, null, 2) + '\n'
+
+function replaceFile(path, value) {
+  const temporary = path + '.' + randomUUID() + '.tmp'
+  try {
+    writeFileSync(temporary, value, { flag: 'wx', mode: statSync(path).mode })
+    renameSync(temporary, path)
+  } finally {
+    rmSync(temporary, { force: true })
   }
-  if (!hasNew) {
-    next.push(pkgId)
-    bundleState = 'added'
-  } else if (replaced > 0) {
-    bundleState = 'replaced:' + replaced
-  } else {
-    bundleState = 'unchanged'
-  }
-  if (deduped > 0) bundleState += ',deduped:' + deduped
-  manifest.dsh.profile.bundles = next
 }
 
-// Profile overrides carry `id` plus the module specifier; a stale name makes the whole
-// override skip silently, so the row would come up with default config.
-// Only row-level keys (two-space indent) count: a `config:` block may appear before
-// `name:` and contains nested `name:` fields (rules, members) that must stay untouched.
-const yamlScalar = value => (/^[A-Za-z0-9._-]+$/.test(value) ? value : "'" + value.replace(/'/g, "''") + "'")
-let overridden = 0
-let patchText = ''
-if (existsSync(patchPath)) {
-  const lines = readFileSync(patchPath, 'utf8').split('\n')
-  for (let index = 0; index < lines.length; index += 1) {
-    if (!/^-\s*id:\s*agy-swarm\s*$/.test(lines[index])) continue
-    for (let next = index + 1; next < lines.length; next += 1) {
-      if (/^-\s/.test(lines[next])) break
-      const match = lines[next].match(/^( {2})name:\s*(.*)$/)
-      if (!match) continue
-      const replacement = match[1] + 'name: ' + yamlScalar(pkgId)
-      if (lines[next] !== replacement) {
-        lines[next] = replacement
-        overridden += 1
-      }
-      break
-    }
-  }
-  patchText = lines.join('\n')
+// Validate the complete migration first. If the second write fails, undo the first.
+if (patch !== nextPatch) replaceFile(patchPath, nextPatch)
+try {
+  if (original !== nextManifest) replaceFile(manifestPath, nextManifest)
+} catch (error) {
+  if (patch !== nextPatch) replaceFile(patchPath, patch)
+  throw error
 }
-
-writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n')
-if (patchText) writeFileSync(patchPath, patchText)
-
-console.log('   已安装 ' + pkg.name + '@' + pkg.version + ' -> ' + spec)
-if (removed.length) console.log('   已移除旧依赖键: ' + removed.join(', '))
-console.log('   bundle 列表: ' + bundleState + '；override name 更新 ' + overridden + ' 处')
+console.log('Prepared ' + pkg.name + '@' + pkg.version + '; override ' + (patch === nextPatch ? 'unchanged' : 'migrated'))

@@ -1,5 +1,7 @@
 # Whale Pod 交接与发布 SOP
 
+> **本地候选版交接**　源码已基于 0.8.2 更新至 0.8.3-rc.1。下方记录的发行、Desktop 与发布平台状态属于之前的发布。此次候选包的验证边界和异机步骤见 [TESTING.md](../TESTING.md)，源码部署步骤见第 4 节。
+
 > 文档基线：当前分发包 **`@tigaly/dsh-whale-pod` 0.8.2**（README 精简 + 界面截图；运行时与 0.8.1 相同）；0.8.0 因 Typert namespace 崩溃已 deprecated。
 >
 > 上一已发布基线：**0.7.11**，`master@99b48c5`（tag `v0.7.11`）。
@@ -142,31 +144,11 @@ npm pack --dry-run --ignore-scripts --json
 
 ## 4. 本地安装、备份、重启与回滚
 
-### 4.1 自动备份、改名迁移与安装
+### 4.1 源码安装与备份（0.8.3-rc.1）
 
-`tools/install-local.sh` 现在会自动备份 profile 的 `package.json`、`cordis.patch.yml`、`pnpm-lock.yaml`（存在的文件才复制），并把当前 `node_modules/@tigaly/dsh-whale-pod` 移到备份目录的 `old-install/`。本次备份统一放在 `$DSH_HOME/backups/install-<时间戳>/`，不再需要先额外复制 manifest；备份目录在安装成功或失败后都保留。
+在目标机关闭对应 profile 的 DSH，使用含开发依赖的源码检出运行 `PROFILE=desktop ./tools/install-local.sh`。脚本执行源码回归，把 tgz 打到唯一目录，并把 profile 的 manifest、patch、锁文件备份到脚本打印的目录。迁移助手先检查包身份与 YAML 的目标行，保留其他 bundle 顺序、配置键和注释，将 tgz 记成不可变的本地 file spec。
 
-```bash
-# 默认 desktop。
-./tools/install-local.sh
-# 或安装到 web。
-PROFILE=web ./tools/install-local.sh
-```
-
-脚本实际顺序：
-
-1. 语法检查与 `npm test --silent`，再 `npm pack` 到 `dist/`；
-2. 建立上述 `install-<时间戳>` 备份，保存三个 profile 文件和已有的新包安装目录；
-3. 解包到 `node_modules/@tigaly/dsh-whale-pod`，再由 `tools/install-profile.mjs` 一次性同步 profile 身份：
-   - 写盘前检查关键文件，并校验解包后的 `package.json` 的 `name` 确为 `@tigaly/dsh-whale-pod`；缺失文件或包名不符立即失败，不写 manifest/patch；
-   - 删除旧依赖键，写入新包的 `file:` spec；
-   - 将 `dsh.profile.bundles` 中的旧名替换为新名；旧/新名同时存在或旧名重复时保留首个新名并去重，不打乱其他 bundle 顺序；原本未列出时才追加新名；
-   - 把已有 `id: agy-swarm` override 中与该 id 同级的顶层 `name` 改为 `name: '@tigaly/dsh-whale-pod'`（单引号必须保留），并保留 id、整个 config 和规则名；
-4. 备份完成后任一步失败，EXIT trap 会恢复上述 profile 文件和之前的 `old-install`，并保留备份目录供核对。
-
-因此从 0.7.13 或更早版本直接运行源码安装脚本时，**不需要先执行 1.1 节的手工 remove/add**。脚本迁移的是 manifest 依赖、bundle 选择和 override；旧包目录仍可能留在 `node_modules` 下，不能把“目录是否删除”当作迁移成功的判据。安装后必须确认 `dump-config` 只有一个 `id: agy-swarm` / `name: @tigaly/dsh-whale-pod` 条目、没有 `name mismatch` / `skipping` 告警，并核对有效配置值与备份一致；只核对 id/name 或目录存在都不够。
-
-脚本**不会重启 DSH，也不会跑真实 Edge 或异机验收**。
+依赖和锁文件随后由该机的 `dsh plugin --profile <profile> install --no-frozen-lockfile` 生成，脚本还会核对实际解析的包名和版本。若安装失败，脚本恢复原始配置并调用包管理器恢复依赖。检查恢复输出；原 tgz 和备份须能继续访问。脚本成功后仍需按 4.2 核对合成配置和真实会话。
 
 ### 4.2 重启与真机验收
 
@@ -180,13 +162,7 @@ PROFILE=web ./tools/install-local.sh
 
 ### 4.3 回滚
 
-安装失败时脚本已通过 EXIT trap 自动回滚，先读取输出并核对恢复结果，不要重复执行移动操作。若要在一次成功安装后手工回滚，先完全退出 DSH，再核对脚本打印的 `$DSH_HOME/backups/install-<时间戳>` 与 profile 绝对路径；使用脚本末尾打印的回滚命令，同时恢复：
-
-- 删除当前 `$DSH_HOME/profiles/<profile>/node_modules/@tigaly/dsh-whale-pod`；
-- 将备份中的 `package.json`、`cordis.patch.yml`、`pnpm-lock.yaml` 复制回 profile（只复制实际存在的备份文件）；
-- 若备份含 `old-install/`，将其移回上述新包目录；没有该目录说明安装前没有已安装的新包。
-
-然后再重启同一 DSH。不要只删当前目录，也不要在未核对备份和目标的绝对路径时递归删除；如果备份不存在，停止回滚并先盘点现状。恢复 manifest/patch 后，再用 `dump-config` 核对实际回到的插件身份。
+在停止对应 DSH 后，将这次安装打印的备份中存在的 `package.json`、`cordis.patch.yml`、`pnpm-lock.yaml` 恢复到同一 profile。若原来没有锁文件，移除本次生成的 profile 锁，再按还原的 manifest 安装。备份含锁时在该 profile 运行 `dsh plugin --profile <profile> install --frozen-lockfile`，否则使用 `--no-frozen-lockfile`。核对有效配置、实际包版本和原任务板，再重启。保留已有记录，并参考 [候选版验收与回退](../TESTING.md) 处理活动任务。
 
 ## 5. GitHub Release SOP
 

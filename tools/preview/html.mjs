@@ -162,11 +162,11 @@ window.__ModuleLoader__ = {
       let to = members.filter((memberName) => tokens.includes(memberName.toLowerCase()));
       if (tokens.includes('lead') && !to.includes('coordinator')) to.push('coordinator');
       if (name === 'tell') to = [String(payload.name ?? '')];
-      if (name === 'tell' && payload.name !== 'coordinator') result = { ok: true };
+      if (name === 'tell' && payload.name !== 'coordinator') result = { ok: true, private: true, boardId: data.board.id, memberId: payload.memberId };
       else {
         const last = data.board.posts.at(-1);
         data.board = { ...data.board, posts: data.board.posts.concat({ no: last.no + 1, from: 'user', to, kind: 'post', text: body, at: new Date().toISOString() }) };
-        result = { board: copy(data.board) };
+        result = { ok: true, boardId: data.board.id, post: last.no + 1, addressed: to };
       }
     }
     else if (name === 'comment' || name === 'startBoard' || name === 'assign') result = copy(data.board);

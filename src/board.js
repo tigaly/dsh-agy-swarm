@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { namePattern, validAlias } from './alias.js'
+import { briefOf, briefVersion, currentPass, deliveryFacts, recordedVerdict, reviewOf, revisionPrefix } from './facts.js'
 
 export const EVENT = 'plugin:dsh-agy-swarm/change'
 export const WORKTREE = 'plugin:worktree/created'
@@ -10,9 +11,19 @@ export const MONITOR = 'monitor'
 const nameSchema = z.string().regex(namePattern)
 const routeSchema = z.object({ provider: z.string(), model: z.string(), reasoningEffort: z.string().optional() })
 const checkoutSchema = z.object({ path: z.string(), branch: z.string(), baseCommit: z.string(), repositoryRoot: z.string() })
+const postNo = z.number().int().positive()
+const decision = z.enum(['changes', 'pass'])
+const factSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('brief'), memberId: z.string(), brief: z.string(), reviewer: nameSchema.optional() }),
+  z.object({ type: z.literal('report'), memberId: z.string(), briefNo: postNo, reviewer: nameSchema }),
+  z.object({ type: z.literal('review'), memberId: z.string(), workerName: nameSchema, reviewerId: z.string(),
+    briefNo: postNo, reportNo: postNo, verdict: decision, evidence: z.string() }),
+  z.object({ type: z.literal('retire'), memberId: z.string(), workers: z.array(z.string()), nextReviewer: nameSchema.optional() }),
+])
 const memberSchema = z.object({
   id: z.string(), name: nameSchema, role: z.enum(['coordinator', 'worker', 'verifier', 'monitor']),
   brief: z.string(), group: z.string().optional(), reviewer: z.string().optional(),
+  briefNo: postNo.optional(),
   // 显示名（可中文）只是 UI 标签，不参与 @提及/唤醒/验收匹配。它必须出现在 schema 里：
   // zod 会剥掉未声明的键，0.7.0 就是因为漏了这一行，plan() 写进去的 displayName
   // 在 apply 与 wire 两处被静默丢弃，界面上永远只显示 @别名。
@@ -26,7 +37,7 @@ const memberSchema = z.object({
 const postSchema = z.object({
   no: z.number().int().positive(), at: z.string(), from: z.string(), to: z.array(z.string()),
   kind: z.enum(['goal', 'brief', 'post', 'report', 'review', 'monitor', 'notice', 'finish']),
-  text: z.string(),
+  text: z.string(), fact: factSchema.optional(),
 })
 const boardSchema = z.object({
   id: z.string(), title: z.string(), objective: z.string(),
@@ -72,6 +83,27 @@ export const projection = {
     if (delta.open) return { ...state, board: delta.open }
     const board = state.board
     if (!board || board.phase !== 'active' || board.id !== delta.boardId) return state
+    // An older writer records a revision as a member update plus a free-text
+    // post in the same delta. Recover the numbered assignment on journal replay
+    // (including after a rollback) without interpreting a user's ordinary post.
+    for (const [index, post] of (delta.posts ?? []).entries()) {
+      if (!post.fact && post.kind === 'notice' && post.from === LEAD) {
+        const removed = delta.update?.find(change => change.state === 'killed')
+        const member = removed && board.members.find(m => m.id === removed.id)
+        if (member && post.text === 'Retired @' + member.name) {
+          const transfers = delta.update.filter(change => typeof change.reviewer === 'string')
+          post.fact = { type: 'retire', memberId: member.id, workers: transfers.map(change => change.id),
+            ...(transfers.length && { nextReviewer: transfers[0].reviewer }) }
+        }
+      }
+      if (post.fact || post.kind !== 'post' || !post.text.startsWith(revisionPrefix)) continue
+      const worker = board.members.find(m => m.role === 'worker' && post.to.length === 1 && post.to[0] === m.name)
+      const update = worker && delta.update?.find(change => change.id === worker.id && change.report === 0
+        && change.verdict === 'pending' && change.brief === post.text.slice(revisionPrefix.length))
+      if (!update) continue
+      update.briefNo = board.posts.length + index + 1
+      post.fact = { type: 'brief', memberId: worker.id, brief: update.brief, reviewer: worker.reviewer }
+    }
     let members = board.members
     if (delta.add?.length) members = members.concat(delta.add)
     if (delta.update?.length) {
@@ -104,7 +136,8 @@ export function openBoard(root, objective) {
     id: randomUUID(), title: objective.split(/\r?\n/)[0].slice(0, 90), objective, phase: 'active',
     members: [
       member(LEAD, 'coordinator', '分工、处理分歧并根据验证结果汇总。', {
-        id: root.id, started: true, ...(selection && { route: { provider: selection.provider, model: selection.model } }),
+        id: root.id, started: true, ...(selection && { route: { provider: selection.provider, model: selection.model,
+          ...(selection.reasoningEffort && { reasoningEffort: selection.reasoningEffort }) } }),
       }),
       member(MONITOR, 'monitor', '全员空闲且目标未完成时提醒协调者。'),
     ],
@@ -146,9 +179,10 @@ export function plan(board, args, defaultRoute) {
       `Independently verify ${targets}. Inspect actual artifacts and exercise the stated acceptance criteria. Send a separate verdict with evidence for each current report. Report defects to its author.`,
       (args.verifier_route || defaultRoute) ? { route: args.verifier_route ?? defaultRoute } : {})
     add.push(check)
-    posts.push(note(LEAD, [reviewer], 'brief', check.brief))
+    posts.push({ ...note(LEAD, [reviewer], 'brief', check.brief),
+      fact: { type: 'brief', memberId: check.id, brief: check.brief } })
     for (const spec of batch) {
-      const fields = { reviewer }
+      const fields = { reviewer, briefNo: board.posts.length + posts.length + 1 }
       // 显示名只是 UI 标签；协议仍用 @name。
       if (spec.displayName) fields.displayName = String(spec.displayName).slice(0, 24)
       if (spec.route || defaultRoute) fields.route = spec.route ?? defaultRoute
@@ -160,7 +194,8 @@ export function plan(board, args, defaultRoute) {
       if (spec.isolated) fields.isolated = true
       const worker = member(spec.name.trim(), 'worker', nonblank(spec.brief, 'brief'), fields)
       add.push(worker)
-      posts.push(note(LEAD, [worker.name], 'brief', worker.brief))
+      posts.push({ ...note(LEAD, [worker.name], 'brief', worker.brief),
+        fact: { type: 'brief', memberId: worker.id, brief: worker.brief, reviewer } })
     }
     i += batch.length
   }
@@ -192,23 +227,31 @@ export function message(board, from, text, to = parseMentions(text)) {
   return { posts: [note(from, recipients(board, to, from), 'post', nonblank(text, 'message'))] }
 }
 
-export function revise(board, from, worker, brief) {
+export function revise(board, from, worker, brief, expectedBriefNo) {
   if (worker.role !== 'worker' || worker.state === 'killed') throw new Error('Select an assigned worker.')
+  if (expectedBriefNo !== undefined && expectedBriefNo !== briefVersion(board, worker)) {
+    throw new Error('The brief changed while you were editing. Copy your draft and reopen the latest brief before saving.')
+  }
   brief = nonblank(brief, 'replacement brief')
-  return { update: [{ id: worker.id, brief, report: 0, verdict: 'pending' }],
-    posts: [note(from, [worker.name], 'post', 'Revised assignment. Submit a new report.\n' + brief)] }
+  return { update: [{ id: worker.id, brief, briefNo: board.posts.length + 1, report: 0, verdict: 'pending' }],
+    posts: [{ ...note(from, [worker.name], 'post', revisionPrefix + brief),
+      fact: { type: 'brief', memberId: worker.id, brief, reviewer: worker.reviewer } }] }
 }
 
 export function retire(board, m) {
   if (!['worker', 'verifier'].includes(m.role) || m.state === 'killed') throw new Error('Select a current worker or verifier.')
-  const delta = { update: [{ id: m.id, state: 'killed' }], posts: [note(LEAD, [], 'notice', 'Retired @' + m.name)] }
+  const fact = { type: 'retire', memberId: m.id, workers: [] }
+  const delta = { update: [{ id: m.id, state: 'killed' }], posts: [{ ...note(LEAD, [], 'notice', 'Retired @' + m.name), fact }] }
   const workers = board.members.filter(w => w.reviewer === m.name && w.state !== 'killed')
   if (workers.length) {
     const index = board.members.filter(v => v.role === 'verifier').length + 1
     const reviewer = 'verifier-' + index
+    fact.nextReviewer = reviewer
+    fact.workers = workers.map(worker => worker.id)
     const brief = 'Take over independent verification for ' + workers.map(w => '@' + w.name).join(', ') + '.'
     delta.add = [member(reviewer, 'verifier', brief, m.route ? { route: m.route } : {})]
-    delta.posts.push(note(LEAD, [reviewer], 'brief', brief))
+    delta.posts.push({ ...note(LEAD, [reviewer], 'brief', brief),
+      fact: { type: 'brief', memberId: delta.add[0].id, brief } })
     for (const w of workers) {
       delta.update.push({ id: w.id, reviewer })
       if (w.report && w.verdict === 'pending')
@@ -218,51 +261,73 @@ export function retire(board, m) {
   return delta
 }
 
-export function report(board, worker, evidence) {
-  if (worker.role !== 'worker') throw new Error('Only an assigned worker can submit work.')
+export function report(board, worker, evidence, briefNo) {
+  worker = board.members.find(person => person.id === worker.id)
+  if (worker?.role !== 'worker' || worker.state === 'killed') throw new Error('Only an assigned worker can submit work.')
   if (worker.isolated && !worker.checkout) throw new Error('Create the assigned worktree before reporting.')
+  let currentBrief = worker.briefNo
+  if (currentBrief == null) {
+    const briefs = board.posts.filter(post => briefOf(post, worker) != null)
+    currentBrief = briefs.at(-1)?.no
+    // A pre-upgrade tool call can safely omit the reference only for an
+    // unchanged, delivered first assignment written by the legacy Host.
+    if (briefNo === undefined && briefs.length === 1 && !briefs[0].fact && briefs[0].kind === 'brief') briefNo = currentBrief
+  }
+  if (!Number.isSafeInteger(briefNo) || briefNo <= 0 || briefNo !== currentBrief || worker.cursor < briefNo) {
+    throw new Error('Submit against the numbered brief you received. Wait for the latest assignment, complete it, then pass its post number as brief.')
+  }
   let text = nonblank(evidence, 'evidence')
   if (worker.checkout) text += '\nCheckout: ' + worker.checkout.path + '\nBranch: ' + worker.checkout.branch + '\nBase: ' + worker.checkout.baseCommit
   return { update: [{ id: worker.id, report: board.posts.length + 1, verdict: 'pending' }],
-    posts: [note(worker.name, [worker.reviewer], 'report', text)] }
+    posts: [{ ...note(worker.name, [worker.reviewer], 'report', text),
+      fact: { type: 'report', memberId: worker.id, briefNo, reviewer: worker.reviewer } }] }
 }
 
 export function review(board, verifier, args) {
   const worker = byName(board, args.worker)
-  if (verifier.role !== 'verifier' || worker.reviewer !== verifier.name || worker.state === 'killed') {
+  if (verifier.role !== 'verifier' || verifier.state === 'killed' || worker.reviewer !== verifier.name || worker.state === 'killed') {
     throw new Error('Only the assigned verifier may review an active worker’s report.')
   }
   if (!worker.report || worker.report !== args.report || worker.verdict !== 'pending') {
     throw new Error('Review the latest pending report on the board.')
   }
+  const current = deliveryFacts(worker, board.posts, board.members)
+  if (current.report?.no !== worker.report || current.reviewer !== verifier.name) {
+    throw new Error('The pending report no longer matches this assignment or verifier. Read the board again.')
+  }
   if (!['changes', 'pass'].includes(args.verdict)) throw new Error('Expected changes or pass.')
   const to = args.verdict === 'pass' ? [LEAD] : [worker.name]
+  const evidence = nonblank(args.evidence, 'evidence')
   return { update: [{ id: worker.id, verdict: args.verdict }],
-    posts: [note(verifier.name, to, 'review', `@${worker.name} #${worker.report} [${args.verdict}] ${nonblank(args.evidence, 'evidence')}`)] }
+    posts: [{ ...note(verifier.name, to, 'review', `@${worker.name} #${worker.report} [${args.verdict}] ${evidence}`),
+      fact: { type: 'review', memberId: worker.id, workerName: worker.name, reviewerId: verifier.id,
+        briefNo: current.briefNo, reportNo: worker.report, verdict: args.verdict, evidence } }] }
 }
 
 export function finish(board, summary) {
   const workers = board.members.filter(m => m.role === 'worker' && m.state !== 'killed')
   if (!workers.length) throw new Error('Assign workers before finishing.')
-  const missing = workers.filter(m => m.verdict !== 'pass')
+  const missing = workers.filter(m => !currentPass(m, deliveryFacts(m, board.posts, board.members)))
   if (missing.length) throw new Error(`Independent verification pending: ${missing.map(m => '@' + m.name).join(', ')}`)
   return { phase: 'complete', posts: [note(LEAD, [], 'finish', nonblank(summary, 'summary'))] }
 }
 
 export function line(p) {
   const to = p.to.length ? ' → ' + p.to.map(n => '@' + n).join(' ') : ''
-  return `#${p.no} ${p.at} @${p.from}${to} [${p.kind}] ${p.text}`
+  const assignment = p.fact?.type === 'brief' && p.fact.reviewer ? ` (swarm_report brief: ${p.no})` : ''
+  return `#${p.no} ${p.at} @${p.from}${to} [${p.kind}]${assignment} ${p.text}`
 }
 
-export function boardText(board, { after = 0, member: filter, limit = 40 } = {}) {
+export function boardText(board, { after = 0, member: filter, limit = 40, latest = false } = {}) {
   if (!Number.isSafeInteger(after) || after < 0) throw new Error('after must be a non-negative post number.')
-  const matching = board.posts.filter(p => p.no > after && (!filter || p.from === filter || p.to.includes(filter)))
-  const page = matching.slice(0, limit)
+  const matching = board.posts.filter(p => p.no > after && (!filter || p.from === filter || p.to.includes(filter) || reviewOf(p)?.workerName === filter))
+  const page = latest ? matching.slice(-limit) : matching.slice(0, limit)
   const roster = board.members.map(m => {
-    const info = [m.role, m.state, m.route?.model, m.reviewer && 'review @' + m.reviewer,
-      m.group && 'group @' + m.group, m.report && `#${m.report} ${m.verdict}`, m.fault, m.checkout?.path ?? m.cwd].filter(Boolean)
+    const verdict = m.report ? recordedVerdict(m, deliveryFacts(m, board.posts, board.members)) : m.verdict
+    const info = [m.role, m.state, m.route?.model, m.reviewer && 'review @' + m.reviewer, m.briefNo && 'brief #' + m.briefNo,
+      m.group && 'group @' + m.group, m.report && `#${m.report} ${verdict}`, m.fault, m.checkout?.path ?? m.cwd].filter(Boolean)
     return `@${m.name}  ${info.join(' · ')}`
   })
-  const more = matching.length > page.length ? `\n/swarm board ${page.at(-1).no}${filter ? ' @' + filter : ''}` : ''
+  const more = !latest && matching.length > page.length ? `\n/swarm board ${page.at(-1).no}${filter ? ' @' + filter : ''}` : ''
   return [`${board.title} [${board.phase}] · ${board.posts.length} posts`, ...roster, '', ...page.map(line)].join('\n') + more
 }

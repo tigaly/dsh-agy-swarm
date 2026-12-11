@@ -1,6 +1,6 @@
 # Whale Pod 交接与发布 SOP
 
-> 文档基线：当前分发包 **`@tigaly/dsh-whale-pod` 0.8.1**（修复 0.8.0 的 Typert namespace 崩溃）；最近已发布的正常版本为 **0.7.13**（F2 右侧栏入口在真机上不出现的修复）。
+> 文档基线：当前分发包 **`@tigaly/dsh-whale-pod` 0.8.2**（README 精简 + 界面截图；运行时与 0.8.1 相同）；0.8.0 因 Typert namespace 崩溃已 deprecated。
 >
 > 上一已发布基线：**0.7.11**，`master@99b48c5`（tag `v0.7.11`）。
 >
@@ -10,7 +10,7 @@
 >
 > 架构依据：[ARCHITECTURE.zh.md](ARCHITECTURE.zh.md)
 >
-> 0.8.1 独立验收（2026-12-11）：`npm test` 为 **227 tests / 212 pass / 0 fail / 15 skipped**；`SWARM_PREVIEW_BROWSER_TEST=1 npm test` 为 **227/227**。0.8.0 因 Typert namespace 崩溃不可用。这是带日期的实测证据，后续改动以当次实跑为准，不沿用这里的计数。
+> 0.8.2 独立验收（2026-12-11；运行时与 0.8.1 相同）：`npm test` 为 **227 tests / 212 pass / 0 fail / 15 skipped**；`SWARM_PREVIEW_BROWSER_TEST=1 npm test` 为 **227/227**。0.8.0 因 Typert namespace 崩溃不可用。这是带日期的实测证据，后续改动以当次实跑为准，不沿用这里的计数。
 >
 > 0.7.13 已发布基线验证：`npm test` 为 **221 tests / 206 pass / 0 fail / 15 skipped**；`SWARM_PREVIEW_BROWSER_TEST=1 npm test` 为 **221 tests / 221 pass / 0 fail / 0 skipped**。Alpha 真宿主通道未实测，不把 RC 结果当作 Alpha 通过。
 
@@ -38,7 +38,7 @@
 ```bash
 # 第一条只用于移除 0.7.13 及更早的旧分发包。
 dsh plugin --profile web remove dsh-agy-swarm
-dsh plugin --profile web add ./tigaly-dsh-whale-pod-0.8.1.tgz
+dsh plugin --profile web add ./tigaly-dsh-whale-pod-0.8.2.tgz
 ```
 
 **步骤 2：迁移已保存的 override。** 检查 `$DSH_HOME/profiles/<profile>/cordis.patch.yml`。如果存在 `- id: agy-swarm` 的鲸群 override，只把这一块中与 `id` **同级的顶层 `name:`** 改为 `name: '@tigaly/dsh-whale-pod'`（YAML 必须加引号，`@` 不能开始未加引号的标量）；`id` 和整个 `config` 必须原样保留，尤其不能误改 `config.rules[].name`。没有该 override 时跳过本步。不要做全局文本替换，也不要改动其他插件条目。
@@ -61,7 +61,7 @@ dsh --profile web --dump-config
 
 ### 1.15 0.8.0 事故与 0.8.1 修复（2026-12-11）
 
-**0.8.0 不可用，已从 npm 标为 deprecated，latest 指向 0.8.1。** 已装 0.8.0 的机器会出现 `typert: invalid invocation namespace "@tigaly/dsh-whale-pod"`，设置页读不到鲸群配置，客户端装载失败，只能禁用插件才能启动 DSH。
+**0.8.0 不可用，已从 npm 标为 deprecated；当时 latest 指向 0.8.1，现为 0.8.2。** 已装 0.8.0 的机器会出现 `typert: invalid invocation namespace "@tigaly/dsh-whale-pod"`，设置页读不到鲸群配置，客户端装载失败，只能禁用插件才能启动 DSH。
 
 根因：Typert 的 namespace / Cordis service key 只接受 `/^[A-Za-z0-9_$.-]+$/`（`dsh-typert-registry` 的 `validateWireName`），0.8.0 把带 `@` 与 `/` 的 npm 包名直接当 RPC 标识使用。
 
@@ -72,6 +72,8 @@ dsh --profile web --dump-config
 ### 1.2 npm 发布前置条件与 `next` 先行
 
 发布者必须先在仓库外配置对 `@tigaly/dsh-whale-pod` 有发布权限的 npm 账号/token，并满足 npm 的 2FA 要求；不得把 token 写入仓库、文档、命令回显或验收帖。
+
+发布后新版本在 registry 上是**异步落库**（先 202，约 1 分钟内 `npm view` 仍可能是旧版本或 404）；本机默认走华为镜像，**旧 packument 缓存会让 `npm pack <pkg>@<新版本>` 报 ETARGET/404**。核验前先换全新缓存（`npm view … --cache <空目录> --prefer-online`）或 `npm cache clean --force`，不要把缓存滞后当成发布失败。
 
 ```bash
 # 核对登录身份与新名占用状态；未占用时 npm view 返回 404 是预期结果。

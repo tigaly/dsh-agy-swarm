@@ -2,7 +2,7 @@
 
 > **0.8.3 交接**　源码已基于 0.8.2 更新至 0.8.3 并完成 RC 真机验收（普通消息自动组队 + 真实模型调用）。下方保留的历史版本记录只用于对照，当前发布事实以 0.8.3 各行及实际回读为准；本版验证边界与异机步骤见 [TESTING.md](../TESTING.md)，源码部署步骤见第 4 节。
 
-> 文档基线：当前源码为 **`@tigaly/dsh-whale-pod` 0.8.4**，已正式发布（npm `latest` + GitHub Release `v0.8.4`）。0.8.0 因 Typert namespace 崩溃已 deprecated。
+> 文档基线：当前源码为 **`@tigaly/dsh-whale-pod` 0.8.5**，已发 npm `next` 并装进本机 desktop profile；`latest` 仍是 0.8.3，待真机确认右栏滚动/头像跳转后提升。0.8.0 因 Typert namespace 崩溃已 deprecated。
 >
 > 更早的发布基线：**0.7.11**，`master@99b48c5`（tag `v0.7.11`）。
 >

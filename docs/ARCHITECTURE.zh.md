@@ -1,6 +1,6 @@
 # Whale Pod 架构设计
 
-> 适用版本：`@tigaly/dsh-whale-pod` 0.8.4
+> 适用版本：`@tigaly/dsh-whale-pod` 0.8.5
 >
 > 代码基线：0.8.2 → 0.8.3（2026-12-11）
 >

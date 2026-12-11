@@ -9,7 +9,7 @@
 ## 安装
 
 ```sh
-dsh plugin --profile desktop add @tigaly/dsh-whale-pod@0.8.4 --registry=https://registry.npmjs.org
+dsh plugin --profile desktop add @tigaly/dsh-whale-pod@0.8.5 --registry=https://registry.npmjs.org
 dsh --profile desktop --dump-config   # 应只有一条：id: agy-swarm / name: @tigaly/dsh-whale-pod
 ```
 

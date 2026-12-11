@@ -8,16 +8,14 @@
 
 ## 安装
 
-本交付是基于 0.8.2 的本地候选版 **0.8.3-rc.1**。在异机验收 profile 中使用交付包附带的 tgz：
-
 ```sh
-dsh plugin --profile desktop add ./tigaly-dsh-whale-pod-0.8.3-rc.1.tgz
-dsh --profile desktop --dump-config
+dsh plugin --profile desktop add @tigaly/dsh-whale-pod@0.8.3
+dsh --profile desktop --dump-config   # 应只有一条：id: agy-swarm / name: @tigaly/dsh-whale-pod
 ```
 
-配置里应只有一个 `id: agy-swarm`，包名为 `@tigaly/dsh-whale-pod`。重启同一 DSH 服务并刷新 Web 页面，使宿主与客户端同时使用候选版本。卸载使用 `dsh plugin --profile desktop remove @tigaly/dsh-whale-pod`。
+装完**重启 DSH**（插件在进程启动时加载，刷新页面不够）。卸载使用 `dsh plugin --profile desktop remove @tigaly/dsh-whale-pod`。
 
-如果要安装原有的 **0.8.2** 发布版，可使用 `dsh plugin --profile desktop add @tigaly/dsh-whale-pod@0.8.2`。两个版本的历史记录兼容范围与验收步骤见 [异机验收](TESTING.md)。
+公司网络打不开官方 npm 时，可加 `--registry=https://registry.npmmirror.com`。历史版本与异机验收步骤见 [异机验收](TESTING.md)。
 
 > 别装错：npm 上的 `dsh-agy-swarm`（0.4.0）和 `dsh-whalepod`（0.6.1）都是无关项目。本插件唯一正确的包名是 `@tigaly/dsh-whale-pod`。
 

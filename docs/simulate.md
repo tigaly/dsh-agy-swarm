@@ -154,11 +154,11 @@ node --loader ./tools/test-loader.mjs --test test/simulate.test.mjs
 npm test
 ```
 
-若本机尚未安装锁定的开发依赖，改用 R7 提供的显式 Host runtime 通道（路径必须指向解包后的 `dsh/index.js`）：
+若本机尚未安装锁定的开发依赖，改用 R7 提供的显式 Host runtime 通道。路径必须指向 **`@deepseek-ai/dsh` 包内的入口文件 `lib/bin.js`**，不是插件源码入口，也不是解包根目录下不存在的 `dsh/index.js`：
 
 ```bash
-DSH_RUNTIME_ENTRY=/path/to/extracted/dsh/index.js node --loader ./tools/test-loader.mjs --test test/simulate.test.mjs
-DSH_RUNTIME_ENTRY=/path/to/extracted/dsh/index.js npm test
+DSH_RUNTIME_ENTRY=/path/to/extracted/node_modules/@deepseek-ai/dsh/lib/bin.js node --loader ./tools/test-loader.mjs --test test/simulate.test.mjs
+DSH_RUNTIME_ENTRY=/path/to/extracted/node_modules/@deepseek-ai/dsh/lib/bin.js npm test
 ```
 
 `test/simulate.test.mjs` 覆盖：YAML/JSON 与 profile 条目读取、稳定 JSON、未命中与关闭自动组队、worker/协调者黑名单校验透传、超限成员呈现，以及最重要的生产一致性断言——同一配置和任务下，预演的成员名/角色/完整路由序列与真实 `SwarmRuntime.startConfigured()` 的 board 完全一致；显式非黑名单 worker 与继承 worker 两类黑名单协调者路径也与运行时同样拒绝，且 board/模型校验/激活均为 0。测试还确认正常预演阶段的 `listModels`、`resolveCallConfig` 和 `startActivation` 调用次数均为 0。

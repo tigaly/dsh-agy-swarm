@@ -386,7 +386,8 @@ export const metricsExpression = String.raw`(() => {
         anchor: (() => { const element = scrollAnchor; if (!element) return null; const style = getComputedStyle(element); return { ...rect(element), overflowY: style.overflowY, overscrollBehaviorY: style.overscrollBehaviorY, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight, scrolls: scrollsItself(element) }; })(),
         toolbar: (() => { const element = document.querySelector('.agy-session-toolbar'); if (!element) return null; return { ...rect(element), position: getComputedStyle(element).position, offsetTop: Math.round(element.getBoundingClientRect().top) }; })(),
       },
-      visiblePosts: postElements.filter(element => { const box = element.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight; }).map(element => Number(element.id.split('-').at(-1))),
+      // 0.8.3 起帖子元素改用 data-post-no（不再生成 id），两代都要能读。
+      visiblePosts: postElements.filter(element => { const box = element.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight; }).map(element => Number(element.dataset.postNo ?? element.id.split('-').at(-1))),
       replayControls: [...document.querySelectorAll('.agy-replay-buttons button')].map(button => ({ label: button.getAttribute('aria-label'), disabled: button.disabled })),
       graphModes: [...document.querySelectorAll('.agy-graph-modes button')].map(button => ({ text: button.textContent, pressed: button.getAttribute('aria-pressed'), disabled: button.disabled })),
       graphEdges: document.querySelectorAll('.agy-graph-edge').length,

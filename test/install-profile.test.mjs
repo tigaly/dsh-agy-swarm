@@ -34,17 +34,43 @@ function prepare(root, { name = CURRENT, bundles = [LEGACY], dependencies = { [L
 }
 
 function run(args, { expectFailure = false } = {}) {
-  try {
-    execFileSync(process.execPath, [HELPER, ...args], { encoding: 'utf8', stdio: 'pipe' })
-    if (expectFailure) assert.fail('helper should have failed')
-  } catch (error) {
-    if (!expectFailure) throw error
-    assert.notEqual(error.status, 0)
-  }
+  const install = () => execFileSync(process.execPath, [HELPER, ...args], { encoding: 'utf8', stdio: 'pipe' })
+  if (expectFailure) assert.throws(install, error => Number.isInteger(error.status) && error.status !== 0)
+  else install()
 }
 
 const read = file => JSON.parse(readFileSync(file, 'utf8'))
 const args = (ctx, spec = 'file:new.tgz', pkgId = CURRENT) => [ctx.target, ctx.manifest, ctx.patch, spec, pkgId, LEGACY]
+
+test('migration preserves YAML comments and quoted or reordered keys, and initializes the bundle list', () => sandbox(root => {
+  const patchText = "- name: dsh-agy-swarm # keep this\r\n  id: 'agy-swarm'\r\n  config: {quietMs: 15000}\r\n"
+  const ctx = prepare(root, { patchText })
+  const manifest = read(ctx.manifest)
+  delete manifest.dsh
+  writeFileSync(ctx.manifest, JSON.stringify(manifest))
+  run(args(ctx))
+  assert.deepEqual(read(ctx.manifest).dsh.profile.bundles, [CURRENT])
+  assert.equal(readFileSync(ctx.patch, 'utf8'), patchText.replace(LEGACY, "'" + CURRENT + "'"))
+}))
+
+test('an ambiguous or mismatched override leaves both profile files untouched', () => sandbox(root => {
+  for (const patchText of ['- id: agy-swarm\n- id: agy-swarm\n', '- id: agy-swarm\n  name: unrelated\n']) {
+    const ctx = prepare(root, { patchText })
+    const before = readFileSync(ctx.manifest, 'utf8')
+    run(args(ctx), { expectFailure: true })
+    assert.equal(readFileSync(ctx.manifest, 'utf8'), before)
+    assert.equal(readFileSync(ctx.patch, 'utf8'), patchText)
+  }
+}))
+
+test('block-style override migration retains the comment, following field and line endings', () => sandbox(root => {
+  for (const style of ['|-', '>-']) for (const eol of ['\n', '\r\n']) {
+    const patchText = ['- id: agy-swarm', '  name: ' + style + ' # keep', '    ' + LEGACY, '  config: {quietMs: 42}', ''].join(eol)
+    const ctx = prepare(root, { patchText })
+    run(args(ctx))
+    assert.equal(readFileSync(ctx.patch, 'utf8'), patchText.replace(LEGACY, CURRENT))
+  }
+}))
 
 test('migration rewrites the dependency key, bundle list and override name in one pass', () => sandbox(root => {
   const ctx = prepare(root)

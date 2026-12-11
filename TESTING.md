@@ -2,18 +2,29 @@
 
 在两套各自可对话的 DSH 环境中分别验收 `0.2.2-rc.5` 和 `0.2.3-alpha.4`。下面列的是预期结果。请在实际运行后记录 DSH 版本、Node 版本、模型 ID、相关帖号和观察到的结果。
 
+## 0.8.3-rc.1 的异机放行条件
+
+候选包基于 0.8.2。请分别在支持 RC 和 Alpha 的 Node 上运行；Alpha 的 Node 要求为 `^24.22.3 || >=26.13.1`。新宿主与新 Web 资产应一起装载。建议先复制一份含非默认规则、黑名单、旧任务历史的验收 profile，记录实际 tgz 哈希与版本。
+
+1. **载入和迁移**　比较升级前后的有效配置、原板和其他 bundle 顺序。首次打开设置并调用 config/options。分别验证引号、换序键、重复 override、错误模块名与安装失败恢复。严格发布门禁传入对应宿主包内的入口，核对宿主版本、Node、两版 peer 及 Alpha 的 session-store。
+2. **消息与轮次**　给成员写私信后移除该成员，点击发送时应保留草稿、公开板零新增。重新选择协调者的公开定向或另一名成员的私信，检查真实接纳和可见范围。两个面板分别输入草稿，切页、连续按两次快捷键、延迟回执、超时重试；同一操作仍只有一条，下一份草稿保留。让 A 轮的停止确认框跨到 B，B 不得改变。
+3. **实际模型与调度**　启用会话模式，记录首个模型请求中的协调工具和提示，子成员只应看到其角色可用的工具。在异步目录校验挂起期间关模式、重载服务、降低上限；相应取消或拒绝不得增加板或启动成员。容量被占时等待超过静默窗口，释放槽位后只接纳一次。显式路由分别测父路由被排除、继承路由及改 effort。
+4. **验收链**　启动两名 worker、一名 verifier，让其中一名 worker 运行中改简报。新 `swarm_report` 用参数 `brief` 指向该 worker 已收到的简报帖号，旧成果不能通过新版任务验收。按新简报重交并签收。在返工证据中引用字面量 `[pass]` 和其他成员名字。比较实时板、早期历史帧和导出单，三处都应保留真实返工关系。再移除验收员，合法历史签收仍在；从副本中移走所评报告，导出不能显示最终通过。
+5. **老数据与回退**　开启旧活动板并读旧记录，能核实的历史结论继续显示。旧记录缺少关联时保留原文和缺口，可对最新简报重新报告。新增字段沿用 v1 事件外壳；老读端会忽略新事实，也不执行新验收校验。在隔离副本完成降级与再次升级，正式回退前先停掉活动写入并保留原 profile/Session 备份。
+6. **记录结果**　列出每个通道实际运行的宿主、Node、包哈希、模型、关键板/帖号和跳过项。先在干净源码检出执行 `npm ci --ignore-scripts`、`npm run check`、`npm test`；再用该平台的浏览器开关和真实宿主走上述场景。
+
 ## 加载与入口
 
 可直接使用已有测试 Web profile，也可在测试机上用一个全新的 profile 名称创建隔离的 Web 配置。`--from-default-profile` 会替换同名配置，因此以下示例使用一个此前未用过的名称。[DSH CLI 行为参考](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/apps/cli/reference/README.md)
 
 ```sh
 dsh --profile swarm-acceptance --from-default-profile web --dump-config
-dsh plugin --profile swarm-acceptance add ./tigaly-dsh-whale-pod-0.8.1.tgz
+dsh plugin --profile swarm-acceptance add ./tigaly-dsh-whale-pod-0.8.3-rc.1.tgz
 dsh --profile swarm-acceptance --dump-config
 dsh --profile swarm-acceptance
 ```
 
-确认配置中只有一个鲸群插件条目，且为 `id: agy-swarm` / `name: @tigaly/dsh-whale-pod`；完整 `dump-config` 输出不得含 `name mismatch` / `skipping`。若从旧版升级，还必须比对有效 `quietMs`、`autoAssign`、`rules`、`blockedModels` / `maxWorkersPerRound` 等值与升级前一致，不能只凭 id/name 判定 override 已生效。Web 命令选择器能找到 `/swarm`。在普通新会话中输入 `/swarm help` 应显示帮助，`/swarm status` 应提示当前没有 Whale Pod。发送普通问题，应保持正常对话。配置显示插件只证明 bundle 被组合，仍需验证下面的实际工作流。
+确认配置中只有一个鲸群插件条目，且为 `id: agy-swarm` / `name: @tigaly/dsh-whale-pod`；完整 `dump-config` 输出不得含 `name mismatch` / `skipping`。若从旧版升级，还必须比对有效 `quietMs`、`autoAssign`、`rules`、`blockedModels` / `maxWorkersPerRound` 等值与升级前一致，不能只凭 id/name 判定 override 已生效。Web 命令选择器能找到 `/swarm`。在普通新会话中输入 `/swarm help` 应显示帮助，`/swarm status` 应提示当前没有 Whale Pod。保持「启用鲸群协作」为默认关闭时，发送普通问题应保持正常对话。配置显示插件只证明 bundle 被组合，仍需验证下面的实际工作流。
 
 ## 配置页和会话页
 
@@ -34,6 +45,16 @@ dsh --profile swarm-acceptance
 针对 0.7.13 → 0.8.0 的分发名迁移，另准备一份**非默认** override，例如 `quietMs: 15000`、`autoAssign: false`、自定义规则、模型黑名单和人数上限。迁移后确认 `- id: agy-swarm` 同级的顶层 `name` 已在 YAML 中写成 `name: '@tigaly/dsh-whale-pod'`，且上述有效配置值全部保留。若 `dump-config` 虽显示正确 id/name，却出现 `name mismatch` / `skipping` 或回落为 `quietMs: 30000` 等默认值，本项明确失败。
 
 ## 真实模型闭环
+
+### 普通消息自动组队
+
+1. 在隔离 profile 配一条含唯一关键词 `whale-real-smoke` 的规则，安排两名职责不同的 worker，并使用真实可调用的 Provider/模型。新建根会话，在「模型与推理等级」中开启「启用鲸群协作」。
+2. **不输入 `/swarm`**，直接发送 `whale-real-smoke：分别核对两个独立输入并给出结果`。记录首个协调者模型请求、实际创建的两个 worker 子会话及独立 verifier 的会话 ID、Provider/模型/推理强度和公开简报帖号。只有内存板或静态预览不算真实模型验收。
+3. 确认同一目标只创建一轮，worker 的 `swarm_report` 使用参数 `brief` 引用各自实际收到的简报帖号；verifier 亲自核对产物后用当前报告号提交 `swarm_review`。全部当前报告通过后协调者才能 `swarm_finish`。保留报告、评审和收尾帖号作为证据。
+4. 本轮仍在运行时再发一条普通消息，不得重复开班。另开根会话发送不含任何规则关键词的普通任务：可以先只有 coordinator + monitor，但首个协调者请求必须能看到 `swarm_board` / `swarm_assign` 并实际派工，不能把“空队已开班”写成“自动创建 worker 成功”。
+5. 记录命中的规则名、实际包版本和首个模型请求证据。若自动启动失败，应只有 Host warning，原对话继续；不得把 warning、仅有 goal 帖或只有 roster 当成真实模型闭环通过。
+
+### `/swarm` 手动命令对照
 
 1. 在一个可回滚的测试工作区放入 `left.txt` 和 `right.txt`，两份文件的初值都是 `pending`。在 DSH 中打开这个目录，选定可调用工具的模型。
 2. 输入下列任务。观察同一主会话下的两份公开分工、两条不同的子会话 ID、两名执行者及一名验证者。先后次序可不同，两个执行者应能同时工作。
@@ -87,7 +108,7 @@ npm test
 
 请使用一个全新的目标目录；验证未提交补丁时只同步源码/锁文件，**不要**复制 `node_modules`。本轮锁文件生成于源码工作区：先建立上述 worktree，再把该工作区中含未提交改动的 `package-lock.json` 与 R7 变更文件同步到 `N:/pi-tmp/r7-worktree`，最后在目标 worktree 执行安装和测试。`git archive HEAD` 只包含已提交内容，不会带上尚未提交的锁文件；直接照 archive 命令导出旧 HEAD 会再次触发缺锁文件错误。
 
-目前 `test/whale-ui.test.mjs` 有两条检查调用 `git grep` / `git ls-files`，因此纯 `git archive` 且不含 `.git` 的导出目录不适合作为全量验收环境；这两条当前会明确失败，而不是自动 skip。若只验收导出源码，需要人工排除这两条 Git 元数据扫描并记录 2 条未覆盖；完整发布验收仍必须使用 `git clone` / `git worktree`。
+源码命名检查在 Git 检出中读取跟踪文件，在完整源码 ZIP 内直接检查源文件。发布记录仍应注明对应提交、候选包哈希和真实宿主结果。
 
 `tools/test-loader.mjs` 按以下顺序解析 `@deepseek-ai/*`：
 
@@ -105,8 +126,8 @@ npm test
 # 只校验锁文件；未提供 runtime 的通道明确 SKIP，矩阵显示 INCOMPLETE
 npm run release:check
 
-# RC 包通道：使用 npm ci 锁定的 0.2.2-rc.5，先核对真实包版本再跑 npm test
-npm run release:check -- --channel rc --runtime ./index.js
+# RC 包通道：--runtime 必须是解包后的 DSH 宿主入口（插件源码入口会被拒绝），不是 ./index.js
+npm run release:check -- --channel rc --runtime /path/to/rc/dsh/index.js
 
 # 真宿主通道：分别传入对应版本解包后的入口；加 --browser 同时跑真实 Edge
 npm run release:check -- --channel rc --runtime /path/to/rc/dsh/index.js --browser
@@ -117,7 +138,7 @@ npm run release:check -- --channel alpha --runtime /path/to/alpha/dsh/index.js -
 
 ### 会话面板与关系图的真实浏览器回归
 
-`test/visual/preview-harness.test.mjs` 含 4 项静态契约检查和 14 项真实 Edge（headless + CDP）场景。真实浏览器部分直接对渲染后的会话面板发滚轮事件、测量页签位置、全屏容器尺寸和圆形节点/圆内头像比例，不使用 mock 浏览器。React UMD 从仓库 `node_modules`、DSH profile 或 `N:\pi-tmp\swarm-preview-deps` 自动探测。
+`test/visual/preview-harness.test.mjs` 含 4 项静态契约检查和 14 项真实 Edge（headless + CDP）场景；`test/whale-ui.test.mjs` 另有 1 项右栏真实 Edge 场景。因此当前完整 `npm test` 在未设置环境变量时应跳过 15 项真实 Edge，而不是把旧的 14 项计数当固定契约。真实浏览器部分直接对渲染后的会话面板发滚轮事件、测量页签位置、全屏容器尺寸和圆形节点/圆内头像比例，不使用 mock 浏览器。React UMD 从仓库 `node_modules`、DSH profile 或 `N:\pi-tmp\swarm-preview-deps` 自动探测。
 
 ```sh
 SWARM_PREVIEW_BROWSER_TEST=1 node --test test/visual/preview-harness.test.mjs
@@ -173,9 +194,9 @@ node tools/preview/preview.mjs --page messages --scroll top --width 800 --out .a
 
 `--scroll top` 的截图用于确认「滚到最上面后页签仍在视口顶部」，`--scroll bottom` 用于确认底部同样常驻。全屏前后各一张需要交互，用 `capturePreview` 的 `probe`（`evaluate` / `wheel` / `input`）在脚本里点击 `[aria-label="全屏"]` 之后截图。
 
-需要重新生成投递包时，在源码目录运行 `npm pack --ignore-scripts`。0.6.3 的 `package.json files[]` 包含宿主代码、Web 入口、头像资产、`README.md` 和 `TESTING.md`；不包含 `docs/`、`test/` 或 `tools/`。因此不要在发布包内的说明中引用只能在包外运行的测试命令，源码回归请先 clone 仓库。
+重新生成候选 tgz 时，在完整源码目录运行 `npm run check` 和 `npm pack --ignore-scripts`。包内提供 Host、Web、头像、界面截图、功能 TODO、变更记录和使用说明。测试、迁移助手和验收导出 CLI 从交付 ZIP 的源码目录运行。
 
 ## 已知测试边界
 
-- `src/auto.js` 的「已有 active board 就跳过」守卫没有独立断言；同一不变量由 `src/runtime.js` 的 `open()` 兜底（会直接 throw），删掉这层守卫只会多跑一次 `validateRoute`，不影响正确性。补断言时建议断言「board active 时不产生任何 start 尝试」。
+- 自动开班守卫已有内存回归：`test/mode.test.js` 覆盖启用后从直接用户文本开班、活跃 board 不重复、同根会话在途 start 合并、无规则回退不注入伪用户消息、纯附件/超长按边界处理；`test/runtime.test.js` 另覆盖完成轮替换与进行轮拒绝。这些证明受控 Host 接口下的逻辑，不替代首个真实模型请求中的工具可见性、真实路由和子会话激活验收。
 - 关系图节点的几何断言用与实现同源的判定：圆形只有「圆心距 + 头像半径 ≤ 节点半径 − 3px」一条（`test/client.test.mjs` 的 `inside()`）。历史：六边形时代要按六条边的法线判定，4 轴 + 4×45° 采样会漏掉斜边（漏过 2.48px）；现在不要退回采样断言。验证方法：把 `inside()` 改回采样，`node --test test/client.test.mjs` 应出现 1 fail。

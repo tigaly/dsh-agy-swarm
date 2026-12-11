@@ -68,6 +68,7 @@ export class SwarmAutoStart {
     this.mode = mode
     this.config = config
     this.starts = new Map()
+    this.failed = new WeakMap()
   }
 
   /**
@@ -80,11 +81,12 @@ export class SwarmAutoStart {
     if (!agent || this.rt.closed) return
     if (this.rt.ctx.agents.get(agent.id) !== agent) return
     if (agent.session?.header?.origin === 'subagent') return
-    if (!this.mode.enabled(agent.session)) return
+    const objective = objectiveOf(data)
+    if (!objective) return
+    this.failed.delete(agent)
+    if (!this.mode.enabled(agent.session) || objective.startsWith(MANUAL_PREFIX)) return
     // 停摆的上一轮不再拦截：否则模式开着也永远不会建队。
     if (boardIsLive(this.rt.board(agent), Date.now(), this.rt.quietMs, this.rt.busy(agent))) return
-    const objective = objectiveOf(data)
-    if (!objective || objective.startsWith(MANUAL_PREFIX)) return
     if (objective.length > LIMITS.objective) {
       this.rt.ctx.logger.warn('agy-swarm auto start: the message exceeds the ' + LIMITS.objective + '-character objective limit')
       return
@@ -94,21 +96,45 @@ export class SwarmAutoStart {
     } catch {
       return
     }
-    const key = agent.id
-    if (this.starts.has(key)) return this.starts.get(key)
-    const promise = this.run(agent, objective).finally(() => this.starts.delete(key))
-    this.starts.set(key, promise)
-    return promise
-  }
-
-  async run(agent, objective) {
-    try {
-      // 'prompt'：自动轮次绝不往会话里插 user 消息（回归过两次的真机缺陷）。
-      await this.rt.startConfigured(agent, objective, [], this.config(), new AbortController().signal, 'prompt')
-    } catch (error) {
-      if (!this.rt.closed) {
+    const existing = this.starts.get(agent)
+    if (existing) return existing.observed
+    const controller = new AbortController()
+    const previousId = this.rt.board(agent)?.id
+    // Register before returning from session/event. Writes must wait until the append is over.
+    const promise = Promise.resolve().then(() => {
+      controller.signal.throwIfAborted()
+      return this.rt.startConfigured(agent, objective, [], this.config(), controller.signal, 'prompt', () => this.mode.enabled(agent.session))
+    })
+    const observed = promise.catch(error => {
+      if (!controller.signal.aborted && !this.rt.closed) {
+        this.failed.set(agent, { boardId: previousId, error })
         this.rt.ctx.logger.warn('agy-swarm auto start: ' + String(error?.message ?? error).slice(0, 400))
       }
+    }).finally(() => {
+      if (this.starts.get(agent)?.controller === controller) this.starts.delete(agent)
+    })
+    this.starts.set(agent, { controller, promise, observed, previousId })
+    return observed
+  }
+
+  waitForStart(agent) {
+    const active = this.starts.get(agent)
+    if (active) return active.promise
+    const failed = this.failed.get(agent)
+    if (failed && this.rt.board(agent)?.id === failed.boardId) return Promise.reject(failed.error)
+  }
+
+  cancel(agent) {
+    const slot = this.starts.get(agent)
+    if (slot) {
+      this.starts.delete(agent)
+      slot.controller.abort()
+      this.failed.set(agent, { boardId: slot.previousId, error: slot.controller.signal.reason })
     }
   }
+
+  dispose() {
+    for (const agent of this.starts.keys()) this.cancel(agent)
+  }
+
 }

@@ -5,6 +5,7 @@ import { assertRouteAllowed } from './config.js'
 const string = (description, required = false) => ({ type: 'string', description, ...(required && { required }) })
 const route = { type: 'object', additionalProperties: false, properties: {
   provider: string('DSH provider id.', true), model: string('Exact model id.', true),
+  reasoningEffort: string('Optional effort supported by the selected model.'),
 } }
 const output = { schema: { type: 'string' }, render: (_, text) => [{ type: 'text', text }] }
 const lead = ['coordinator'], allRoles = ['coordinator', 'worker', 'verifier']
@@ -12,17 +13,32 @@ const lead = ['coordinator'], allRoles = ['coordinator', 'worker', 'verifier']
 const coordinatorPolicy = `You coordinate this Whale Pod in the current conversation. Use swarm_assign to name independent workers and publish one self-contained brief per worker. Each brief defines ownership, exclusions, deliverables and acceptance checks. Partition overlapping edits or sequence dependent work with board mentions. Use a shared directory by default. When isolation is requested, use an existing checkout as cwd, or have the worker use the host's enabled worktree tools and publish its branch and integration evidence. Ask for changes to land before verification and retirement.
 The runtime assigns independent verifiers. Route questions through swarm_post; use the revise action of swarm_manage when acceptance criteria change. End your turn between reports so the user can steer. When idle, do not poll. Use swarm_finish only after every retained worker has a current pass. Tell the user what was verified, what was retired and what remains uncertain. The user can inspect /swarm board.`
 
-export function registerSwarmTools(ctx, rt) {
+export function registerSwarmTools(ctx, rt, { mode, auto } = {}) {
+  // DSH assembles the first tool set and system prompt before recording user/message.
+  const firstStep = new Set(['swarm_board', 'swarm_assign'])
+  const definitions = new Map()
+  const available = (agent, name, roles) => {
+    if (!agent?.session || rt.closed || ctx.agents.get(agent.id) !== agent) return false
+    const found = rt.locate(agent)
+    if (found?.board.phase === 'active') return found.member.state !== 'killed' && roles.includes(found.member.role)
+    return firstStep.has(name) && agent.session.header.origin !== 'subagent' && mode?.enabled(agent.session) === true
+  }
   function register(name, description, roles, parameters, execute) {
-    ctx.tools.register(defineTool({ name, description, parameters, output,
-      execute(args, exec) {
+    const tool = defineTool({ name, description, parameters, output,
+      async execute(args, exec) {
+        exec.signal.throwIfAborted()
+        const pending = auto?.waitForStart(exec.agent)
+        if (pending) {
+          const opened = await pending
+          if (!opened?.board || !rt.current(exec.agent, opened.board.id)) throw new Error('The requested Whale Pod round changed. Read the board again.')
+        }
         exec.signal.throwIfAborted()
         return execute(args, rt.require(exec.agent, roles), exec.signal)
       },
-    }), { when: ({ agent }) => {
-      const f = rt.locate(agent)
-      return !!f && f.board.phase === 'active' && f.member.state !== 'killed' && roles.includes(f.member.role)
-    } })
+    })
+    const visible = agent => available(agent, name, roles)
+    definitions.set(name, { tool, visible })
+    if (typeof ctx.tools.include !== 'function') ctx.tools.register(tool, { when: ({ agent }) => visible(agent) })
   }
 
   register('swarm_assign', 'Publish a batch of named, disjoint assignments and start their workers in parallel. An independent verifier is assigned per group of up to four workers.',
@@ -42,13 +58,14 @@ export function registerSwarmTools(ctx, rt) {
         throw new Error('Enable DSH’s worktree bundle or assign an existing isolated checkout with cwd.')
       }
       const routes = [args.verifier_route, ...args.workers.map(w => w.route)].filter(Boolean)
-      const unique = new Map(routes.map(r => [JSON.stringify([r.provider, r.model]), r]))
+      const unique = new Map(routes.map(r => [JSON.stringify([r.provider, r.model, r.reasoningEffort]), r]))
       await Promise.all([...unique.values()].map(r => rt.validateRoute(root, r, signal)))
       signal.throwIfAborted()
       const current = rt.current(root, board.id)
       if (!current) throw new Error('The Whale Pod changed while preparing the assignments.')
       const selection = root.model.current()
-      const defaultRoute = selection && { provider: selection.provider, model: selection.model }
+      const defaultRoute = selection && { provider: selection.provider, model: selection.model,
+        ...(selection.reasoningEffort && { reasoningEffort: selection.reasoningEffort }) }
       const delta = plan(current, args, defaultRoute)
       // plan() stays pure; reject the complete batch before the first board write or activation.
       rt.validateAssignments(current, delta)
@@ -70,11 +87,12 @@ export function registerSwarmTools(ctx, rt) {
       return 'Posted #' + n
     })
 
-  register('swarm_report', 'Submit or resubmit your deliverable to your assigned verifier. Include paths, checks and observed output.',
-    ['worker'], { evidence: string('Result and reproducible verification evidence.', true) },
+  register('swarm_report', 'Submit work completed for the exact numbered assignment you received. After a revision, complete the replacement brief before reporting.',
+    ['worker'], { brief: { type: 'integer', description: 'Required for new assignments and every revision. Use the post number of the assignment you completed.' },
+      evidence: string('Result and reproducible verification evidence.', true) },
     async (args, { root, board, member }) => {
       const n = board.posts.length + 1
-      await rt.publish(root, board.id, report(board, member, args.evidence))
+      await rt.publish(root, board.id, report(board, member, args.evidence, args.brief))
       return `Report #${n} submitted to @${member.reviewer}. End this turn to wait for feedback.`
     })
 
@@ -103,10 +121,24 @@ export function registerSwarmTools(ctx, rt) {
       return 'Whale Pod complete. Deliver the verified summary to the user.'
     })
 
+  // Alpha routes lookups through an included registry. Unscoped catalog reads see all
+  // names, scoped reads see only this live agent's tools, including on the first turn.
+  if (typeof ctx.tools.include === 'function') ctx.tools.include({
+    get(name, agent) {
+      const item = definitions.get(name)
+      return item && (agent === undefined || item.visible(agent)) ? item.tool : undefined
+    },
+    getAll(agent) {
+      return [...definitions.values()].filter(item => agent === undefined || item.visible(agent)).map(item => item.tool)
+    },
+  })
   ctx.systemPrompt.section({ name: 'agy-swarm:role', order: ctx.systemPrompt.getSectionOrder('TEAM_POLICY'),
     text: ({ agent }) => {
       const f = rt.locate(agent)
-      if (!f || f.board.phase !== 'active' || f.member.state === 'killed') return ''
+      if (!f || f.board.phase !== 'active') return available(agent, 'swarm_board', lead)
+        ? 'Whale Pod mode is enabled. On a direct user task, read swarm_board first. A matching rule may already have staffed the round. If there are no workers, use swarm_assign. Do not repeat the user message.'
+        : ''
+      if (f.member.state === 'killed') return ''
       if (f.member.role === 'coordinator') {
         // 自动建队那一轮的说明随系统提示下发：不再用 followup 插一条 user 消息。
         const note = rt.roundNote(f.root)

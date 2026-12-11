@@ -162,11 +162,11 @@ window.__ModuleLoader__ = {
       let to = members.filter((memberName) => tokens.includes(memberName.toLowerCase()));
       if (tokens.includes('lead') && !to.includes('coordinator')) to.push('coordinator');
       if (name === 'tell') to = [String(payload.name ?? '')];
-      if (name === 'tell' && payload.name !== 'coordinator') result = { ok: true };
+      if (name === 'tell' && payload.name !== 'coordinator') result = { ok: true, private: true, boardId: data.board.id, memberId: payload.memberId };
       else {
         const last = data.board.posts.at(-1);
         data.board = { ...data.board, posts: data.board.posts.concat({ no: last.no + 1, from: 'user', to, kind: 'post', text: body, at: new Date().toISOString() }) };
-        result = { board: copy(data.board) };
+        result = { ok: true, boardId: data.board.id, post: last.no + 1, addressed: to };
       }
     }
     else if (name === 'comment' || name === 'startBoard' || name === 'assign') result = copy(data.board);
@@ -386,7 +386,8 @@ export const metricsExpression = String.raw`(() => {
         anchor: (() => { const element = scrollAnchor; if (!element) return null; const style = getComputedStyle(element); return { ...rect(element), overflowY: style.overflowY, overscrollBehaviorY: style.overscrollBehaviorY, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight, scrolls: scrollsItself(element) }; })(),
         toolbar: (() => { const element = document.querySelector('.agy-session-toolbar'); if (!element) return null; return { ...rect(element), position: getComputedStyle(element).position, offsetTop: Math.round(element.getBoundingClientRect().top) }; })(),
       },
-      visiblePosts: postElements.filter(element => { const box = element.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight; }).map(element => Number(element.id.split('-').at(-1))),
+      // 0.8.3 起帖子元素改用 data-post-no（不再生成 id），两代都要能读。
+      visiblePosts: postElements.filter(element => { const box = element.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight; }).map(element => Number(element.dataset.postNo ?? element.id.split('-').at(-1))),
       replayControls: [...document.querySelectorAll('.agy-replay-buttons button')].map(button => ({ label: button.getAttribute('aria-label'), disabled: button.disabled })),
       graphModes: [...document.querySelectorAll('.agy-graph-modes button')].map(button => ({ text: button.textContent, pressed: button.getAttribute('aria-pressed'), disabled: button.disabled })),
       graphEdges: document.querySelectorAll('.agy-graph-edge').length,

@@ -4,7 +4,7 @@ import z from '@deepseek-ai/schemastery'
 import { WORKTREE, boardText, byName, message, nonblank, note, projection, revise } from './src/board.js'
 import { SwarmAutoStart } from './src/auto.js'
 import { DEFAULT_MAX_WORKERS_PER_ROUND, DEFAULT_QUIET_MS, LIMITS, normalizeConfig } from './src/config.js'
-import { SwarmMode, modeProjection } from './src/mode.js'
+import { MODE_EVENT, SwarmMode, modeProjection } from './src/mode.js'
 import { SwarmRemote } from './src/remote.js'
 import { SwarmRuntime } from './src/runtime.js'
 import { createSwarmService } from './src/service.js'
@@ -15,6 +15,7 @@ export const inject = ['agents', 'commands', 'llm', 'sessions', 'sessionProjecti
 
 const workerConfig = z.object({
   name: z.string().max(32),
+  displayName: z.string().max(LIMITS.displayName),
   brief: z.string().max(LIMITS.brief),
   provider: z.string().max(LIMITS.provider),
   model: z.string().max(LIMITS.model),
@@ -58,10 +59,7 @@ function selectPage(board, tail) {
   const match = /^(?:(\d+)\s*)?(?:@([a-z][a-z0-9-]*))?$/.exec(tail)
   if (!match) throw new Error('用法 /swarm board [编号] [@成员]')
   if (match[2]) byName(board, match[2])
-  // Without a cursor, show the most recent page for the selected reader.
-  const filtered = board.posts.filter(p => !match[2] || p.from === match[2] || p.to.includes(match[2]))
-  const after = match[1] ? Number(match[1]) : Math.max(0, (filtered.at(-40)?.no ?? 1) - 1)
-  return boardText(board, { after, member: match[2] })
+  return boardText(board, { after: Number(match[1] ?? 0), latest: match[1] === undefined, member: match[2] })
 }
 
 export async function command(rt, getConfig, { agent, rawInput, attachments, signal }) {
@@ -84,8 +82,10 @@ export async function command(rt, getConfig, { agent, rawInput, attachments, sig
       throw new Error('请先使用 /swarm <任务>。')
     }
     const { root, board } = found
-    if (verb === 'board') return success((tail ? '' : 'Whale Pod [' + board.id + ']\n') + selectPage(board, tail))
-    if (!input || (verb === 'status' && !tail)) return success(boardText(board, { after: board.posts.length }))
+    if (verb === 'board' || !input || (verb === 'status' && !tail)) {
+      const snapshot = verb === 'board' ? selectPage(board, tail) : boardText(board, { after: board.posts.length })
+      return success(`Whale Pod [${board.id}]\n${snapshot}`)
+    }
     if (verb === 'status') throw new Error('用法 /swarm status')
     if (root !== agent) throw new Error('请在协调者会话中操作。')
     if (board.phase !== 'active') throw new Error('本轮已结束。可以通过 /swarm <任务> 开始新一轮。')
@@ -146,8 +146,8 @@ export async function apply(ctx, config) {
     rt.quietMs = currentConfig.quietMs
   }, mode)
   ctx.plugin(createSwarmService(Service, remote))
-  ctx.effect(() => () => rt.dispose(), 'agy-swarm:runtime')
-  registerSwarmTools(ctx, rt)
+  ctx.effect(() => () => { auto.dispose(); return rt.dispose() }, 'agy-swarm:runtime')
+  registerSwarmTools(ctx, rt, { mode, auto })
   ctx.commands.register({ name: 'swarm', definitionId: 'dsh-agy-swarm',
     description: '并行分工、共享消息板和独立验证',
     input: { hint: '<任务> | board | status | post | tell | revise | model | remove | stop', attachments: true },
@@ -157,12 +157,17 @@ export async function apply(ctx, config) {
   ctx.on('subagent/start', info => rt.later(() => rt.onStart(info)), global)
   ctx.on('subagent/end', info => rt.later(() => rt.onEnd(info)), global)
   ctx.on('agent/created', async ({ agent }) => { await Promise.resolve(); rt.restore(agent) }, global)
-  ctx.on('agent/disposed', ({ agent }) => { rt.detach(agent) }, global)
+  ctx.on('agent/disposed', ({ agent }) => { auto.cancel(agent); rt.detach(agent) }, global)
   ctx.on('agent/status', ({ agent, status }) => rt.later(() => rt.agentStatus(agent, status)), global)
   ctx.on('session/event', (session, event) => {
     if (event.type === 'user/message') {
       const agent = ctx.agents.get(session.id)
-      if (agent?.session === session) rt.later(() => auto.maybeStart(agent, event.data))
+      if (agent?.session === session) auto.maybeStart(agent, event.data)
+      return
+    }
+    if (event.type === MODE_EVENT && event.data?.enabled === false) {
+      const agent = ctx.agents.get(session.id)
+      if (agent?.session === session) auto.cancel(agent)
       return
     }
     if (event.type === 'model/selection') {
@@ -171,8 +176,10 @@ export async function apply(ctx, config) {
         const f = agent?.session === session ? rt.locate(agent) : undefined
         if (f?.board.phase !== 'active' || f.member.state === 'killed' || f.member.pendingRoute) return
         const route = agent.model.current()
-        if (route && (route.provider !== f.member.route?.provider || route.model !== f.member.route?.model)) {
-          rt.change(f.root, f.board.id, { update: [{ id: agent.id, route: { provider: route.provider, model: route.model } }] })
+        if (route && (route.provider !== f.member.route?.provider || route.model !== f.member.route?.model
+          || route.reasoningEffort !== f.member.route?.reasoningEffort)) {
+          rt.change(f.root, f.board.id, { update: [{ id: agent.id, route: { provider: route.provider, model: route.model,
+            ...(route.reasoningEffort && { reasoningEffort: route.reasoningEffort }) } }] })
         }
       })
       return

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { avatarSeedOf, avatarSvg } from '../lib/avatar.js';
 import { createPreviewData } from '../tools/preview/fixtures.mjs';
@@ -8,6 +8,26 @@ import { buildPreviewHtml, instrumentClient } from '../tools/preview/html.mjs';
 import { capturePreview, findEdge, findReactUmd } from '../tools/preview/edge.mjs';
 
 const clientUrl = new URL('../lib/client.js', import.meta.url);
+
+// These checks apply to both a checkout and the same sources delivered as a ZIP.
+async function sourceFiles() {
+  const root = new URL('../', import.meta.url)
+  const tracked = spawnSync('git', ['ls-files', '-z', '--', '.'], { cwd: root, encoding: 'utf8' })
+  if (tracked.status === 0 && tracked.stdout.split('\0').includes('lib/client.js')) return tracked.stdout.split('\0').filter(Boolean)
+  const excluded = new Set(['.git', 'node_modules', 'dist', '.artifacts'])
+  async function walk(prefix) {
+    const files = []
+    for (const entry of await readdir(new URL(prefix || '.', root), { withFileTypes: true })) {
+      if (excluded.has(entry.name)) continue
+      const relative = prefix + entry.name
+      if (entry.isDirectory()) files.push(...await walk(relative + '/'))
+      else if (entry.isFile() && !/\.(tgz|log)$/.test(entry.name)) files.push(relative)
+    }
+    return files
+  }
+  return walk('')
+}
+
 
 test('鲸群四页签 IA、计数徽标与设置父级顺序保持稳定', async () => {
   const source = await readFile(clientUrl, 'utf8');
@@ -94,8 +114,10 @@ test('会话页改成宿主滚动 + 吸顶页签，面板自己不再是滚动�
 
 test('所有跟踪文件无旧中文产品名残留，命令和工具标识未被文案替换破坏', async () => {
   const legacyName = ['蜂', '群'].join('');
-  const result = spawnSync('git', ['grep', '-n', legacyName, '--', '.'], { encoding: 'utf8' });
-  assert.equal(result.status, 1, result.stdout || result.stderr);
+  for (const file of await sourceFiles()) {
+    const data = await readFile(new URL('../' + file, import.meta.url))
+    assert.ok(!data.includes(Buffer.from(legacyName)), file)
+  }
   const [index, tools, remote, board] = await Promise.all([
     readFile(new URL('../index.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/tools.js', import.meta.url), 'utf8'),
@@ -256,11 +278,8 @@ test('用户可见文案不再出现六边形/蜂巢/hexagon（历史注释与 0
   const english = ['hexa', 'gon'].join('');
   const termLabel = [['六', '边形'].join(''), ['蜂', '巢'].join(''), english].join(' / ');
   const terms = new RegExp([['六', '边形'].join(''), ['蜂', '巢'].join(''), english].join('|'), 'i');
-  const files = spawnSync('git', ['ls-files'], { encoding: 'utf8' }).stdout
-    .split('\n')
-    .map(line => line.trim())
-    .filter(file => /\.(m?js|md)$/.test(file));
-  assert.ok(files.includes('lib/client.js'), 'git ls-files must run inside the repository');
+  const files = (await sourceFiles()).filter(file => /\.(m?js|md)$/.test(file))
+  assert.ok(files.includes('lib/client.js'), 'the source inventory includes the shipped client')
 
   const stripBlockComments = text => text.replace(/\/\*[\s\S]*?\*\//g, '');
   const isCode = file => /\.m?js$/.test(file);
@@ -314,12 +333,13 @@ test('消息头像下方的身份标签对所有真实成员都有回退（含�
   assert.match(source, /'role\.monitor': `监控者`/);
 });
 
-test('验收通过帖按正文 @别名 归属，概览与关系图共用同一判定', async () => {
+test('概览与关系图使用与服务端、导出器相同的验收事实读取器', async () => {
   const source = await readFile(clientUrl, 'utf8');
-  assert.match(source, /function reviewTargets\(text, name\)/);
-  assert.match(source, /post\.kind === 'review' && reviewTargets\(post\.text, name\)/);
+  const facts = await readFile(new URL('../src/facts.js', clientUrl), 'utf8');
+  const embedded = source.split('// __AGY_FACTS_START__')[1].split('// __AGY_FACTS_END__')[0];
+  assert.equal(embedded.trim().replace(/\r\n/g, '\n'), facts.split('export {')[0].trim().replace(/\r\n/g, '\n'));
   // 概览的工作线也走 posts 口径，避免与关系图两套算法
-  assert.match(source, /const line = worklineFor\(member, posts\)/);
-  assert.match(source, /const worklines = liveWorkers\.map\(item => worklineFor\(item, board\?\.posts\)\)/);
+  assert.match(source, /const line = worklineFor\(member, posts, members\)/);
+  assert.match(source, /const worklines = liveWorkers\.map\(item => worklineFor\(item, board\.posts, board\.members\)\)/);
   assert.match(source, /const passedCount = worklines\.filter\(item => item\.passed\)\.length/);
 });

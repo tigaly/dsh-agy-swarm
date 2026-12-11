@@ -17,12 +17,12 @@ const endMarker = '// __AGY_PURE_END__'
 const start = source.indexOf(startMarker)
 const end = source.indexOf(endMarker)
 assert.ok(start >= 0 && end > start, 'pure-function extraction markers must exist')
-const context = vm.createContext({ PACKAGE: '@tigaly/dsh-whale-pod', SERVICE: 'dsh-whale-pod', URL })
+const context = vm.createContext({ PACKAGE: '@tigaly/dsh-whale-pod', SERVICE: 'dsh-whale-pod', URL, crypto: globalThis.crypto })
 vm.runInContext(`${source.slice(start + startMarker.length, end)}\nglobalThis.pureApi = {
-  unwrapRemoteResult, descriptorsFor, argsCodec, createWorker, createRule, isPlainObject, stableJson,
+  unwrapRemoteResult, descriptorsFor, argsCodec, isRoundWrite, createComposerDraftBook, briefVersion, createWorker, createRule, isPlainObject, stableJson,
   normalizeConfig, cleanConfig, validateConfig, parseKeywords, utf8Length, moveItem,
   prepareOptions, buildRule, addTeamRule, findMatchingTeam, teamSelectionKey, commonWorkerRoute, updateRuleTaskTypes, withWorkerRole, uniqueAlias, withConfigurationMetadata,
-  commandBoardId, commandMatchesBoard, boardStats, filterPosts, buildGraph,
+  commandBoardId, boardStats, filterPosts, buildGraph,
   browserStorage, normalizeWhaleTab, whaleTabStorageKey, readWhaleTab, writeWhaleTab,
   WHALE_SIDE_TAB,
   writeConversationViewPreference,
@@ -137,6 +137,9 @@ test('model blacklist and round limits survive client cleaning and Host normaliz
   assert.deepEqual(Array.from(clean.blockedModels), ['other/moma/kimi-k3.1-pro', 'moma/moma/kimi-k3.1-pro'])
   assert.equal(clean.maxWorkersPerRound, 12)
   assert.equal(pure.validateConfig(clean).length, 0, 'model ids may contain additional slashes')
+  assert.equal(pure.validateConfig({ ...config, blockedModels: [''] }).length, 0)
+  assert.equal(pure.validateConfig({ ...config, blockedModels: [...Array(64).fill('p/m'), ' '] }).length, 0)
+  assert.equal(pure.validateConfig({ ...config, blockedModels: ['', 'broken'] }).find(issue => issue.code === 'blockedModel')?.value, 2)
   const host = hostNormalizeConfig(JSON.parse(JSON.stringify(clean)))
   assert.deepEqual(host.blockedModels, clean.blockedModels)
   assert.equal(host.maxWorkersPerRound, 12)
@@ -351,14 +354,12 @@ test('rule reorder and command board id helpers are immutable and scoped', () =>
   const copy = pure.moveItem(original, -1, 2)
   assert.notEqual(copy, original)
   assert.deepEqual(Array.from(copy), original)
-  assert.equal(pure.commandBoardId('/swarm board 12345678-abcd @frontend\nreport'), '12345678-abcd')
+  assert.equal(pure.commandBoardId('/swarm board 12345678-abcd @frontend\nreport'), null)
   assert.equal(pure.commandBoardId('  /swarm board nope'), null)
   assert.equal(pure.commandBoardId('/swarm implement this'), null)
-  const board = { id: '12345678-abcd', title: 'Improve UI' }
-  assert.equal(pure.commandMatchesBoard('Swarm [12345678-abcd]\nold output', board), true)
-  assert.equal(pure.commandMatchesBoard('Improve UI [active] · 2 posts\n@coordinator', board), true)
-  assert.equal(pure.commandMatchesBoard('/swarm board 12345678-abcd @frontend', board), true)
-  assert.equal(pure.commandMatchesBoard('Another objective [active] · 2 posts', board), false)
+  assert.equal(pure.commandBoardId('Swarm [12345678-abcd]\nold output'), '12345678-abcd')
+  assert.equal(pure.commandBoardId('Whale Pod [12345678-abcd]\r\nfiltered output'), '12345678-abcd')
+  assert.equal(pure.commandBoardId('Improve UI [active] · 2 posts\n@coordinator'), null)
 })
 
 test('board statistics and timeline filtering use live board data', () => {
@@ -512,6 +513,7 @@ test('module registers settings, session conversation tab and legacy slots witho
   assert.equal(only('conversation.chat.commandview').key, 'swarm')
   assert.equal(only('conversation.session.header.actions.subagent.footer').id, 'agy-swarm-live')
   assert.equal(only('conversation.session.panel.section').id, 'agy-swarm-panel')
+  assert.equal(only('conversation.session.panel.section').label(), 'tab', 'Alpha lists only sections with a title')
   // 不再注册 conversation.session.header.actions：该插槽的 owner props 是 {}，拿不到父级 inject 的
   // selectView，任何依赖它的「主区切换」都是死代码。
   assert.equal(bySlot.has('conversation.session.header.actions'), false)
@@ -719,6 +721,16 @@ test('session-row entries work with the real Host owner props and never rely on 
   assert.equal(harness.registrations.some(item => item.name === 'conversation.session.header.actions'), false)
 })
 
+test('a later successful sidebar choice cancels an earlier scheduled retry', async () => {
+  const h = createSidebarHarness({ onScreen: 'S', openTabFailures: 1, realTimers: true })
+  const row = tab => h.entry('sidebar.workspaces.session.row.action', 'agy-swarm-' + tab)
+  h.click(row('overview'), { sessionId: 'S' })
+  h.click(row('messages'), { sessionId: 'S' })
+  await new Promise(resolve => setTimeout(resolve, 90))
+  assert.deepEqual(h.events.filter(e => e.type === 'agy-swarm:tab').map(e => e.detail.tab), ['messages'])
+  assert.equal(h.attempts.length, 2)
+})
+
 test('a cold session waits for the right-sidebar store to be adopted before opening the tab', async () => {
   // mounted 已经是别的会话，且目标会话的 store 60ms 后才被右栏席位 adopt：
   // 这正是宿主 service.ts:390-393 + 854-863 抛 no session surface is mounted 的真实窗口。
@@ -906,7 +918,7 @@ test('zh/en dictionaries have parity and cover literal and dynamic UI keys', () 
   }
 })
 
-test('session and board scopes remount and clear sensitive unsent drafts', async () => {
+function createSessionHarness(remote = async () => { throw new Error('unused') }, eventTarget = null, timers = { setTimeout, clearTimeout }) {
   const componentStart = source.indexOf('function createComponents(')
   const componentEnd = source.indexOf('\nfunction apply(', componentStart)
   assert.ok(componentStart >= 0 && componentEnd > componentStart)
@@ -939,11 +951,13 @@ test('session and board scopes remount and clear sensitive unsent drafts', async
   }
   const events = []
   const factory = vm.runInNewContext(`(function(){${snippet}\nreturn createComponents})()`, { console, ...pure,
-    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail } },
-    dispatchEvent: event => events.push(event) })
-  const components = factory(React, key => key, async () => { throw new Error('unused') })
+    crypto: globalThis.crypto, ...timers, CustomEvent,
+    ...(eventTarget && { addEventListener: eventTarget.addEventListener.bind(eventTarget),
+      removeEventListener: eventTarget.removeEventListener.bind(eventTarget) }),
+    dispatchEvent: event => { events.push(event); return eventTarget?.dispatchEvent(event) } })
+  const components = factory(React, key => key, remote)
   const render = (component, props, reset = false) => {
-    if (reset) hooks = []
+    if (reset) { for (const hook of hooks) hook?.cleanup?.(); hooks = [] }
     cursor = 0; pendingEffects = []
     const tree = component(props)
     for (const effect of pendingEffects) {
@@ -960,7 +974,223 @@ test('session and board scopes remount and clear sensitive unsent drafts', async
     return found
   }
   const textarea = tree => findAll(tree, node => node.type === 'textarea')[0]
+  return { render, textarea, findAll, components, events }
+}
 
+test('removing a private recipient disables sending and keeps the draft away from public destinations', async () => {
+  const { render, components, textarea, findAll } = createSessionHarness()
+  const board = { id: 'round', members: [
+    { id: 'lead-id', name: 'coordinator', role: 'coordinator', started: true },
+    { id: 'ada-id', name: 'ada', role: 'worker', started: true },
+    { id: 'bob-id', name: 'bob', role: 'worker', started: true },
+  ] }
+  let target = 'ada-id', mode = 'tell'
+  const calls = [], draftBook = pure.createComposerDraftBook()
+  const run = async (key, endpoint, args, success) => {
+    calls.push({ endpoint, ...args })
+    assert.equal(success({ ok: true, private: true, memberId: args.memberId, boardId: board.id }), 'composer.receipt.private')
+    return { ok: true }
+  }
+  const show = () => render(components.Composer, { board, draftBook, target, mode, setTarget: id => { target = id }, setMode: value => { mode = value }, run })
+  const send = tree => findAll(tree, node => node.props?.className === 'agy-composer-send')[0]
+  textarea(show()).props.onChange({ target: { value: 'private draft' } })
+  board.members[1].state = 'killed'
+  let tree = show()
+  assert.equal(target, 'ada-id')
+  assert.equal(send(tree).props.disabled, true)
+  await send(tree).props.onClick()
+  assert.deepEqual(calls, [])
+  assert.equal(textarea(tree).props.value, 'private draft')
+  mode = 'public'
+  assert.equal(textarea(show()).props.value, '')
+  mode = 'tell'
+  findAll(show(), node => node.type === 'select')[0].props.onChange({ target: { value: 'lead-id' } })
+  assert.equal(textarea(show()).props.value, '', 'a coordinator message is public')
+  const oldDraft = show()
+  assert.ok(findAll(oldDraft, node => node.type === 'option' && node.props.value === 'ada-id').length)
+  findAll(oldDraft, node => node.type === 'select')[0].props.onChange({ target: { value: 'ada-id' } })
+  findAll(show(), node => node.type === 'select')[0].props.onChange({ target: { value: 'bob-id' } })
+  tree = show()
+  assert.equal(textarea(tree).props.value, 'private draft')
+  await send(tree).props.onClick()
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].endpoint, 'tell')
+  assert.equal(calls[0].memberId, 'bob-id')
+  assert.equal(calls[0].visibility, 'private')
+  assert.equal(calls[0].boardId, 'round')
+})
+
+test('an in-flight composer submits once, keeps later edits across tab remounts, and reuses the retry key', async () => {
+  const { render, components, textarea, findAll } = createSessionHarness()
+  const calls = [], draftBook = pure.createComposerDraftBook()
+  let settle
+  const run = (key, endpoint, args) => {
+    calls.push({ endpoint, ...args })
+    return new Promise(resolve => { settle = resolve })
+  }
+  const props = { board: { id: 'A', members: [] }, draftBook, mode: 'public', run }
+  const show = (reset = false) => render(components.Composer, props, reset)
+  const send = tree => findAll(tree, node => node.props?.className === 'agy-composer-send')[0].props.onClick()
+  textarea(show()).props.onChange({ target: { value: 'one' } })
+  let tree = show()
+  const first = send(tree)
+  await send(tree)
+  assert.equal(calls.length, 1)
+  textarea(tree).props.onChange({ target: { value: 'two' } })
+  tree = show(true)
+  assert.equal(textarea(tree).props.value, 'two')
+  settle({ ok: true }); await first
+  assert.equal(textarea(show()).props.value, 'two')
+  const second = send(show())
+  settle({ ok: false, message: 'retry' }); await second
+  const third = send(show())
+  settle({ ok: true }); await third
+  assert.ok(calls[1].clientRequestId)
+  assert.notEqual(calls[0].clientRequestId, calls[1].clientRequestId)
+  assert.equal(calls[1].clientRequestId, calls[2].clientRequestId)
+  assert.equal(textarea(show()).props.value, '')
+})
+
+test('two mounted panels keep separate drafts through sibling navigation, uncertain delivery and a round change', async () => {
+  const bus = new EventTarget(), timers = new Map(), receipts = new Map(), calls = []
+  const clock = {
+    setTimeout(callback, ms) { const handle = {}; timers.set(handle, { callback, ms }); return handle },
+    clearTimeout(handle) { timers.delete(handle) },
+  }
+  let board = boardFixture(), acceptLate, delayNext = true
+  const remote = async (name, args) => {
+    if (name === 'config') return { config: {} }
+    assert.equal(name, 'post')
+    calls.push(args)
+    const receipt = { ok: true, boardId: args.boardId, post: receipts.size + 1, addressed: [] }
+    if (!receipts.has(args.clientRequestId)) receipts.set(args.clientRequestId, receipt)
+    if (delayNext) {
+      delayNext = false
+      return new Promise(resolve => { acceptLate = () => resolve(receipts.get(args.clientRequestId)) })
+    }
+    return receipts.get(args.clientRequestId)
+  }
+  const panel = sidePanel => {
+    const page = createSessionHarness(remote, bus, clock)
+    const editor = createSessionHarness()
+    let mounted = false
+    const tree = () => page.render(page.components.SessionPage, { sessionId: 'S', useProjection: () => board, sidePanel })
+    const form = () => {
+      const component = page.findAll(tree(), node => node.type === page.components.Composer)[0]
+      if (!component) {
+        editor.render(() => null, {}, true); mounted = false; return null
+      }
+      const view = editor.render(editor.components.Composer, component.props, !mounted)
+      mounted = true
+      return view
+    }
+    return {
+      form,
+      tab(value) { page.findAll(tree(), node => node.props?.className === 'agy-session-toolbar')[0].props.children[0].props.onChange(value) },
+      type(value) { editor.textarea(form()).props.onChange({ target: { value } }) },
+      read() { return editor.textarea(form()).props.value },
+      submit() { return editor.findAll(form(), node => node.props?.className === 'agy-composer-send')[0].props.onClick() },
+      error() { return editor.findAll(form(), node => node.props?.title === 'composer.error')[0]?.props.children.join('') },
+    }
+  }
+  const main = panel(false), side = panel(true)
+  main.form(); side.form()
+  main.tab('messages')
+  main.type('main draft'); side.type('side draft')
+  side.tab('graph')
+  assert.equal(main.form(), null); assert.equal(side.form(), null)
+  side.tab('messages')
+  assert.equal(main.read(), 'main draft'); assert.equal(side.read(), 'side draft')
+  const pending = main.submit()
+  const firstReply = acceptLate
+  const timeout = [...timers.values()].find(timer => timer.ms === 30000)
+  assert.ok(timeout)
+  timeout.callback()
+  await pending
+  assert.match(main.error(), /composer.receipt.unknown/)
+  assert.equal(main.read(), 'main draft')
+  await main.submit()
+  assert.equal(receipts.size, 1, 'the timed-out send and retry were admitted only once')
+  assert.equal(calls[0].clientRequestId, calls[1].clientRequestId)
+  firstReply()
+  assert.equal(main.read(), '')
+  assert.equal(side.read(), 'side draft')
+  delayNext = true
+  const oldSend = side.submit()
+  board = { ...board, id: 'next-round' }
+  side.form(); side.tab('messages'); side.type('next round draft')
+  acceptLate(); await oldSend
+  assert.equal(side.read(), 'next round draft', 'an old success cannot clear the next round')
+})
+
+test('command history retains the actual filtered result and subscribes to a live board only on request', () => {
+  const ui = createSessionHarness()
+  const board = boardFixture()
+  const original = `Whale Pod [${board.id}]\nImprove UI [active] · 2 posts\n#2 @ada: historical`
+  let current = board, reads = 0
+  const props = { node: { outcome: { kind: 'success', text: original } }, useProjection() { reads++; return current } }
+  const show = () => ui.render(ui.components.CommandView, props)
+  let row = show()
+  assert.equal(ui.findAll(row, n => n.type === 'pre')[0].props.children[0], original)
+  assert.equal(reads, 0)
+  ui.findAll(row, n => n.type === 'details')[0].props.onToggle({ currentTarget: { open: true } })
+  row = show()
+  const live = ui.findAll(row, n => n.type?.name === 'CommandLiveBoard')[0]
+  assert.equal(live.type(live.props).props.board, board)
+  current = { ...board, id: 'other', title: board.title }
+  assert.equal(live.type(live.props).props.children[0], 'command.archived')
+  assert.equal(ui.findAll(show(), n => n.type === 'pre')[0].props.children[0], original)
+  props.node.outcome.text = `${board.title} [active] · 2 posts\noriginal`
+  assert.equal(show().type, 'pre', 'a legacy title cannot identify its round')
+})
+
+test('a member editor submits the brief version it opened and keeps its changes on a conflict', async () => {
+  const ui = createSessionHarness(), calls = []
+  const board = boardFixture()
+  let member = { ...board.members.find(m => m.role === 'worker'), brief: 'original', briefNo: 2 }
+  const show = () => ui.render(ui.components.MemberCard, {
+    member, board, names: {}, onRevise: async (...args) => { calls.push(args); return { ok: false } },
+  })
+  ui.findAll(show(), n => n.props?.icon === 'edit')[0].props.onClick()
+  ui.textarea(show()).props.onChange({ target: { value: 'my unsaved change' } })
+  member = { ...member, brief: 'other editor saved', briefNo: 5 }
+  await ui.findAll(show(), n => n.props?.children?.includes('member.revise.save'))[0].props.onClick()
+  assert.deepEqual(calls, [[member.name, 'my unsaved change', 2]])
+  assert.equal(ui.textarea(show()).props.value, 'my unsaved change')
+})
+
+test('an open confirmation belongs to its round, and the first round after an empty projection sends its ID', async () => {
+  const calls = []
+  const { render, components, findAll } = createSessionHarness(async (method, args) => {
+    if (method === 'config') return { config: {} }
+    calls.push({ method, ...args }); return {}
+  })
+  let board = null
+  const show = () => render(components.SessionPage, { sessionId: 'S', useProjection: () => board })
+  const stop = tree => findAll(tree, node => node.props?.icon === 'stop')[0]
+  const confirm = tree => findAll(tree, node => node.props?.label === 'session.stop.confirm')[0]
+  show()
+  board = boardFixture()
+  let tree = show()
+  stop(tree).props.onClick()
+  const old = confirm(show())
+  assert.ok(old)
+  await old.props.onConfirm()
+  assert.deepEqual(calls, [{ method: 'stop', sessionId: 'S', boardId: board.id }])
+  stop(show()).props.onClick()
+  const stale = confirm(show())
+  board = { ...board, id: 'new-round' }
+  tree = show()
+  assert.equal(confirm(tree), undefined)
+  await stale.props.onConfirm()
+  assert.equal(calls.length, 1)
+  stop(tree).props.onClick()
+  await confirm(show()).props.onConfirm()
+  assert.equal(calls[1].boardId, 'new-round')
+})
+
+test('session and board scopes remount and clear sensitive unsent drafts', async () => {
+  const { render, textarea, findAll, components, events } = createSessionHarness()
   let sessionId = 'session-A'
   const startCalls = []
   const startRun = async (key, endpoint, args) => { startCalls.push({ sessionId, key, endpoint, args }); return { ok: true } }
@@ -987,7 +1217,11 @@ test('session and board scopes remount and clear sensitive unsent drafts', async
   let boardId = 'board-A'
   const postCalls = []
   const postRun = async (key, endpoint, args) => { postCalls.push({ boardId, key, endpoint, args }); return { ok: true } }
-  const composerProps = () => ({ board: { id: boardId, members: [] }, run: postRun, busyKey: '', mode: 'public', setMode() {}, target: '', setTarget() {}, focusSignal: 0 })
+  let lastBoardId, draftBook
+  const composerProps = () => {
+    if (lastBoardId !== boardId) { lastBoardId = boardId; draftBook = pure.createComposerDraftBook() }
+    return { board: { id: boardId, members: [] }, run: postRun, busyKey: '', mode: 'public', setMode() {}, target: '', setTarget() {}, focusSignal: 0, draftBook }
+  }
   tree = render(components.Composer, composerProps(), true)
   textarea(tree).props.onChange({ target: { value: 'unsent private message for A' } })
   tree = render(components.Composer, composerProps())
@@ -1211,13 +1445,14 @@ test('language switching localizes options without reloading or overwriting a di
 })
 
 test('a delayed save updates baseline without replacing edits made while saving', async () => {
-  let resolveSave, savedPayload
+  let resolveSave, savedPayload, savedBaseline
   const remote = async (key, args) => {
     if (key === 'config') return { config: { quietMs: 30000, autoAssign: false, rules: [] } }
     if (key === 'options') return configurationOptions()
     if (key === 'saveConfig') {
       savedPayload = args.config
-      return new Promise(resolve => { resolveSave = () => resolve({ config: savedPayload }) })
+      savedBaseline = args.baseline
+      return new Promise(resolve => { resolveSave = () => resolve({ config: { ...savedPayload, maxWorkersPerRound: 3 } }) })
     }
     throw new Error(`unused ${key}`)
   }
@@ -1228,12 +1463,15 @@ test('a delayed save updates baseline without replacing edits made while saving'
   const saving = ui.button('action.save').props.onClick()
   ui.render()
   assert.equal(savedPayload.autoAssign, true)
+  assert.equal(savedBaseline.autoAssign, false)
   ui.autoSwitch().props.onChange(false)
   ui.render()
   resolveSave(); await saving; ui.render()
   assert.equal(ui.autoSwitch().props.checked, false, 'the save response must not overwrite the newer draft')
   assert.ok(ui.text(ui.tree).includes('state.savedNewer'))
   assert.ok(ui.text(ui.tree).includes('state.dirty'))
+  const maxWorkers = ui.findAll(ui.tree, node => node.type?.name === 'Field' && node.props.path === 'maxWorkersPerRound')[0]
+  assert.equal(maxWorkers.props.children[0].props.value, 3, 'a later local edit must not roll back an unrelated server merge')
 })
 
 test('settings navigation restores dirty drafts and async config cannot overwrite them', async () => {
@@ -1576,7 +1814,7 @@ test('panel graph completion matches the overview once pass reviews are counted'
   const board = boardFixture()
   const workers = [['tester', 'pass'], ['reviewer', 'pass'], ['researcher', 'pending']].map(([name, verdict], index) => ({
     id: `w${index}`, name, role: 'worker', brief: `Task for ${name}`, reviewer: 'verifier',
-    started: true, state: 'waiting', cursor: 0, report: 10 + index, verdict,
+    started: true, state: 'waiting', cursor: 0, report: verdict === 'pass' ? 4 + index : 0, verdict,
   }))
   const posts = [
     { no: 1, from: 'coordinator', to: ['tester'], kind: 'brief', text: 'Task for tester' },
@@ -1587,7 +1825,7 @@ test('panel graph completion matches the overview once pass reviews are counted'
     { no: 6, from: 'verifier', to: ['coordinator'], kind: 'review', text: '@tester #4 [pass] ok' },
     { no: 7, from: 'verifier', to: ['coordinator'], kind: 'review', text: '@reviewer #5 [pass] ok' },
   ]
-  const model = { ...board, members: [...board.members.filter(m => m.role !== 'worker'), ...workers], posts }
+  const model = { ...board, members: [...board.members.filter(m => m.role !== 'worker'), { id: 'v', name: 'verifier', role: 'verifier', state: 'waiting' }, ...workers], posts }
   const honeycomb = pure.buildHoneycomb(model, posts.length, {})
   const overviewPassed = workers.filter(worker => pure.worklineFor(worker, posts).passed).length
   assert.equal(overviewPassed, 2)

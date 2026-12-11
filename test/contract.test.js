@@ -3,6 +3,9 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import TYPERT, { ENDPOINTS, SERVICE, argsCodec, buildInvocation, resultCodec } from '../lib/typert.host.js'
 import { Config, name as pluginName } from '../index.js'
+import { syncWire } from '../tools/sync-wire.mjs'
+import { createSwarmService } from '../src/service.js'
+import { SwarmRemote } from '../src/remote.js'
 import { MODE_EVENT, MODE_KEY, modeProjection } from '../src/mode.js'
 
 // Mirrors @deepseek-ai/dsh-typert-protocol: namespaces, service keys and Remote
@@ -101,8 +104,7 @@ test('one distribution name across manifest, lockfile, client bundle, Typert and
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
   const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'))
   const client = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')
-  const srcTypert = await readFile(new URL('../src/typert.js', import.meta.url), 'utf8')
-  const service = await readFile(new URL('../src/service.js', import.meta.url), 'utf8')
+  const contract = await import('../src/rpc-contract.js')
   const patch = await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
 
   assert.equal(manifest.name, '@tigaly/dsh-whale-pod')
@@ -116,14 +118,21 @@ test('one distribution name across manifest, lockfile, client bundle, Typert and
   assert.equal(moduleId[1], manifest.name)
   assert.ok(client.includes('const PACKAGE = `' + manifest.name + '`'))
   assert.equal(TYPERT.package, manifest.name)
-  assert.ok(srcTypert.includes("const PACKAGE = '" + manifest.name + "'"))
+  assert.equal(contract.PACKAGE, manifest.name)
   assert.equal(SERVICE, 'dsh-whale-pod')
   assert.match(SERVICE, RPC_SEGMENT, 'Typert only accepts [A-Za-z0-9_$.-] in a namespace')
   assert.equal(manifest.name.includes('#'), false, 'a Remote package name must not contain #')
-  for (const line of [`super(ctx, SERVICE)`, 'serviceKey: SERVICE', 'namespace: SERVICE']) {
-    assert.ok(service.includes(line), `service must expose ${line}`)
+  syncWire()
+  const dispatch = Object.fromEntries(ENDPOINTS.map(method => [method, value => [method, value]]))
+  const Service = createSwarmService(class { constructor(_, key) { this.key = key } }, dispatch)
+  const service = new Service({})
+  assert.equal(service.key, contract.SERVICE)
+  assert.equal(service.typertRemote.namespace, contract.SERVICE)
+  for (const method of ENDPOINTS) {
+    assert.equal(typeof SwarmRemote.prototype[method], 'function')
+    assert.deepEqual(service[method]('args'), [method, 'args'])
   }
-  assert.ok(patch.includes("id: agy-swarm\n      name: '" + manifest.name + "'"))
+  assert.ok(patch.replace(/\r\n/g, '\n').includes("id: agy-swarm\n      name: '" + manifest.name + "'"))
 
   // 右栏类型 id 与 Session 事件是历史契约：包名再改，它们也不能跟着变。
   assert.ok(client.includes('id: `dsh-agy-swarm`, kind: `agy-swarm`'))

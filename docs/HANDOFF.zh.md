@@ -1,8 +1,10 @@
 # Whale Pod 交接与发布 SOP
 
-> 文档基线：当前分发包 **`@tigaly/dsh-whale-pod` 0.8.2**（README 精简 + 界面截图；运行时与 0.8.1 相同）；0.8.0 因 Typert namespace 崩溃已 deprecated。
+> **本地候选版交接**　源码已基于 0.8.2 更新至 0.8.3-rc.1。下方记录的发行、Desktop 与发布平台状态属于之前的发布。此次候选包的验证边界和异机步骤见 [TESTING.md](../TESTING.md)，源码部署步骤见第 4 节。
+
+> 文档基线：当前源码为 **`@tigaly/dsh-whale-pod` 0.8.3-rc.1 本地候选版**；最近正式发布为 **0.8.2**（README 精简 + 界面截图；运行时与 0.8.1 相同）。候选版不得继承正式版的“已发布 / 已验收”结论；0.8.0 因 Typert namespace 崩溃已 deprecated。
 >
-> 上一已发布基线：**0.7.11**，`master@99b48c5`（tag `v0.7.11`）。
+> 更早的发布基线：**0.7.11**，`master@99b48c5`（tag `v0.7.11`）。
 >
 > 源码：`D:\pi\dsh-agy-swarm`（历史目录名，不是 npm 包名）。
 >
@@ -18,7 +20,7 @@
 
 | 项 | 当前事实 | 接手后先做什么 |
 | --- | --- | --- |
-| 版本 | 当前 `package.json` 为 **0.8.2**，`name` 为 **`@tigaly/dsh-whale-pod`**，**已发布**（npm + GitHub Release + Confluence）。Loader `id: agy-swarm` 不变。0.8.0 因 Typert namespace 崩溃不可用，已 deprecated。F2 为**右侧栏标签**（会话行/行菜单 → 右栏四页），0.7.11 的主区切换链路与 `#whale-pod` 深链已删除；历史审查文档 `docs/dsh-agy-swarm-0.7.11-代码审查与迭代计划.md` 中成立的 P1 已修（设置保存清策略、publish 后缺最后一道准入、退员替补路由、CLI 输入覆盖、验收单丢报告、`disabled` 预演、建队先开板后校验等）。`docs/REVIEW-ACTIONS.md` 记录判定与落点。 | README 位于 tgz 内，文档变更后必须重新 pack；不要复用文档修改前计算的字节数或 hash。 |
+| 版本 | 当前 `package.json` 为 **0.8.3-rc.1**，`name` 为 **`@tigaly/dsh-whale-pod`**；这是**本地候选版**，不能据此宣称已发布或已完成 RC/Alpha 真机验收。最近正式发布为 **0.8.2**（npm + GitHub Release + Confluence），Loader `id: agy-swarm` 不变。0.8.0 因 Typert namespace 崩溃不可用，已 deprecated。F2 为**右侧栏标签**（会话行/行菜单 → 右栏四页）。0.8.1 全面评审的 2.1–2.8 与候选实现对应关系见 `docs/候选版修复对照.md`，仍须按 `TESTING.md` 留下真实结果。 | README 位于 tgz 内，文档变更后必须重新 pack；不要复用文档修改前计算的字节数或 hash。 |
 | Git | 0.8.2 已推送：annotated tag `v0.8.2`，指向发布提交；上一已发布提交为 `a68ed12` / `v0.7.13`。 | 改动后重新核对 `git rev-parse HEAD origin/master` 与 `git ls-remote --tags origin v0.8.2`，不要复用同名 tag。 |
 | GitHub Release | `v0.8.2` 已发布（<https://github.com/tigaly/dsh-agy-swarm/releases/tag/v0.8.2>），资产 `tigaly-dsh-whale-pod-0.8.2.tgz` 为 **1,018,506 B**，`gh release view v0.8.2 --json assets` 回读 `digest = sha256:20f2a4bf81e7c264ae95950a48e5d26baeb92bcb2c043042765fb9fafbd69342`，与本地文件一致。创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 后续补丁要重新打包并 bump 版本；不要覆盖同名 tag/资产。GitHub 直连偶发 `Recv failure`/`Could not connect`，push 与 `gh` 都需要重试并回读确认。 |
 | npm | `@tigaly/dsh-whale-pod@0.8.2` 已发布，`dist-tags` 的 `latest` 与 `next` 均为 `0.8.2`；`0.8.0` 已 `npm deprecate`（Typert namespace 崩溃）。安装命令：`dsh plugin --profile <p> add @tigaly/dsh-whale-pod@0.8.2`。注意本机默认 registry 是华为镜像（只读），发布必须显式 `--registry=https://registry.npmjs.org`（`publishConfig.registry` 已固定该值）。 | 同名版本不可覆盖；发布失败先回读 registry 实际状态，再决定补丁版本。`npm publish <dir>/x.tgz` 会把路径当 git spec，必须用 `./dist/x.tgz` 或绝对路径。 |
@@ -142,51 +144,26 @@ npm pack --dry-run --ignore-scripts --json
 
 ## 4. 本地安装、备份、重启与回滚
 
-### 4.1 自动备份、改名迁移与安装
+### 4.1 源码安装与备份（0.8.3-rc.1）
 
-`tools/install-local.sh` 现在会自动备份 profile 的 `package.json`、`cordis.patch.yml`、`pnpm-lock.yaml`（存在的文件才复制），并把当前 `node_modules/@tigaly/dsh-whale-pod` 移到备份目录的 `old-install/`。本次备份统一放在 `$DSH_HOME/backups/install-<时间戳>/`，不再需要先额外复制 manifest；备份目录在安装成功或失败后都保留。
+在目标机关闭对应 profile 的 DSH，使用含开发依赖的源码检出运行 `PROFILE=desktop ./tools/install-local.sh`。脚本执行源码回归，把 tgz 打到唯一目录，并把 profile 的 manifest、patch、锁文件备份到脚本打印的目录。迁移助手先检查包身份与 YAML 的目标行，保留其他 bundle 顺序、配置键和注释，将 tgz 记成不可变的本地 file spec。
 
-```bash
-# 默认 desktop。
-./tools/install-local.sh
-# 或安装到 web。
-PROFILE=web ./tools/install-local.sh
-```
-
-脚本实际顺序：
-
-1. 语法检查与 `npm test --silent`，再 `npm pack` 到 `dist/`；
-2. 建立上述 `install-<时间戳>` 备份，保存三个 profile 文件和已有的新包安装目录；
-3. 解包到 `node_modules/@tigaly/dsh-whale-pod`，再由 `tools/install-profile.mjs` 一次性同步 profile 身份：
-   - 写盘前检查关键文件，并校验解包后的 `package.json` 的 `name` 确为 `@tigaly/dsh-whale-pod`；缺失文件或包名不符立即失败，不写 manifest/patch；
-   - 删除旧依赖键，写入新包的 `file:` spec；
-   - 将 `dsh.profile.bundles` 中的旧名替换为新名；旧/新名同时存在或旧名重复时保留首个新名并去重，不打乱其他 bundle 顺序；原本未列出时才追加新名；
-   - 把已有 `id: agy-swarm` override 中与该 id 同级的顶层 `name` 改为 `name: '@tigaly/dsh-whale-pod'`（单引号必须保留），并保留 id、整个 config 和规则名；
-4. 备份完成后任一步失败，EXIT trap 会恢复上述 profile 文件和之前的 `old-install`，并保留备份目录供核对。
-
-因此从 0.7.13 或更早版本直接运行源码安装脚本时，**不需要先执行 1.1 节的手工 remove/add**。脚本迁移的是 manifest 依赖、bundle 选择和 override；旧包目录仍可能留在 `node_modules` 下，不能把“目录是否删除”当作迁移成功的判据。安装后必须确认 `dump-config` 只有一个 `id: agy-swarm` / `name: @tigaly/dsh-whale-pod` 条目、没有 `name mismatch` / `skipping` 告警，并核对有效配置值与备份一致；只核对 id/name 或目录存在都不够。
-
-脚本**不会重启 DSH，也不会跑真实 Edge 或异机验收**。
+依赖和锁文件随后由该机的 `dsh plugin --profile <profile> install --no-frozen-lockfile` 生成，脚本还会核对实际解析的包名和版本。若安装失败，脚本恢复原始配置并调用包管理器恢复依赖。检查恢复输出；原 tgz 和备份须能继续访问。脚本成功后仍需按 4.2 核对合成配置和真实会话。
 
 ### 4.2 重启与真机验收
 
 使用原 DSH Desktop/Web 的重启入口，加载同一个 profile；不要另起无关服务后声称原 GUI 已更新。重启后：
 
 1. 打开「账号菜单 → 设置 → 鲸群」，读取并保存一项可回滚的配置变更，确认 Provider/模型目录与草稿恢复。
-2. 在测试会话启动 `/swarm`，检查「概览 / 讨论板 / 成员 / 关系图」、公开/定向消息、交付和独立验收。
-3. 重点看 375px 与全屏关系图：监控者独立节点、无空标题行、一圈一人、圆形头像、标签不裁切、底部无大片空白。
-4. 重开原主会话验证 board/开关/游标恢复；普通 fork 不应接管原队伍。
-5. 按 `TESTING.md` 继续真实模型闭环和异常路径。
+2. 在新根会话开启「启用鲸群协作」，**不输入 `/swarm`**，直接发送一条命中测试规则的普通消息。记录真实协调者/子会话模型调用、成员路由、简报/报告/评审帖号；只有 board 或 goal 帖不算通过。再发送一条未命中消息，确认协调者拿到 `swarm_board` / `swarm_assign` 并实际派工。
+3. 在另一测试会话启动 `/swarm` 作手动对照，检查「概览 / 讨论板 / 成员 / 关系图」、公开/定向消息、交付和独立验收。
+4. 重点看 375px 与全屏关系图：监控者独立节点、无空标题行、一圈一人、圆形头像、标签不裁切、底部无大片空白。
+5. 重开原主会话验证 board/开关/游标恢复；普通 fork 不应接管原队伍。
+6. 按 `TESTING.md` 继续真实模型闭环和异常路径。
 
 ### 4.3 回滚
 
-安装失败时脚本已通过 EXIT trap 自动回滚，先读取输出并核对恢复结果，不要重复执行移动操作。若要在一次成功安装后手工回滚，先完全退出 DSH，再核对脚本打印的 `$DSH_HOME/backups/install-<时间戳>` 与 profile 绝对路径；使用脚本末尾打印的回滚命令，同时恢复：
-
-- 删除当前 `$DSH_HOME/profiles/<profile>/node_modules/@tigaly/dsh-whale-pod`；
-- 将备份中的 `package.json`、`cordis.patch.yml`、`pnpm-lock.yaml` 复制回 profile（只复制实际存在的备份文件）；
-- 若备份含 `old-install/`，将其移回上述新包目录；没有该目录说明安装前没有已安装的新包。
-
-然后再重启同一 DSH。不要只删当前目录，也不要在未核对备份和目标的绝对路径时递归删除；如果备份不存在，停止回滚并先盘点现状。恢复 manifest/patch 后，再用 `dump-config` 核对实际回到的插件身份。
+在停止对应 DSH 后，将这次安装打印的备份中存在的 `package.json`、`cordis.patch.yml`、`pnpm-lock.yaml` 恢复到同一 profile。若原来没有锁文件，移除本次生成的 profile 锁，再按还原的 manifest 安装。备份含锁时在该 profile 运行 `dsh plugin --profile <profile> install --frozen-lockfile`，否则使用 `--no-frozen-lockfile`。核对有效配置、实际包版本和原任务板，再重启。保留已有记录，并参考 [候选版验收与回退](../TESTING.md) 处理活动任务。
 
 ## 5. GitHub Release SOP
 
@@ -291,16 +268,16 @@ for a in atts:
 | 离线预览过绿 | preview 使用 fake Remote，只证明真实 Client 在测试桩下的行为；Host 鉴权、Provider、Session 重开、profile 写回仍须真机验收。 |
 | manifest 覆盖 | 只替换 profile `node_modules` 不够；重启会按 manifest 重装。安装与回滚都必须处理 `file:` spec。 |
 | 重试发布 | push、gh 或附件上传超时后先读取远端状态，避免重复 tag、Release 或附件版本。 |
-| 模式开着却不建队 | 自动建队/`open()` 只能按「这一轮是否真的在跑」判断，不能只看 `phase === 'active'`：一轮没收尾就会永久拦截。判据是 `boardIsLive()`（非协调者 working，或最近 `max(2min, quietMs)` 内有帖子）。排查时先看 board 的 `posts.at(-1).at` 与成员 state。 |
+| 模式开着却不建队 | 自动建队/`open()` 只能按「这一轮是否真的在跑」判断，不能只看 `phase === 'active'`：一轮没收尾就会永久拦截。判据是 `boardIsLive()`（非协调者 working、投递/激活在途，或最近 `max(2min, quietMs)` 内有帖子）。排查时先看 board 的 `posts.at(-1).at`、成员 state 与 runtime inflight。 |
 | 监控者刷屏 | 空 board（无 worker）不能发「All members are quiet」提醒：它没有任何可跟进的报告/评审，只会变成会话里的一条 user 消息。`monitor()` 先判 `members.some(role==='worker' && state!=='killed')`，再做原有的「实质变化」去重。 |
 | 注入消息插队 | 插件不要用 `root.followup(userMessage)` 给协调者补上下文——那条消息会排在用户消息后面等下一轮，真机观感就是「插件自己发了一段话」。自动路径的说明走 `systemPrompt.section('agy-swarm:role')`；只有命令路径（`/swarm <任务>`，文本不进模型上下文）才用 followup。 |
-| 进度两套算法 | 工作线进度只能有一个实现（`worklineFor(member, posts)`）。曾经的坑：概览按 `member.verdict`、关系图按帖子收件人，而通过帖 `to` 是协调者 → 图里 0/5、概览 4/5。评审归属用正文 `@别名 #报告号` 判定，并保留回放语义。 |
+| 进度两套算法 | Host 收尾、Web 工作线/回放和 PR 导出必须共同使用 `src/facts.js` 的事实读取器；Client 内的同步副本由 `node tools/sync-wire.mjs` 校验。新记录按 `post.fact` 绑定简报、成员、报告和当时的 verifier；旧记录只按固定简报/评审格式兼容解析，证据正文里的 `@别人` 或 `[pass]` 不得改变归属与结论。缺失或冲突证据显示未核实，不能只看孤立的 `member.verdict`。 |
 | 显示名静默消失 | `displayName` 必须同时出现在 `config.resolveAutoAssignment`、`board.memberSchema`、`wire.viewSchema`（同一个 schema）三处；跳过任一处，zod 会静默剥掉字段，界面只剩 `@别名`，而日志里没有任何报错。回归：`test/board.test.js` 的回放/wire 用例 + `test/config.test.js` 的自动分派用例。 |
 | 发帖框变宽 | 发帖框必须在 `.agy-discussion-panel` 内部；挂到 `.agy-session-stage` 会按整块面板算宽度，比消息卡宽 40px 以上。改完用 `--metrics` 比对 `spot.composer` 与 `spot.post`。 |
 
 ## 8. 未完成项与残余风险
 
-1. **真机 GUI 观感待用户确认。** 自动化与 14 个 Edge 场景全绿，不替代用户对实际桌面/Web 字体、密度、颜色和滚动的验收。
+1. **真机 GUI 观感待用户确认。** 即使自动化与当前 15 个真实 Edge 场景全绿，也不替代用户对实际桌面/Web 字体、密度、颜色和滚动的验收。
 2. **`+N` 分支当前生产不可达。** `hexAvatarLayout()` 有多人裁剪与 `hidden` 逻辑，但 `buildHoneycomb()` 已是一圈一人，生产调用总是一个成员，且当前半径下一人可放下；纯函数多人测试不能当作该徽标的生产验收。若将来恢复一圈多人，必须新增从真实 board 到 `+N` 的端到端用例。
 3. **紧凑布局的 0.5px / 空盒重叠仍待处理。** 现有几何断言含 0.5px 容差，紧凑节点的外接空盒/边缘仍可能出现观感重叠；“数值测试通过”不能关闭这个视觉项。修时同时检查节点圆、foreignObject、标签与相邻节点，不只放宽 tolerance。
 4. **恢复可能重投同帖号。** 对端接受与 cursor 提交之间存在崩溃窗口；按帖号去重并核查实际文件副作用。
@@ -328,6 +305,8 @@ for a in atts:
 清理范围只覆盖已点名且明确关联本项目的条目；其他项目、npm/pnpm 缓存、认证目录和系统目录均未获审计或删除授权。
 
 ## 9. README / TESTING 事实修正记录
+
+> 本节是 **0.6.x 的历史修正记录**，不是 0.8.3-rc.1 的当前版本号或待办。当前安装包、自动组队、Remote 参数与验收边界以 `README.md`、`TESTING.md` 和 `ARCHITECTURE.zh.md` 为准。
 
 | 文件 | 改前 | 改后与依据 |
 | --- | --- | --- |

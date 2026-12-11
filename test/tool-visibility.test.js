@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { registerSwarmTools } from '../src/tools.js'
+
+function toolHarness(channel) {
+  const root = { id: 'root', session: { header: {} } }
+  const worker = { id: 'worker', session: { header: { origin: 'subagent' } } }
+  const agents = new Map([[root.id, root], [worker.id, worker]])
+  const entries = new Map()
+  let active = false, enabled = false, include, section, pending
+  const board = { id: 'round', phase: 'active', title: 'Test', objective: 'Test', posts: [], members: [] }
+  const located = agent => active ? { root, board, member: { role: agent === root ? 'coordinator' : 'worker', state: 'waiting' } } : undefined
+  const ctx = {
+    agents, tools: { guard() {}, register(tool, { when }) { entries.set(tool.name, { tool, when }) } },
+    systemPrompt: { section(contribution) { section = contribution }, getSectionOrder() { return 10 } },
+  }
+  if (channel === 'alpha') ctx.tools.include = registry => { include = registry }
+  const rt = { locate: located, roundNote: () => '', current: (_, id) => active && board.id === id ? board : undefined,
+    require(agent, roles) {
+      const found = located(agent)
+      if (!found || !roles.includes(found.member.role)) throw Error('Role unavailable')
+      return found
+    } }
+  registerSwarmTools(ctx, rt, { mode: { enabled: () => enabled }, auto: { waitForStart: agent => agent === root && pending } })
+  return { root, worker, board, activate: () => { active = true }, enable: () => { enabled = true },
+    waiting: promise => { pending = promise }, prompt: agent => section.text({ agent }),
+    tool: (name, agent) => include ? include.get(name, agent) : entries.get(name)?.when({ agent }) && entries.get(name).tool,
+    catalog: () => include ? include.getAll().map(t => t.name) : [...entries.keys()],
+  }
+}
+
+for (const channel of ['rc', 'alpha']) {
+  test(channel + ' offers bootstrap tools only in enabled root sessions and dispatches to the committed round', async () => {
+    const f = toolHarness(channel)
+    assert.equal(f.catalog().length, 7)
+    assert.ok(!f.tool('swarm_board', f.root))
+    f.enable()
+    assert.ok(f.tool('swarm_assign', f.root))
+    assert.ok(!f.tool('swarm_finish', f.root))
+    assert.ok(!f.tool('swarm_assign', f.worker))
+    assert.match(f.prompt(f.root), /read swarm_board first/)
+    let release
+    f.waiting(new Promise(resolve => { release = resolve }))
+    const request = f.tool('swarm_board', f.root).execute({}, { agent: f.root, signal: new AbortController().signal })
+    f.activate()
+    release({ board: f.board })
+    assert.match(await request, /Test/)
+    assert.ok(f.tool('swarm_report', f.worker))
+    assert.ok(!f.tool('swarm_finish', f.worker))
+    f.waiting(Promise.resolve({ board: { id: 'old' } }))
+    await assert.rejects(f.tool('swarm_board', f.root).execute({}, { agent: f.root, signal: new AbortController().signal }), /round changed/)
+  })
+}

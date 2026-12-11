@@ -12,9 +12,7 @@ const CHANNELS = Object.freeze({
 })
 const PACKAGES = ['@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-session', '@deepseek-ai/dsh-tools']
 const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const PLUGIN_NAME = (() => {
-  try { return JSON.parse(readFileSync(join(PLUGIN_ROOT, 'package.json'), 'utf8')).name ?? '' } catch { return '' }
-})()
+const PLUGIN = JSON.parse(readFileSync(join(PLUGIN_ROOT, 'package.json'), 'utf8'))
 const help = `Whale Pod reproducible release checks
 
 Usage:
@@ -70,21 +68,21 @@ export function checkLockfile(root = process.cwd()) {
 }
 
 /** Nearest package.json name above a file, so a plugin source entry is refused. */
-function nearestPackageName(entry) {
+function nearestPackage(entry) {
   let directory = dirname(entry)
   for (;;) {
     const manifest = join(directory, 'package.json')
     if (existsSync(manifest)) {
-      try { return JSON.parse(readFileSync(manifest, 'utf8')).name ?? '' } catch { return '' }
+      return JSON.parse(readFileSync(manifest, 'utf8'))
     }
     const parent = dirname(directory)
-    if (parent === directory) return ''
+    if (parent === directory) return null
     directory = parent
   }
 }
 
-function insidePluginRoot(filename) {
-  const location = relative(PLUGIN_ROOT, filename)
+function isPluginDependency(filename) {
+  const location = relative(join(PLUGIN_ROOT, 'node_modules'), filename)
   return Boolean(location) && !location.startsWith('..') && !isAbsolute(location)
 }
 
@@ -96,19 +94,19 @@ function insidePluginRoot(filename) {
  * "runtime identity: PASS" (v0.7.11 评审 P2). Both the plugin source entry and packages served
  * from the plugin tree are refused; the caller must pass an extracted Host entry.
  */
-export function packageVersions(runtimeEntry) {
+export function packageVersions(runtimeEntry, packages = PACKAGES) {
   const absolute = resolve(runtimeEntry)
   if (!existsSync(absolute)) throw new Error(`DSH runtime entry does not exist: ${absolute}`)
-  const owner = nearestPackageName(absolute)
-  if (owner && owner === PLUGIN_NAME) {
-    throw new Error(`${absolute} belongs to the plugin source (${owner}); pass the extracted DSH Host entry `
+  const owner = nearestPackage(absolute)
+  if (owner?.name === PLUGIN.name) {
+    throw new Error(`${absolute} belongs to the plugin source (${owner.name}); pass the extracted DSH Host entry `
       + '(for example <resources>/app.asar.unpacked/dsh/index.js) instead.')
   }
   const require = createRequire(absolute)
   const versions = {}
-  for (const name of PACKAGES) {
+  for (const name of packages) {
     const manifestPath = require.resolve(`${name}/package.json`)
-    if (insidePluginRoot(manifestPath)) {
+    if (isPluginDependency(manifestPath)) {
       throw new Error(`${name} resolves to ${manifestPath}, inside this plugin's own node_modules. `
         + 'That is a development dependency, not the Host package; pass the extracted DSH Host entry.')
     }
@@ -117,15 +115,32 @@ export function packageVersions(runtimeEntry) {
   return versions
 }
 
-function runChannel(channel, runtimeEntry, browser) {
+export function verifyChannel(channel, runtimeEntry, strict = false) {
+  // Lockfile-only diagnostics also work in a clean archive before npm ci.
+  const semver = createRequire(import.meta.url)('semver')
   const expected = CHANNELS[channel].version
-  const versions = packageVersions(runtimeEntry)
-  for (const [name, actual] of Object.entries(versions)) {
-    assert.equal(actual, expected, `${channel} runtime has ${name}@${actual}; expected ${expected}. Refusing a mixed-channel result.`)
-  }
   const absolute = resolve(runtimeEntry)
-  // 依赖出处与版本只是「依赖身份」：它不等于宿主能启动，也不等于真实浏览器/模型已验证。
-  console.log(`PASS ${channel} dependency identity: ${PACKAGES.map(name => `${name}@${versions[name]}`).join(', ')}`)
+  const packages = [...PACKAGES, '@deepseek-ai/cordis', '@deepseek-ai/schemastery']
+  if (channel === 'alpha') packages.push('@deepseek-ai/dsh-session-store')
+  const versions = packageVersions(absolute, packages)
+  const owner = nearestPackage(absolute)
+  if (strict) {
+    assert.equal(owner?.name, '@deepseek-ai/dsh', 'strict mode requires an entry inside the DSH Host package.')
+    assert.equal(owner.version, expected, 'Host package does not match the requested channel.')
+    assert.ok(owner.engines?.node && semver.satisfies(process.versions.node, owner.engines.node),
+      `Host requires Node ${owner.engines?.node}; running ${process.versions.node}.`)
+  }
+  for (const [name, actual] of Object.entries(versions)) {
+    const required = name.startsWith('@deepseek-ai/dsh-') ? expected : PLUGIN.peerDependencies[name]
+    assert.ok(semver.satisfies(actual, required), `${channel} resolves ${name}@${actual}; expected ${required}.`)
+  }
+  return versions
+}
+
+function runChannel(channel, runtimeEntry, browser, strict) {
+  const absolute = resolve(runtimeEntry)
+  const versions = verifyChannel(channel, absolute, strict)
+  console.log(`PASS ${channel} dependency identity: ${Object.entries(versions).map(([name, version]) => name + '@' + version).join(', ')}`)
   const npmCli = process.env.npm_execpath
   const command = npmCli ? process.execPath : process.platform === 'win32' ? 'npm.cmd' : 'npm'
   const args = npmCli ? [npmCli, 'test'] : ['test']
@@ -156,7 +171,7 @@ async function main(argv) {
       console.log(`SKIP ${channel}: provide ${CHANNELS[channel].variable}=/path/to/${channel}/dsh/index.js; this channel was not tested.`)
       continue
     }
-    runChannel(channel, runtime, options.browser)
+    runChannel(channel, runtime, options.browser, options.strict)
     passed++
   }
   const scope = options.channel

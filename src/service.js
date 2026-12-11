@@ -1,5 +1,5 @@
 /** Build the row-local Cordis Service without sharing runtime state across activations. */
-const SERVICE = 'dsh-whale-pod'
+import { SERVICE } from './rpc-contract.js'
 export function createSwarmService(Service, remote) {
   return class SwarmRemoteService extends Service {
     constructor(ctx) {

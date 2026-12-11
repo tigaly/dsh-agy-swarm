@@ -1,8 +1,10 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { isAlias, isMap, isSeq } from 'yaml'
 import { assertRouteAllowed, resolveAutoAssignment } from '../src/config.js'
 import { openBoard, plan } from '../src/board.js'
+import { readYamlDocument } from './profile-yaml.mjs'
 import { sameFile } from './file-identity.mjs'
 
 const DEFAULT_DSH_HOME = 'D:\\DSH_HOME'
@@ -21,172 +23,26 @@ its first slash; the remainder, including any slash, is the model id.`
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const scalarText = value => typeof value === 'string' ? value.trim() : ''
 
-/** Strip a YAML comment without treating # inside quotes or URLs as a comment. */
-function uncomment(body) {
-  let quote = ''
-  for (let i = 0; i < body.length; i++) {
-    const char = body[i]
-    if (quote === '"') {
-      if (char === '\\') i++
-      else if (char === '"') quote = ''
-    } else if (quote === "'") {
-      if (char === "'" && body[i + 1] === "'") i++
-      else if (char === "'") quote = ''
-    } else if (char === '"' || char === "'") quote = char
-    else if (char === '#' && (i === 0 || /\s/.test(body[i - 1]))) return body.slice(0, i).trimEnd()
-  }
-  return body.trimEnd()
-}
-
-/** Find a mapping colon, ignoring quoted text, flow collections and URL schemes. */
-function mappingPair(body) {
-  let quote = '', depth = 0
-  for (let i = 0; i < body.length; i++) {
-    const char = body[i]
-    if (quote === '"') {
-      if (char === '\\') i++
-      else if (char === '"') quote = ''
-      continue
-    }
-    if (quote === "'") {
-      if (char === "'" && body[i + 1] === "'") i++
-      else if (char === "'") quote = ''
-      continue
-    }
-    if (char === '"' || char === "'") { quote = char; continue }
-    if (char === '[' || char === '{') depth++
-    else if (char === ']' || char === '}') depth--
-    else if (char === ':' && depth === 0 && (i + 1 === body.length || /\s/.test(body[i + 1]))) {
-      const key = body.slice(0, i).trim()
-      if (!key) throw new Error('YAML mapping key is empty.')
-      return [key.replace(/^(?:"([^"]*)"|'([^']*)')$/, (_, double, single) => double ?? single), body.slice(i + 1).trim()]
-    }
-  }
-  return null
-}
-
-function yamlScalar(raw, line) {
-  const value = raw.trim()
-  if (!value) return ''
-  if (value.startsWith('"')) {
-    try { return JSON.parse(value) } catch { throw new Error(`Unsupported YAML double-quoted scalar at line ${line}.`) }
-  }
-  if (value.startsWith("'")) {
-    if (!value.endsWith("'") || value.length < 2) throw new Error(`Unclosed YAML single-quoted scalar at line ${line}.`)
-    return value.slice(1, -1).replace(/''/g, "'")
-  }
-  if (value.startsWith('[') || value.startsWith('{')) {
-    try { return JSON.parse(value) } catch {
-      throw new Error(`YAML flow collection at line ${line} must use JSON syntax; use a block list instead.`)
-    }
-  }
-  if (/^(?:null|~)$/i.test(value)) return null
-  if (/^(?:true|false)$/i.test(value)) return value.toLowerCase() === 'true'
-  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return Number(value)
-  if (/^(?:\||>|!!|&|\*)/.test(value)) {
-    throw new Error(`Unsupported YAML feature at line ${line}; use plain scalars and block mappings/lists.`)
-  }
-  return value
-}
-
-/**
- * A deliberately small YAML 1.2 reader for agy-swarm configuration. It supports
- * indented block mappings/lists, quoted/plain scalars and JSON-style flow values.
- * Profile loading extracts only the two relevant entries before invoking this.
- */
 export function parseYaml(source) {
-  const tokens = []
-  const lines = String(source).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n')
-  for (let index = 0; index < lines.length; index++) {
-    const raw = lines[index]
-    const indentText = raw.match(/^[\t ]*/)[0]
-    if (indentText.includes('\t')) throw new Error(`YAML indentation must use spaces (line ${index + 1}).`)
-    const body = uncomment(raw.slice(indentText.length))
-    if (!body.trim() || /^(?:---|\.\.\.)\s*$/.test(body.trim())) continue
-    tokens.push({ indent: indentText.length, body: body.trim(), line: index + 1 })
-  }
-  let cursor = 0
-
-  function parsePair(target, body, token, mapIndent) {
-    const pair = mappingPair(body)
-    if (!pair) throw new Error(`Expected a YAML key/value mapping at line ${token.line}.`)
-    const [key, rest] = pair
-    if (Object.hasOwn(target, key)) throw new Error(`Duplicate YAML key "${key}" at line ${token.line}.`)
-    if (rest) {
-      target[key] = yamlScalar(rest, token.line)
-      return
+  const document = readYamlDocument(source)
+  const value = document.toJS({ maxAliasCount: 100 })
+  // Ignore inert tags on unrelated plugins. A tag on a selected row (including
+  // one reached via an alias) requires the Host's evaluation and is not predictable here.
+  const seen = new Set()
+  function check(node) {
+    if (!node || seen.has(node)) return
+    seen.add(node)
+    if (isAlias(node)) return check(node.resolve(document))
+    if (node.tag && !/^tag:yaml\.org,2002:(?:str|bool|int|float|null|seq|map)$/.test(node.tag)) {
+      throw new Error('This configuration uses a Host-evaluated YAML tag. Export its resolved JSON for a preview.')
     }
-    const next = tokens[cursor]
-    target[key] = next && next.indent > mapIndent ? parseBlock(next.indent) : null
+    if (isSeq(node)) node.items.forEach(check)
+    if (isMap(node)) for (const pair of node.items) { check(pair.key); check(pair.value) }
   }
-
-  function parseMap(indent, target = {}) {
-    while (cursor < tokens.length) {
-      const token = tokens[cursor]
-      if (token.indent < indent) break
-      if (token.indent > indent) throw new Error(`Unexpected YAML indentation at line ${token.line}.`)
-      if (token.body === '-' || token.body.startsWith('- ')) break
-      cursor++
-      parsePair(target, token.body, token, indent)
-    }
-    return target
-  }
-
-  function parseSequence(indent) {
-    const result = []
-    while (cursor < tokens.length) {
-      const token = tokens[cursor]
-      if (token.indent < indent) break
-      if (token.indent > indent) throw new Error(`Unexpected YAML indentation at line ${token.line}.`)
-      if (token.body !== '-' && !token.body.startsWith('- ')) break
-      const rest = token.body === '-' ? '' : token.body.slice(2).trim()
-      cursor++
-      if (!rest) {
-        const next = tokens[cursor]
-        result.push(next && next.indent > indent ? parseBlock(next.indent) : null)
-        continue
-      }
-      if (mappingPair(rest)) {
-        const mapIndent = indent + 2
-        const item = {}
-        parsePair(item, rest, token, mapIndent)
-        result.push(parseMap(mapIndent, item))
-      } else {
-        result.push(yamlScalar(rest, token.line))
-        if (tokens[cursor]?.indent > indent) throw new Error(`Scalar list item cannot have nested YAML at line ${tokens[cursor].line}.`)
-      }
-    }
-    return result
-  }
-
-  function parseBlock(indent) {
-    const token = tokens[cursor]
-    if (!token || token.indent !== indent) throw new Error('Invalid YAML block indentation.')
-    return token.body === '-' || token.body.startsWith('- ') ? parseSequence(indent) : parseMap(indent)
-  }
-
-  if (!tokens.length) return {}
-  const result = parseBlock(tokens[0].indent)
-  if (cursor !== tokens.length) throw new Error(`Could not parse YAML at line ${tokens[cursor].line}.`)
-  return result
-}
-
-/** Parse only agy-swarm and agent-default-model entries from a loader patch. */
-function parseYamlDocument(source) {
-  const text = String(source).replace(/^\uFEFF/, '')
-  const starts = [...text.matchAll(/^-\s+/gm)].map(match => match.index)
-  if (!starts.length) return parseYaml(text)
-  const selected = []
-  for (let index = 0; index < starts.length; index++) {
-    const segment = text.slice(starts[index], starts[index + 1] ?? text.length)
-    // 条目自身的键有两种合法写法：`- id: x`（紧跟短横线）或缩进两格的 `  id: x`。
-    // 只认后者会把官方 cordis.patch.yml 常见的第一种写法整条漏掉（v0.7.11 评审 P1）。
-    const identities = [...segment.matchAll(/^(?:- +| {2})(?:id|name):\s*([^\r\n]+)$/gm)]
-      .map(match => scalarText(yamlScalar(uncomment(match[1]).trim(), 0)))
-    if (identities.some(identity => SWARM_IDS.has(identity) || DEFAULT_MODEL_IDS.has(identity))) selected.push(parseYaml(segment)[0])
-  }
-  if (!selected.length) throw new Error('No agy-swarm entry was found in the YAML loader patch.')
-  return selected
+  if (isSeq(document.contents)) {
+    for (const [index, row] of document.contents.items.entries()) if (entryKind(value[index])) check(row)
+  } else check(document.contents)
+  return value
 }
 
 function entryKind(entry) {
@@ -205,6 +61,18 @@ function unwrapDocument(document) {
   if (swarmEntries.length) {
     const swarm = swarmEntries[0]
     const defaults = defaultEntries[0]
+    if ((Array.isArray(document) || swarm.id !== undefined) && swarm.id !== 'agy-swarm') {
+      throw new Error('Profile id mismatch: the installed Whale Pod bundle is overridden by id agy-swarm. Pass the config object to preview an independent rule set.')
+    }
+    if (defaults && defaults.id !== 'agent-default-model') {
+      throw new Error('Profile id mismatch for the agent-default-model override.')
+    }
+    if (defaults?.name !== undefined && !DEFAULT_MODEL_IDS.has(defaults.name)) {
+      throw new Error('Profile name mismatch for agent-default-model. Verify the active coordinator route.')
+    }
+    if (swarm.name !== undefined && swarm.name !== '@tigaly/dsh-whale-pod') {
+      throw new Error(`Profile name mismatch: ${swarm.name} is not the installed @tigaly/dsh-whale-pod. Migrate the override or use a standalone config for a historical preview.`)
+    }
     return {
       config: swarm.config ?? {},
       // A disabled agent-default-model entry is not applied by the loader, so the coordinator
@@ -233,14 +101,12 @@ function normalizeCoordinatorRoute(route) {
   return { provider, model, ...(reasoningEffort && { reasoningEffort }) }
 }
 
-export function parseConfiguration(source) {
+export function parseConfiguration(source, format) {
   const trimmed = String(source).replace(/^\uFEFF/, '').trimStart()
   let document
-  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    // Parse the BOM-stripped text: JSON.parse rejects a leading U+FEFF even though the detector
-    // above already treated the file as JSON (v0.7.11 评审 P1).
+  if (format === '.json') {
     try { document = JSON.parse(trimmed) } catch (error) { throw new Error(`Invalid JSON configuration: ${error.message}`) }
-  } else document = parseYamlDocument(source)
+  } else document = parseYaml(source)
   const unwrapped = unwrapDocument(document)
   return { config: unwrapped.config, coordinatorRoute: normalizeCoordinatorRoute(unwrapped.coordinatorRoute),
     disabled: unwrapped.disabled }
@@ -251,7 +117,7 @@ export async function loadConfiguration(options = {}) {
   const filename = path.resolve(options.config || path.join(dshHome, 'profiles', 'desktop', 'cordis.patch.yml'))
   const source = await readFile(filename, 'utf8')
   let parsed
-  try { parsed = parseConfiguration(source) } catch (error) {
+  try { parsed = parseConfiguration(source, path.extname(filename).toLowerCase()) } catch (error) {
     throw new Error(`Could not load ${filename}: ${error instanceof Error ? error.message : String(error)}`)
   }
   return {

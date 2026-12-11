@@ -8,20 +8,16 @@
 
 ## 安装
 
-**npm（推荐）**
+本交付是基于 0.8.2 的本地候选版 **0.8.3-rc.1**。在异机验收 profile 中使用交付包附带的 tgz：
 
 ```sh
-dsh plugin --profile desktop add @tigaly/dsh-whale-pod@0.8.2
-dsh --profile desktop --dump-config   # 应只有一条：id: agy-swarm / name: @tigaly/dsh-whale-pod
+dsh plugin --profile desktop add ./tigaly-dsh-whale-pod-0.8.3-rc.1.tgz
+dsh --profile desktop --dump-config
 ```
 
-装完**重启 DSH**（插件在进程启动时加载，刷新页面不够）。卸载：`dsh plugin --profile desktop remove @tigaly/dsh-whale-pod`。
+配置里应只有一个 `id: agy-swarm`，包名为 `@tigaly/dsh-whale-pod`。重启同一 DSH 服务并刷新 Web 页面，使宿主与客户端同时使用候选版本。卸载使用 `dsh plugin --profile desktop remove @tigaly/dsh-whale-pod`。
 
-**本地 tgz**（打不开 npm 时）
-
-```sh
-dsh plugin --profile desktop add ./tigaly-dsh-whale-pod-0.8.2.tgz
-```
+如果要安装原有的 **0.8.2** 发布版，可使用 `dsh plugin --profile desktop add @tigaly/dsh-whale-pod@0.8.2`。两个版本的历史记录兼容范围与验收步骤见 [异机验收](TESTING.md)。
 
 > 别装错：npm 上的 `dsh-agy-swarm`（0.4.0）和 `dsh-whalepod`（0.6.1）都是无关项目。本插件唯一正确的包名是 `@tigaly/dsh-whale-pod`。
 
@@ -36,7 +32,9 @@ dsh plugin --profile desktop add ./tigaly-dsh-whale-pod-0.8.2.tgz
 各自只改自己的测试文件，让验证者独立运行两组测试并报告结果。
 ```
 
-**自动**：根会话「模型与推理等级」菜单里打开「启用鲸群协作」（就在「启用智能体团队协作」下面一行）。开关按会话保存；之后正常发消息即自动按规则组队，手动 `/swarm` 仍可用，已有进行中的鲸群不会重复建队。
+**自动**：根会话「模型与推理等级」菜单里打开「启用鲸群协作」（就在「启用智能体团队协作」下面一行）。开关按会话保存，普通 fork 默认关闭；之后直接发消息即自动开班，手动 `/swarm` 仍可用，已有进行中的鲸群不会重复建队。
+
+例如已配置规则包含关键词 `API` 时，直接发送 `修复 API 并补回归测试` 即可命中。关键词是大小写不敏感的字面量子串，`任一 / 全部` 决定单条规则怎样命中，多条命中规则的成员按顺序合并。**无规则命中或 `autoAssign: false` 时也会开班，但先只有协调者和监控者，由协调者模型调用 `swarm_assign` 派工**；看到消息板不等于已经自动创建 worker，应检查成员目录。
 
 工作区侧边栏的会话行图标或「…」菜单里，可以直接在**右侧栏**打开鲸群概览/讨论板，不占主区。
 
@@ -90,15 +88,18 @@ dsh plugin --profile desktop add ./tigaly-dsh-whale-pod-0.8.2.tgz
 ## 已知边界
 
 - 正在 `running` 的回合不会被追溯打断：不投递、不推进游标、不发新帖，下一次投递/激活时才按黑名单拦。
-- 宿主原生 `model/selection` 的**写入不拦**（只记偏好）；插件在 7 处唤醒/换模落点做准入，别把界面上已显示的模型当成已获准入。
+- 宿主原生 `model/selection` 的**写入不拦**（只记偏好）；插件在各唤醒/换模落点做准入，别把界面上已显示的模型当成已获准入。
+- 自动入口只处理根会话的直接用户文本，目标最长 50,000 字符；纯附件消息不触发，自动路径也不把附件列表交给开班。需要显式随附件交接任务时使用 `/swarm <任务>`。
+- 有非协调者正在工作、投递/激活在途，或最近 `max(2 分钟, quietMs)` 内有帖子时，普通消息不会重复开班；停摆的旧 active board 可被新一轮替换。
 - 自动建队失败（如模型不在该 Provider 目录）只写宿主日志，不打断当前对话。
-- 只实测了 DSH 0.2.2-rc.5；0.2.3-alpha.4 未做真机验收。
+- 声明支持 DSH `0.2.2-rc.5` 与 `0.2.3-alpha.4`。当前候选版的真实 Host、Web、Provider 和模型结果必须分别按 [异机验收](TESTING.md) 记录；源码测试或单一通道结果不代表两套宿主都已通过。
 
 ## 文档
 
 - [交接与发布 SOP](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/HANDOFF.zh.md)：发布位、安装/回滚、迁移与已知坑
 - [架构设计](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/ARCHITECTURE.zh.md)：Host/Client 分层、投影与 Remote 契约
 - [异机验收](TESTING.md) · [组队预演](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/simulate.md) · [PR 验收单导出](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/ACCEPTANCE.zh.md)
+- [推荐功能 TODO](docs/功能TODO.md)
 - [变更记录](CHANGELOG.md)：0.7.x 起逐版本记录；更早版本的细节在 git 历史里
 
 ## 致谢

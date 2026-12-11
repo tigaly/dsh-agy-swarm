@@ -3,6 +3,7 @@
 import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { currentPass, deliveryFacts, recordedVerdict, reviewOf } from '../src/facts.js'
 import { sameFile } from './file-identity.mjs'
 
 const USAGE = `Usage:
@@ -45,6 +46,7 @@ const SCHEMA = {
       cursor: 'non-negative integer',
       report: 'non-negative integer; latest report post number, or 0',
       verdict: 'pending | changes | pass',
+      briefNo: 'positive integer (optional); current assignment post',
       reviewer: 'string (optional in the schema; expected for workers)',
       displayName: 'string (optional)',
       group: 'string (optional)',
@@ -75,6 +77,7 @@ const SCHEMA = {
       to: 'string[]',
       kind: 'goal | brief | post | report | review | monitor | notice | finish',
       text: 'string',
+      fact: 'optional typed brief, report, review, or retirement metadata; old snapshots use numbered posts',
     },
   },
   reportConvention: {
@@ -162,15 +165,14 @@ export function extractReportSections(text) {
   let current = null
   let fence = ''
   for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
-    // 代码围栏里是示例或原文，不是报告结构：报告贴出来的 `Tests: PASS` 不能变成命令结果
-    // （v0.7.11 评审 P1）。只更新围栏状态，围栏外的行才参与段落识别。
-    const marker = /^\s*(`{3,}|~{3,})/.exec(line)
-    if (marker) {
-      if (!fence) fence = marker[1]
-      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length) fence = ''
+    if (fence) {
+      const close = /^\s*(`{3,}|~{3,})\s*$/.exec(line)
+      if (close && close[1][0] === fence[0] && close[1].length >= fence.length) fence = ''
+      else if (current) buckets[current].push(line)
       continue
     }
-    if (fence) continue
+    const open = /^\s*(`{3,}|~{3,})/.exec(line)
+    if (open) { fence = open[1]; continue }
     const heading = sectionHeading(line)
     if (heading) {
       current = heading.section
@@ -184,32 +186,10 @@ export function extractReportSections(text) {
   return result
 }
 
-function parseReview(post, workers) {
-  const text = typeof post?.text === 'string' ? post.text : ''
-  const exact = text.match(/^\s*@([a-z][a-z0-9-]{0,31})\s+#(\d+)\s+\[(changes|pass)\]\s*([\s\S]*)$/i)
-  let workerName = exact?.[1] || ''
-  let report = exact ? Number(exact[2]) : 0
-  let verdict = exact?.[3]?.toLowerCase() || ''
-  let evidence = exact?.[4]?.trim() || ''
-  let recognized = Boolean(exact)
-  if (!recognized) {
-    const loose = text.match(/\[(changes|pass)\]\s*([\s\S]*)$/i)
-    verdict = loose?.[1]?.toLowerCase() || ''
-    evidence = loose?.[2]?.trim() || text.trim()
-    const mention = text.match(/@([a-z][a-z0-9-]{0,31})/i)
-    const number = text.match(/#(\d+)/)
-    workerName = mention?.[1] || ''
-    report = number ? Number(number[1]) : 0
-  }
-  const worker = workers.find(member => member.name === workerName)
-  if (!worker && !workerName) {
-    const recipients = Array.isArray(post?.to) ? post.to : []
-    const candidates = recipients.filter(name => workers.some(member => member.name === name))
-    if (candidates.length === 1 && verdict === 'changes') {
-      workerName = candidates[0]
-    }
-  }
-  return { post, workerName, report, verdict, evidence, recognized, worker }
+function parseReview(post) {
+  const data = reviewOf(post)
+  return { post, workerName: data?.workerName || '', report: data?.reportNo || 0,
+    verdict: data?.verdict || '', evidence: data?.evidence || '', recognized: Boolean(data) }
 }
 
 function noRisk(text) {
@@ -275,22 +255,24 @@ export function renderAcceptance(input) {
   const latestAt = [...posts].reverse().find(post => hasText(post.at))?.at || '—'
 
   const workers = members.filter(member => member.role === 'worker')
+  if (board.phase === 'complete' && !workers.some(member => member.state !== 'killed')) {
+    gap('完成轮次缺少在任执行者，无法核实交付。')
+  }
   const reports = posts.filter(post => post.kind === 'report')
   const reviewPosts = posts.filter(post => post.kind === 'review')
-  const reviews = reviewPosts.map(post => parseReview(post, workers))
-  // 「有证据的通过」必须是：目标报告号匹配、作者是成员表里的验收者、证据正文非空。
-  // 原验收员退员、换接替者后宿主保留原签收，所以那位已退员（killed）验收者的历史 pass 仍然有效；
-  // 但没写证据的 `[pass]` 不算「最终通过」（v0.7.11 评审 C）。
-  const verifierMembers = new Map(members.filter(member => member.role === 'verifier').map(member => [member.name, member]))
-  const evidencePass = member => [...reviews].reverse().find(review => review.workerName === member.name
-    && review.verdict === 'pass' && review.report === member.report && hasText(review.evidence)
-    && verifierMembers.has(review.post.from)
-    && (!hasText(member.reviewer) || review.post.from === member.reviewer
-      || verifierMembers.get(review.post.from)?.state === 'killed'))
+  const reviews = reviewPosts.map(parseReview)
+  const reviewersAtPost = new Map()
+  const facts = new Map(workers.map(worker => [worker, deliveryFacts(worker, posts, members, reviewersAtPost)]))
+  if ([...facts.values()].some(chain => !chain.ordered)) gap('帖子编号缺失、重复或顺序错误，无法从快照核实签收。')
+  const evidencePass = member => {
+    const chain = facts.get(member)
+    if (!currentPass(member, chain)) return null
+    return parseReview(chain.review)
+  }
   // 成员表里找不到作者的报告仍要出现在验收单里：导入的快照可能缺成员，静默丢掉会更危险。
-  const orphanReports = reports.filter(post => !members.some(member => member.name === post.from))
+  const orphanReports = reports.filter(post => !workers.some(member => member.name === post.from))
   for (const post of orphanReports) {
-    gap(`报告 ${postLabel(post)} 的作者 ${display(post.from)} 不在成员表中，未归入任何成员；原文保留在「无法归属的报告」。`)
+    gap(`报告 ${postLabel(post)} 的作者 ${display(post.from)} 不在成员表中的 worker 之列，未归入任何执行者；原文保留在「无法归属的报告」。`)
   }
   const risks = []
   const riskSet = new Set()
@@ -350,7 +332,8 @@ export function renderAcceptance(input) {
     const ownReviews = reviews.filter(review => review.workerName === member.name)
     lines.push(`### ${memberLabel(member)}`, '')
     lines.push(`- 任务简报：${member.brief ? member.brief.replace(/\r?\n/g, '<br>') : '—'}`)
-    lines.push(`- 当前报告：${postNumber(member.report)}；当前结论：${display(member.verdict)}；指定验证者：${hasText(member.reviewer) ? `@${member.reviewer}` : '—'}`)
+    const verdict = recordedVerdict(member, facts.get(member))
+    lines.push(`- 当前报告：${postNumber(member.report)}；当前结论：${verdict === 'unverified' ? '无法核实' : display(verdict)}；指定验证者：${hasText(member.reviewer) ? `@${member.reviewer}` : '—'}`)
     lines.push('')
     lines.push('| 报告 | 时间 | 改动 | 命令与结果 |', '| --- | --- | --- | --- |')
     if (!ownReports.length) lines.push('| — | — | — | — |')
@@ -360,15 +343,18 @@ export function renderAcceptance(input) {
       if (!sections.checks) gap(`报告 ${postLabel(post)}（${memberLabel(member)}）未标注「命令与结果 / Tests」段落；请查看报告原文。`)
       lines.push(`| ${postNumber(post.no)} | ${markdownCell(post.at)} | ${markdownCell(sections.changes)} | ${markdownCell(sections.checks)} |`)
     }
-    const currentRisks = extractReportSections(ownReports.at(-1)?.text).risks
-    if (currentRisks && !noRisk(currentRisks)) risk(`${memberLabel(member)} 最新报告 ${postLabel(ownReports.at(-1))}：${currentRisks.replace(/\r?\n/g, '；')}`)
-    lines.push('')
-    if (ownReviews.length) {
-      const rework = ownReviews.filter(review => review.verdict === 'changes')
-      const finalPass = evidencePass(member)
-      lines.push(`- 返工项：${rework.length ? rework.map(review => `${postLabel(review.post)} ${review.evidence || '—'}`).join('；') : '—'}`)
-      lines.push(`- 最终通过：${finalPass ? `${postLabel(finalPass.post)}（报告 ${postNumber(finalPass.report)}）${finalPass.evidence || '—'}` : '—'}`, '')
+    const currentReport = ownReports.find(post => post.no === member.report)
+    const currentRisks = extractReportSections(currentReport?.text).risks
+    if (currentReport && !currentRisks) {
+      gap(`报告 ${postLabel(currentReport)} 未声明风险，无法从快照核实剩余风险。`)
+      risk(`${memberLabel(member)} 当前报告的剩余风险未知。`)
     }
+    if (currentRisks && !noRisk(currentRisks)) risk(`${memberLabel(member)} 当前报告 ${postLabel(currentReport)}：${currentRisks.replace(/\r?\n/g, '；')}`)
+    lines.push('')
+    const rework = ownReviews.filter(review => review.verdict === 'changes')
+    const finalPass = evidencePass(member)
+    lines.push(`- 返工项：${rework.length ? rework.map(review => `${postLabel(review.post)} ${review.evidence || '—'}`).join('；') : '—'}`)
+    lines.push(`- 最终通过：${finalPass ? `${postLabel(finalPass.post)}（报告 ${postNumber(finalPass.report)}）${finalPass.evidence || '—'}` : '—'}`, '')
     for (const post of ownReports) {
       lines.push('<details>', `<summary>报告 ${postLabel(post)} 原文 · ${htmlText(display(post.at))}</summary>`, '', fence(post.text), '', '</details>', '')
     }
@@ -383,7 +369,11 @@ export function renderAcceptance(input) {
     if (!review.recognized) gap(`评审 ${postLabel(review.post)} 不符合「@成员 #报告号 [changes|pass] 证据」格式，关联信息可能不完整。`)
     if (!verifier || verifier.role !== 'verifier') gap(`评审 ${postLabel(review.post)} 的作者 ${display(review.post.from)} 不是成员表中的 verifier，独立性无法确认。`)
     if (!worker) gap(`评审 ${postLabel(review.post)} 未能关联成员表中的 worker。`)
-    else if (hasText(worker.reviewer) && worker.reviewer !== review.post.from) gap(`评审 ${postLabel(review.post)} 的作者 @${review.post.from} 不是 ${memberLabel(worker)} 指定的 @${worker.reviewer}。`)
+    else {
+      const assigned = reviewersAtPost.get(review.post)
+      if (!assigned) gap(`评审 ${postLabel(review.post)} 的历史指派无法核实。`)
+      else if (assigned !== review.post.from) gap(`评审 ${postLabel(review.post)} 的作者 @${review.post.from} 不是 ${memberLabel(worker)} 指定的 @${assigned}。`)
+    }
     if (worker && review.report && !reports.some(post => post.no === review.report && post.from === worker.name)) gap(`评审 ${postLabel(review.post)} 引用的报告 ${postNumber(review.report)} 未在 ${memberLabel(worker)} 的交付中找到。`)
     lines.push(`| ${postNumber(review.post.no)} | ${markdownCell(review.post.at)} | ${markdownCell(hasText(review.post.from) ? `@${review.post.from}` : '—')} | ${markdownCell(review.workerName ? `@${review.workerName}` : '—')} | ${postNumber(review.report)} | ${markdownCell(review.verdict)} | ${markdownCell(review.evidence || review.post.text)} |`)
   }
@@ -393,7 +383,7 @@ export function renderAcceptance(input) {
   if (!finishPosts.length) lines.push('—', '')
   for (const post of finishPosts) lines.push(`- ${postLabel(post)} · ${display(post.at)} · ${display(post.from)}：${display(post.text)}`, '')
   lines.push('## 未完成与风险', '')
-  if (!risks.length) lines.push('- 无（仅依据当前快照；不包含快照之外的检查。）')
+  if (!risks.length) lines.push(gaps.length ? '- 无法核实，见数据缺口。' : '- 无（仅依据当前快照；不包含快照之外的检查。）')
   else for (const item of risks) lines.push(`- ${item}`)
   if (orphanReports.length) {
     lines.push('', '## 无法归属的报告', '')

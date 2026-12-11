@@ -1,8 +1,8 @@
 # Whale Pod 交接与发布 SOP
 
-> **0.8.3 交接**　源码已基于 0.8.2 更新至 0.8.3 并完成 RC 真机验收（普通消息自动组队 + 真实模型调用）。下方保留的历史版本记录只用于对照，当前发布事实以 0.8.3 各行及实际回读为准；本版验证边界与异机步骤见 [TESTING.md](../TESTING.md)，源码部署步骤见第 4 节。
+> **0.8.5 交接**　源码已基于 0.8.4 更新至 0.8.5（右栏独立滚动、头像直达子会话、等待原因与交付详情）。下方历史版本记录只用于对照，当前发布事实以 0.8.5 各行及实际回读为准；本版验证边界与异机步骤见 [TESTING.md](../TESTING.md)，源码部署步骤见第 4 节。
 
-> 文档基线：当前源码为 **`@tigaly/dsh-whale-pod` 0.8.5**，已发 npm `next` 并装进本机 desktop profile；`latest` 仍是 0.8.3，待真机确认右栏滚动/头像跳转后提升。0.8.0 因 Typert namespace 崩溃已 deprecated。
+> 文档基线：当前源码为 **`@tigaly/dsh-whale-pod` 0.8.5**，已正式发布（npm `latest` + GitHub Release `v0.8.5` 并装进本机 desktop profile）；右栏滚动/头像跳转/等待卡三项待用户真机确认。0.8.0 因 Typert namespace 崩溃已 deprecated。
 >
 > 更早的发布基线：**0.7.11**，`master@99b48c5`（tag `v0.7.11`）。
 >
@@ -20,13 +20,13 @@
 
 | 项 | 当前事实 | 接手后先做什么 |
 | --- | --- | --- |
-| 版本 | 当前 `package.json` 为 **0.8.3**，`name` 为 **`@tigaly/dsh-whale-pod`**，已发布（npm `latest` + GitHub Release + tag `v0.8.3`）。Loader `id: agy-swarm` 不变。0.8.0 因 Typert namespace 崩溃不可用，已 deprecated。F2 为**右侧栏标签**（会话行/行菜单 → 右栏四页）。0.8.1 全面评审的 2.1–2.8 与候选实现对应关系见 `docs/候选版修复对照.md`，仍须按 `TESTING.md` 留下真实结果。 | README 位于 tgz 内，文档变更后必须重新 pack；不要复用文档修改前计算的字节数或 hash。 |
-| Git | 0.8.3 已推送：annotated tag `v0.8.3`；上一已发布 tag 为 `v0.8.2`。 | 改动后重新核对 `git rev-parse HEAD origin/master` 与 `git ls-remote --tags origin v0.8.3`，不要复用同名 tag。 |
-| GitHub Release | `v0.8.3` 已发布（<https://github.com/tigaly/dsh-agy-swarm/releases/tag/v0.8.3>），资产 `tigaly-dsh-whale-pod-0.8.3.tgz` 为 **1,034,995 B**，`gh release view v0.8.3 --json assets` 回读 `digest = sha256:1a3f6b099b141e12ca6ee2d2a6e5b798fe0f6c93b55afe99dc087b7359f993a6`，与本地文件一致。创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 后续补丁要重新打包并 bump 版本；不要覆盖同名 tag/资产。GitHub 直连偶发 `Recv failure`/`Could not connect`，push 与 `gh` 都需要重试并回读确认。 |
-| npm | `@tigaly/dsh-whale-pod@0.8.3` 已发布，`dist-tags` 的 `latest` 与 `next` 均为 `0.8.3`；`0.8.0` 已 `npm deprecate`（Typert namespace 崩溃）。安装命令：`dsh plugin --profile <p> add @tigaly/dsh-whale-pod@0.8.3`。注意本机默认 registry 是华为镜像（只读），发布必须显式 `--registry=https://registry.npmjs.org`（`publishConfig.registry` 已固定该值）。 | 同名版本不可覆盖；发布失败先回读 registry 实际状态，再决定补丁版本。`npm publish <dir>/x.tgz` 会把路径当 git spec，必须用 `./dist/x.tgz` 或绝对路径。 |
-| 本地包 | 最终发版包为 `dist/tigaly-dsh-whale-pod-0.8.3.tgz`，**1,034,995 B**，SHA-256 `1a3f6b099b141e12ca6ee2d2a6e5b798fe0f6c93b55afe99dc087b7359f993a6`；从 registry `npm pack` 回来与本地逐字节一致。`dist/` 被 gitignore。 | Release、npm、Confluence 与 profile 必须使用同一组字节/hash；上传或安装后回读核对，不再改动包内 README/TESTING。 |
+| 版本 | 当前 `package.json` 为 **0.8.5**，`name` 为 **`@tigaly/dsh-whale-pod`**，已发布（npm `latest` + GitHub Release + tag `v0.8.5`）。Loader `id: agy-swarm` 不变。0.8.0 因 Typert namespace 崩溃不可用，已 deprecated。F2 为**右侧栏标签**（会话行/行菜单 → 右栏四页）。0.8.1 全面评审的 2.1–2.8 与候选实现对应关系见 `docs/候选版修复对照.md`，仍须按 `TESTING.md` 留下真实结果。 | README 位于 tgz 内，文档变更后必须重新 pack；不要复用文档修改前计算的字节数或 hash。 |
+| Git | 0.8.5 已推送：annotated tag `v0.8.5` → `bbaf4d8`；上一已发布 tag 为 `v0.8.3`。 | 改动后重新核对 `git rev-parse HEAD origin/master` 与 `git ls-remote --tags origin v0.8.5`，不要复用同名 tag。 |
+| GitHub Release | `v0.8.5` 已发布（<https://github.com/tigaly/dsh-agy-swarm/releases/tag/v0.8.5>），资产 `tigaly-dsh-whale-pod-0.8.5.tgz` 为 **1,043,226 B**，`gh release view v0.8.5 --json assets` 回读 `digest = sha256:24b2eb32e9e38b4935e1427cbcd026abc18caa46606e8dd2f7bb300f5d3ba89e`，与本地文件一致。创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 后续补丁要重新打包并 bump 版本；不要覆盖同名 tag/资产。GitHub 直连偶发 `Recv failure`/`Could not connect`，push 与 `gh` 都需要重试并回读确认。 |
+| npm | `@tigaly/dsh-whale-pod@0.8.5` 已发布，`dist-tags` 的 `latest` 与 `next` 均为 `0.8.5`；`0.8.0` 已 `npm deprecate`（Typert namespace 崩溃）。安装命令：`dsh plugin --profile <p> add @tigaly/dsh-whale-pod@0.8.5`。注意本机默认 registry 是华为镜像（只读），发布必须显式 `--registry=https://registry.npmjs.org`（`publishConfig.registry` 已固定该值）。 | 同名版本不可覆盖；发布失败先回读 registry 实际状态，再决定补丁版本。`npm publish <dir>/x.tgz` 会把路径当 git spec，必须用 `./dist/x.tgz` 或绝对路径。 |
+| 本地包 | 最终发版包为 `dist/tigaly-dsh-whale-pod-0.8.5.tgz`，**1,043,226 B**，SHA-256 `24b2eb32e9e38b4935e1427cbcd026abc18caa46606e8dd2f7bb300f5d3ba89e`；从 registry `npm pack` 回来与本地逐字节一致。`dist/` 被 gitignore。 | Release、npm、Confluence 与 profile 必须使用同一组字节/hash；上传或安装后回读核对，不再改动包内 README/TESTING。 |
 | Confluence | 页面 **461473105**（`http://conf.cmss.com/pages/viewpage.action?pageId=461473105`）子页 **461473105 v29** 与父页 **457936594 v11** 已改为**版本无关**的稳定页：只写 npm 通用安装（不带版本号）、零附件、5 张外链截图，版本与发布信息指向 npm/GitHub；因此常规发版**不需要**再改 Confluence。`verify --hash` 为 **ALL PASS**，tgz 回环 SHA-256 一致。 | 下次更新前先 `get` 回读版本与附件；更新后立刻 `verify --hash`，删旧包走 `DELETE /rest/api/content/{attachmentId}`（`conf_client` 无 delete 子命令，用 `cli.s.delete`）。 |
-| Desktop profile | desktop `package.json` spec 指向 `dist/tigaly-dsh-whale-pod-0.8.3-rc.1.tgz`（0.8.3 与 rc.1 运行时字节相同，未重装）、`pnpm-lock.yaml` 已同步、`dsh.profile.bundles` 与 `- id: agy-swarm` 覆盖行的顶层 `name` 均为新包名；重启后设置页/右栏/旧 board、普通消息自动组队与真实模型调用由用户验收通过。 | 核对 `$DSH_HOME/profiles/<profile>/package.json`、lockfile、`cordis.patch.yml`、`node_modules/` 与上述 hash；重启后按 TESTING 验收，不把安装成功等同于 GUI 已验收。 |
+| Desktop profile | desktop `package.json` spec 指向 `dist/tigaly-dsh-whale-pod-0.8.5.tgz`（已重装并重启）、`pnpm-lock.yaml` 已同步、`dsh.profile.bundles` 与 `- id: agy-swarm` 覆盖行的顶层 `name` 均为新包名；重启后设置页/右栏/旧 board、普通消息自动组队与真实模型调用已由用户确认；0.8.5 的右栏滚动、头像跳转与等待卡三项待用户当次确认。 | 核对 `$DSH_HOME/profiles/<profile>/package.json`、lockfile、`cordis.patch.yml`、`node_modules/` 与上述 hash；重启后按 TESTING 验收，不把安装成功等同于 GUI 已验收。 |
 | 用户验收 | 自动化与真实 Edge 全绿不替代真机观感验收；0.7.5～0.7.11 的宿主端修复需要重启 DSH 才生效。 | 安装最终包并重启后核对进程 StartTime、GUI 地址、`设置 → 鲸群`、两个侧边栏入口（应打开**右侧栏**鲸群标签）、右栏四页与页签记忆。 |
 
 > **0.8.3 发布物复核（2026-12-11）**　官方 tgz 与本地 dist 的 SHA-256 均为 `1a3f6b099b141e12ca6ee2d2a6e5b798fe0f6c93b55afe99dc087b7359f993a6`，共 **40 个文件**，包含 `docs/功能TODO.md`。与发布提交 `db55015` 对比，`TESTING.md` 和该 TODO 仍有 rc 版本文字；后续文档修正不在已发布的 0.8.3 tgz 内。若要让包内文档也消除这些残留，必须另发补丁版本并重打、回读，不得覆盖 0.8.3 或把后续提交声称为其原有内容。
@@ -65,7 +65,7 @@ dsh --profile web --dump-config
 
 ### 1.15 0.8.0 事故与 0.8.1 修复（2026-12-11）
 
-**0.8.0 不可用，已从 npm 标为 deprecated；当时 latest 指向 0.8.1，现为 0.8.3。** 已装 0.8.0 的机器会出现 `typert: invalid invocation namespace "@tigaly/dsh-whale-pod"`，设置页读不到鲸群配置，客户端装载失败，只能禁用插件才能启动 DSH。
+**0.8.0 不可用，已从 npm 标为 deprecated；当时 latest 指向 0.8.1，现为 0.8.5。** 已装 0.8.0 的机器会出现 `typert: invalid invocation namespace "@tigaly/dsh-whale-pod"`，设置页读不到鲸群配置，客户端装载失败，只能禁用插件才能启动 DSH。
 
 根因：Typert 的 namespace / Cordis service key 只接受 `/^[A-Za-z0-9_$.-]+$/`（`dsh-typert-registry` 的 `validateWireName`），0.8.0 把带 `@` 与 `/` 的 npm 包名直接当 RPC 标识使用。
 
@@ -146,7 +146,7 @@ npm pack --dry-run --ignore-scripts --json
 
 ## 4. 本地安装、备份、重启与回滚
 
-### 4.1 源码安装与备份（0.8.3）
+### 4.1 源码安装与备份（0.8.5）
 
 在目标机关闭对应 profile 的 DSH，使用含开发依赖的源码检出运行 `PROFILE=desktop ./tools/install-local.sh`。脚本执行源码回归，把 tgz 打到唯一目录，并把 profile 的 manifest、patch、锁文件备份到脚本打印的目录。迁移助手先检查包身份与 YAML 的目标行，保留其他 bundle 顺序、配置键和注释，将 tgz 记成不可变的本地 file spec。
 
@@ -308,7 +308,7 @@ for a in atts:
 
 ## 9. README / TESTING 事实修正记录
 
-> 本节是 **0.6.x 的历史修正记录**，不是 0.8.3 的当前版本号或待办。当前安装包、自动组队、Remote 参数与验收边界以 `README.md`、`TESTING.md` 和 `ARCHITECTURE.zh.md` 为准。
+> 本节是 **0.6.x 的历史修正记录**，不是 0.8.5 的当前版本号或待办。当前安装包、自动组队、Remote 参数与验收边界以 `README.md`、`TESTING.md` 和 `ARCHITECTURE.zh.md` 为准。
 
 | 文件 | 改前 | 改后与依据 |
 | --- | --- | --- |

@@ -131,8 +131,8 @@ Host 另观察 `plugin:worktree/created`。只有标记为 `isolated` 的当前�
 
 成员身份有两个字段，职责严格分开：
 
-- `name`：ASCII 别名，`[a-z][a-z0-9-]{0,31}`，承担 `@提及`、唤醒、验收匹配与 `recipients()` 精确匹配。**永不用于展示以外的逻辑。**
-- `displayName`：可选、可中文、24 字上限（`sanitizeDisplayName()` 去掉控制字符并折叠空白），只影响界面文字。
+- `name`：ASCII 别名，`[a-z][a-z0-9-]{0,31}`，承担 `@提及`、唤醒、验收匹配与 `recipients()` 精确匹配，是稳定的协议身份；界面中的 `@别名` 也来自它。
+- `displayName`：可选、可中文、24 字上限（`sanitizeDisplayName()` 去掉控制字符并折叠空白），只影响界面文字，**永不用于展示以外的逻辑**。
 
 数据链（0.7.1 修复后）：
 
@@ -222,7 +222,8 @@ Host 返回容量或关闭中的错误时，公开任务保留在 outbox，等�
 ### 5.2 交付状态机
 
 ```text
-worker swarm_report(evidence)
+worker swarm_report({ brief: <已收简报帖号>, evidence })
+  → Host 校验简报版本、成员身份和收件游标
   → report=<新帖号>, verdict=pending
   → 只有该 worker 的 assigned verifier 可 swarm_review
 
@@ -354,8 +355,8 @@ Host 配置上限以 `src/config.js` 为准：50 条规则、每规则 32 个 wo
 | 层级 | 命令 | 能证明什么 | 不能替代什么 |
 | --- | --- | --- | --- |
 | 语法 | `npm run check` | Host/Client 入口可解析 | 不执行行为 |
-| 主套件 | `npm test` | 协议、配置、运行内存模型、Client 纯函数和静态预览契约 | 未设环境变量时 14 个真实 Edge 场景会跳过 |
-| 真实 Edge | `SWARM_PREVIEW_BROWSER_TEST=1 node --test test/visual/preview-harness.test.mjs` | 真实渲染、滚动、回放、全屏、圆形节点与设置失败态 | fake Remote 不证明真实 Host、Provider 或持久化 |
+| 主套件 | `npm test` | 协议、配置、运行内存模型、Client 纯函数和静态预览契约 | 当前未设环境变量时共 15 个真实 Edge 场景跳过：preview-harness 14 个、whale-ui 右栏 1 个 |
+| 真实 Edge | `SWARM_PREVIEW_BROWSER_TEST=1 npm test`；也可按 `TESTING.md` 单跑浏览器文件 | 真实渲染、滚动、回放、全屏、圆形节点、设置失败态与右栏布局 | fake Remote 不证明真实 Host、Provider 或持久化 |
 | 异机验收 | 按 `TESTING.md` | 真实 DSH RC/Alpha、模型、profile、重开恢复和 GUI 操作 | 必须由实际目标环境执行并记录版本与结果 |
 
-发布包只包含 `package.json files[]` 白名单中的运行时、头像、`README.md` 与 `TESTING.md`；`docs/`、`test/`、`tools/` 属于源码仓库，不在 0.6.3 tgz 内。发布 SOP 和当前未完成项见 [HANDOFF.zh.md](HANDOFF.zh.md)。
+发布包以 `package.json files[]` 为准：除运行时和头像外，当前还包含 `README.md`、`TESTING.md`、`CHANGELOG.md`、`docs/images/` 与 `docs/功能TODO.md`。`test/`、`tools/` 和其余开发文档不随 tgz 提供，须从源码检出运行；用 `npm pack --dry-run --ignore-scripts --json` 复核当次实际内容。发布 SOP 和当前未完成项见 [HANDOFF.zh.md](HANDOFF.zh.md)。

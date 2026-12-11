@@ -306,6 +306,8 @@ for a in atts:
 
 ## 9. README / TESTING 事实修正记录
 
+> 本节是 **0.6.x 的历史修正记录**，不是 0.8.3-rc.1 的当前版本号或待办。当前安装包、自动组队、Remote 参数与验收边界以 `README.md`、`TESTING.md` 和 `ARCHITECTURE.zh.md` 为准。
+
 | 文件 | 改前 | 改后与依据 |
 | --- | --- | --- |
 | `README.md` | 安装示例为 0.4.1。 | 改为 0.6.3，与 `package.json` 一致。 |

@@ -138,7 +138,7 @@ npm run release:check -- --channel alpha --runtime /path/to/alpha/dsh/index.js -
 
 ### 会话面板与关系图的真实浏览器回归
 
-`test/visual/preview-harness.test.mjs` 含 4 项静态契约检查和 14 项真实 Edge（headless + CDP）场景。真实浏览器部分直接对渲染后的会话面板发滚轮事件、测量页签位置、全屏容器尺寸和圆形节点/圆内头像比例，不使用 mock 浏览器。React UMD 从仓库 `node_modules`、DSH profile 或 `N:\pi-tmp\swarm-preview-deps` 自动探测。
+`test/visual/preview-harness.test.mjs` 含 4 项静态契约检查和 14 项真实 Edge（headless + CDP）场景；`test/whale-ui.test.mjs` 另有 1 项右栏真实 Edge 场景。因此当前完整 `npm test` 在未设置环境变量时应跳过 15 项真实 Edge，而不是把旧的 14 项计数当固定契约。真实浏览器部分直接对渲染后的会话面板发滚轮事件、测量页签位置、全屏容器尺寸和圆形节点/圆内头像比例，不使用 mock 浏览器。React UMD 从仓库 `node_modules`、DSH profile 或 `N:\pi-tmp\swarm-preview-deps` 自动探测。
 
 ```sh
 SWARM_PREVIEW_BROWSER_TEST=1 node --test test/visual/preview-harness.test.mjs

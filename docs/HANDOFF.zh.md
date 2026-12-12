@@ -1,22 +1,18 @@
 # Whale Pod 交接与发布 SOP
 
-## 当前正式版 0.8.8
+## 当前正式版 0.8.9
 
-0.8.8 在 0.8.7 之上加了一处纯客户端功能：关系图连线上的**帖号徽标**（点击/Enter/空格跳到讨论板原帖），并解决密集图下的徽标碰撞。
+0.8.9 在 0.8.8 之上只改客户端头像：成员按 \`route.model\` 取角色（上游一个模型一个角色），认不出才按名字哈希；协调者固定 0 号。
 
 | 项 | 当前事实 |
 | --- | --- |
-| 版本 | `package.json` 为 **0.8.8** |
-| Git | master `e6ba484`；annotated tag `v0.8.8`（tag 对象 `ab047163`）→ `e6ba484`；上一正式 tag `v0.8.7`（`348b2f2d`）→ `e675978` |
-| npm | `dist-tags`：**`latest` = `next` = 0.8.8**；registry 回读 tarball 与本地逐字节一致 |
-| GitHub | Release <https://github.com/tigaly/dsh-agy-swarm/releases/tag/v0.8.8>，`draft=false`、`prerelease=false`；资产 **1,061,573 B**，`digest = sha256:0db8de765489158774837d6fc032b589db508323bd35b11b26c15c56664bb00e` |
-| 本地包 | `dist/tigaly-dsh-whale-pod-0.8.8.tgz`，同上 hash（`dist/` 被 gitignore） |
-| Desktop profile | 已装 **0.8.8**，备份目录 `D:\DSH_HOME\backups\install-desktop-20261212-18*` |
-| 验证 | 默认 **307 项 / 278 通过 / 0 失败 / 29 项 Edge 条件跳过**；真实 Edge **307/307/0/0**；独立复验：语义+几何矩阵 90/90、点击/键盘 28/28、密集守卫 20/20 |
-| 密集图取舍 | 9 成员 / 72 条有向边：四种视图 0 碰撞；可见徽标 1100 全屏 41/72（56.9%）、800×520 全屏 60/72（83.3%）、主区与 380 侧栏 100%。被隐藏的边可从连线 tooltip 读到首个相关帖 + 完整帖序 + 次数；键盘/读屏无直达入口（已知边界） |
-| 后续建议 | `test/client.test.mjs` 密集用例的 `edges.length >= 40` 可收紧为精确 72；结构边 tooltip 措辞已改为「首个相关帖」 |
-
-工作树历史：`e675978`（0.8.7）→ `e6ba484`（0.8.8 帖号徽标）。
+| 版本 | \`package.json\` 为 **0.8.9** |
+| Git | master \`9f75a22\`；annotated tag \`v0.8.9\` → \`9f75a22\` |
+| npm | \`latest\` = \`next\` = 0.8.9；registry 回读与本地逐字节一致（1,063,936 B / \`0da5a29e…\`） |
+| GitHub | Release \`v0.8.9\`，\`draft=false\`，资产 digest 同上 |
+| Desktop profile | 已装 0.8.9 |
+| 验证 | 默认 308 / 279 / 0 / 29；真实 Edge 308/308/0/0 |
+| 已知缺口 | 历史子智能体无法删除、原生列表无法倒序：\`sessions\`/\`agents\` 无 remove，\`subagents\` 只有 interrupt 与整树 drainDescendants，客户端只有 \`conversation.session.header.actions.subagent.footer\` 一个子智能体槽位 |
 
 > **发布顺序教训**：`gh release create vX` 会在远端**按默认分支 HEAD 自动建同名轻量 tag**。正确顺序是 **本地 `git tag -a` → `git push origin vX` → 再 `gh release create vX`**；若先建 Release 后补 tag，必须删远端 tag 重推 annotated tag，此时 Release 会退化成 draft（`untagged-…`），需 `gh release edit vX --draft=false` 重新挂回。
 

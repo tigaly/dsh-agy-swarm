@@ -129,3 +129,56 @@ test('R7 strict release mode fails when a supported channel has no runtime', () 
   assert.equal(diagnostic.status, 0)
   assert.match(diagnostic.stdout, /2 skipped/)
 })
+
+// tools/api-push.mjs 是 443 被阻断时的等价推送路径：预检必须零副作用、零凭据，
+// 且预检算出的提交/父提交/文件必须与本地 git 事实一致，否则测试没有意义。
+const API_PUSH = fileURLToPath(new URL('../../tools/api-push.mjs', import.meta.url))
+const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url))
+
+test('api-push dry-run plans the current commit without credentials or network', () => {
+  const env = { ...process.env }
+  for (const name of ['GITHUB_TOKEN', 'GH_TOKEN']) delete env[name]
+  const run = spawnSync(process.execPath, [API_PUSH, '--dry-run'], { encoding: 'utf8', env, cwd: REPO_ROOT })
+  assert.equal(run.status, 0, run.stderr)
+  const plan = JSON.parse(run.stdout)
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', cwd: REPO_ROOT }).stdout.trim()
+  const parent = spawnSync('git', ['rev-parse', 'HEAD^'], { encoding: 'utf8', cwd: REPO_ROOT }).stdout.trim()
+  assert.equal(plan.mode, 'dry')
+  assert.equal(plan.commit, head)
+  assert.equal(plan.parent, parent)
+  assert.equal(plan.owner, 'tigaly')
+  assert.equal(plan.name, 'dsh-agy-swarm')
+  assert.ok(plan.files.length > 0, 'a commit must change at least one file')
+  assert.equal(plan.tag, null)
+})
+
+test('api-push parses flags, accepts ssh and https remotes, and rejects unknown options', async () => {
+  const { parseArgs, parseRemote, collectLocal } = await import(pathToFileURL(API_PUSH).href)
+  assert.equal(parseArgs([]).mode, 'dry')
+  assert.equal(parseArgs(['--push']).mode, 'push')
+  assert.equal(parseArgs(['--commit=abc123']).commit, 'abc123')
+  assert.equal(parseArgs(['--tag', '-']).tag, '')
+  assert.equal(parseArgs(['--tag', 'v0.8.6']).tag, 'v0.8.6')
+  assert.throws(() => parseArgs(['--nope']), error => error.usage === true)
+  assert.deepEqual(parseRemote('git@github.com:tigaly/dsh-agy-swarm.git'), { owner: 'tigaly', name: 'dsh-agy-swarm' })
+  assert.deepEqual(parseRemote('https://github.com/tigaly/dsh-agy-swarm'), { owner: 'tigaly', name: 'dsh-agy-swarm' })
+  assert.throws(() => parseRemote('D:/some/local/path'))
+
+  const plan = collectLocal({ repo: REPO_ROOT, commit: 'HEAD' })
+  assert.equal(plan.localTree, spawnSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8', cwd: REPO_ROOT }).stdout.trim())
+  assert.equal(plan.parentTree, spawnSync('git', ['rev-parse', 'HEAD^^{tree}'], { encoding: 'utf8', cwd: REPO_ROOT }).stdout.trim())
+  for (const file of plan.files) {
+    assert.equal(file.sha, spawnSync('git', ['rev-parse', `HEAD:${file.path}`], { encoding: 'utf8', cwd: REPO_ROOT }).stdout.trim())
+    assert.ok(file.bytes > 0, `${file.path} must have content`)
+  }
+  // annotated tag 的 tagger 与消息必须能原样复刻；没有本地 tag 时跳过（干净检出可能不带标签）。
+  const tagName = 'v0.8.6'
+  const hasTag = spawnSync('git', ['rev-parse', '--verify', '--quiet', `refs/tags/${tagName}`], { cwd: REPO_ROOT }).status === 0
+  if (hasTag) {
+    const withTag = collectLocal({ repo: REPO_ROOT, commit: tagName, tag: tagName })
+    assert.equal(withTag.commitSha, spawnSync('git', ['rev-parse', `${tagName}^{commit}`], { encoding: 'utf8', cwd: REPO_ROOT }).stdout.trim())
+    assert.equal(withTag.tag.sha, spawnSync('git', ['rev-parse', `refs/tags/${tagName}`], { encoding: 'utf8', cwd: REPO_ROOT }).stdout.trim())
+    assert.match(withTag.tag.message, /\S/)
+    assert.ok(withTag.tag.tagger.name.length > 0)
+  }
+})

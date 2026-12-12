@@ -93,9 +93,10 @@
   },
   "scripts": {
     "test": "node --loader ./tools/test-loader.mjs --test test/*.test.js test/*.test.mjs test/visual/*.test.mjs",
-    "check": "node --check index.js && node --check lib/client.js && node --check lib/typert.host.js && node tools/sync-wire.mjs && node tools/sync-avatar.mjs",
+    "check": "node --check index.js && node --check lib/client.js && node --check lib/typert.host.js && node --check tools/api-push.mjs && node tools/sync-wire.mjs && node tools/sync-avatar.mjs",
     "release:check": "node tools/release-check.mjs",
-    "preview": "node tools/preview/render.mjs"
+    "preview": "node tools/preview/render.mjs",
+    "push:api": "node tools/api-push.mjs"
   },
   "keywords": [
     "dsh-plugin",

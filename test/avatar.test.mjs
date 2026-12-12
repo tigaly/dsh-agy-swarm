@@ -129,6 +129,36 @@ test('种子：协调者固定 0 号，其余按名字稳定映射到 1..10', ()
   }
 });
 
+// 上游头像是「一个模型一个角色」：成员应按 route.model 取角色，而不是碰运气按名字哈希。
+test('模型决定角色：同一模型总得到同一头像，且不受成员别名影响', () => {
+  const cases = [
+    ['moma/deepseek-latest-flash', 'deepseek'],
+    ['moma/kimi-k3.1-pro', 'kimi'],
+    ['claude-opus-4-1', 'opus'],
+    ['claude-sonnet-4-5', 'sonnet'],
+    ['glm-4.6', 'glm'],
+    ['qwen3-max', 'qwen'],
+    ['doubao-seed-1.6', 'doubao'],
+    ['astra-large', 'astra'],
+    ['fable-1', 'fable'],
+    ['mimo-7b', 'mimo'],
+    ['sol-large', 'sol'],
+  ];
+  for (const [model, key] of cases) {
+    const expected = AVATAR_VARIANTS.findIndex(variant => variant.key === key);
+    const first = avatarSvg('worker-alpha', { model, size: 32 });
+    const second = avatarSvg('worker-beta', { model, size: 32 });
+    assert.equal(first, second, `${model}: two members on the same model share one character`);
+    assert.equal(first, avatarSvg(expected, { size: 32 }), `${model}: resolves to the ${key} character`);
+  }
+  // 协调者仍固定 0 号，即使它跑在别的模型上。
+  assert.equal(avatarSvg('coordinator', { coordinator: true, model: 'claude-opus-4-1', size: 32 }), avatarSvg(0, { size: 32 }));
+  // 认不出的模型退回按名字哈希，保持稳定。
+  assert.equal(avatarSvg('worker-alpha', { model: 'unknown-model-1', size: 32 }), avatarSvg(avatarSeedOf('worker-alpha'), { size: 32 }));
+  // 词元匹配：避免 sol/gpt 这类短词在长 id 里误命中。
+  assert.equal(avatarSvg('worker-alpha', { model: 'solution-9', size: 32 }), avatarSvg(avatarSeedOf('worker-alpha'), { size: 32 }));
+})
+
 test('协调者唯一：名字、种子、coordinator 选项都落到同一个 SVG', () => {
   assert.equal(avatarSvg('ui', { coordinator: true }), avatarSvg(0));
   assert.equal(avatarSvg('coordinator'), avatarSvg(0));

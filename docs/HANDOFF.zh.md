@@ -1,22 +1,24 @@
 # Whale Pod 交接与发布 SOP
 
-## 当前正式版 0.8.7
+## 当前正式版 0.8.8
 
-0.8.7 已正式发布并通过用户真机确认（重启后关系图验收者、成员页头像跳会话均正常）。源码合并了第三方交付包 0.8.7-rc.1，并由本仓修复其审查发现的阻断缺陷（rc.2）与补齐验收者显示名（rc.3）。
+0.8.8 在 0.8.7 之上加了一处纯客户端功能：关系图连线上的**帖号徽标**（点击/Enter/空格跳到讨论板原帖），并解决密集图下的徽标碰撞。
 
 | 项 | 当前事实 |
 | --- | --- |
-| 版本 | `package.json` 为 **0.8.7**（内容与 0.8.7-rc.3 相同，只改版本号） |
-| Git | master `e675978`；annotated tag `v0.8.7`（tag 对象 `348b2f2d`）→ `e675978`；上一候选 tag `v0.8.7-rc.3`（`67fd208b`）→ `1b7ccb2` |
-| npm | `dist-tags`：**`latest` = `next` = 0.8.7**；registry 回读 tarball 与本地逐字节一致 |
-| GitHub | Release <https://github.com/tigaly/dsh-agy-swarm/releases/tag/v0.8.7>，`draft=false`、`prerelease=false`；资产 `tigaly-dsh-whale-pod-0.8.7.tgz` **1,057,145 B**，`digest = sha256:a6eda088b1bc588cee5f7686cae0479738aefa8aa1ddb2e723377952d094cb50` |
-| 本地包 | `dist/tigaly-dsh-whale-pod-0.8.7.tgz`，同上 hash（`dist/` 被 gitignore） |
-| Desktop profile | 已装 **0.8.7**（9 个依赖全部解析、无悬空链接），备份目录 `D:\DSH_HOME\backups\install-desktop-20261212-15*` |
-| 验证 | 默认 **299 项 / 272 通过 / 0 失败 / 27 项 Edge 条件跳过**；`SWARM_PREVIEW_BROWSER_TEST=1` **299/299/0/0**；rc.2 与 rc.3 两轮增量均经独立复验并附回退变红证据 |
-| 边界 | 自动化全部运行在离线 harness + 真实 Edge 客户端，未连接真实 DSH 宿主 / provider / 模型；真机结论以用户当次确认（重启后目视）为准 |
-| 已知边界 | 工作树绝对路径与宿主错误文本会进入公开板与验收单导出，外发前需脱敏 |
+| 版本 | `package.json` 为 **0.8.8** |
+| Git | master `e6ba484`；annotated tag `v0.8.8`（tag 对象 `ab047163`）→ `e6ba484`；上一正式 tag `v0.8.7`（`348b2f2d`）→ `e675978` |
+| npm | `dist-tags`：**`latest` = `next` = 0.8.8**；registry 回读 tarball 与本地逐字节一致 |
+| GitHub | Release <https://github.com/tigaly/dsh-agy-swarm/releases/tag/v0.8.8>，`draft=false`、`prerelease=false`；资产 **1,061,573 B**，`digest = sha256:0db8de765489158774837d6fc032b589db508323bd35b11b26c15c56664bb00e` |
+| 本地包 | `dist/tigaly-dsh-whale-pod-0.8.8.tgz`，同上 hash（`dist/` 被 gitignore） |
+| Desktop profile | 已装 **0.8.8**，备份目录 `D:\DSH_HOME\backups\install-desktop-20261212-18*` |
+| 验证 | 默认 **307 项 / 278 通过 / 0 失败 / 29 项 Edge 条件跳过**；真实 Edge **307/307/0/0**；独立复验：语义+几何矩阵 90/90、点击/键盘 28/28、密集守卫 20/20 |
+| 密集图取舍 | 9 成员 / 72 条有向边：四种视图 0 碰撞；可见徽标 1100 全屏 41/72（56.9%）、800×520 全屏 60/72（83.3%）、主区与 380 侧栏 100%。被隐藏的边可从连线 tooltip 读到首个相关帖 + 完整帖序 + 次数；键盘/读屏无直达入口（已知边界） |
+| 后续建议 | `test/client.test.mjs` 密集用例的 `edges.length >= 40` 可收紧为精确 72；结构边 tooltip 措辞已改为「首个相关帖」 |
 
-工作树历史：`3916f17`（0.8.6 + api-push）→ `15dcabb`（合并 rc.1）→ `6af0c73`（rc.2 投递释放修复）→ `4d1d3be`/`2361e47`/`036c46e`（docs）→ `1b7ccb2`（rc.3 验收者显示名）→ `e675978`（0.8.7 正式版）。
+工作树历史：`e675978`（0.8.7）→ `e6ba484`（0.8.8 帖号徽标）。
+
+> **发布顺序教训**：`gh release create vX` 会在远端**按默认分支 HEAD 自动建同名轻量 tag**。正确顺序是 **本地 `git tag -a` → `git push origin vX` → 再 `gh release create vX`**；若先建 Release 后补 tag，必须删远端 tag 重推 annotated tag，此时 Release 会退化成 draft（`untagged-…`），需 `gh release edit vX --draft=false` 重新挂回。
 
 ## 0.8.6 及更早版本的维护记录
 

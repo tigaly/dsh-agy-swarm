@@ -4,9 +4,11 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { createPreviewData } from '../../tools/preview/fixtures.mjs';
 import { openBoard } from '../../src/board.js';
+import { normalizeConfig } from '../../src/config.js';
 import { buildPreviewHtml, instrumentClient, resolveScrollerSource } from '../../tools/preview/html.mjs';
 import { parseArgs } from '../../tools/preview/render.mjs';
-import { capturePreview, findEdge, findReactUmd } from '../../tools/preview/edge.mjs';
+import { findEdge, findReactUmd } from '../../tools/preview/edge.mjs';
+import { capturePreview } from '../preview-browser.mjs';
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 
@@ -166,6 +168,12 @@ async function browserLegacyHtml() {
     const child = (id, name, role) => ({ id, name, role, brief: `${name} assignment`, started: true,
       state: 'waiting', cursor: 0, report: 0, verdict: 'pending' });
     board.members.push(child('worker-session-id', 'frontend', 'worker'), child('verifier-session-id', 'verifier-frontend', 'verifier'));
+    const brief = board.members.find(member => member.name === 'frontend').brief;
+    const at = board.posts[0].at;
+    board.posts.push({ no: 2, from: 'coordinator', to: ['frontend'], at, kind: 'brief', text: brief });
+    for (let no = 3; no <= 305; no++) {
+      board.posts.push({ no, from: 'frontend', to: [], at, kind: 'post', text: 'Progress #' + no });
+    }
     data.board = board;
   }, true);
   const appMarker = "const App = page === 'settings' ? components.SettingsPage : components.SessionPage;";
@@ -494,13 +502,87 @@ test('real Edge legacy grid uses the production coordinator root for worker and 
       }
       assert.equal(await evaluate(`Boolean(document.querySelector('.agy-member-card[data-role="coordinator"] [data-member-session]'))`), false);
       assert.equal(await evaluate(`Boolean(document.querySelector('.agy-member-card[data-role="monitor"] [data-member-session]'))`), false);
+      await evaluate(`document.querySelector('.agy-delivery-chain[data-member="frontend"] .agy-delivery-link').click()`);
+      await waitUntil(`document.activeElement?.dataset.postNo === '2'`);
+      assert.equal(await evaluate(`document.querySelectorAll('.agy-post[data-highlight=true]').length`), 1);
+      assert.equal(await evaluate(`document.querySelectorAll('.agy-post').length < 100`), true);
+      assert.equal(await evaluate(`Boolean(document.querySelector('[data-post-no="200"]'))`), false);
+      await evaluate(`document.querySelector('.agy-discussion-list .agy-show-more button').click()`);
+      await waitUntil(`Boolean(document.querySelector('[data-post-no="100"]'))`);
     },
   });
   assert.equal(result.metrics.previewError, '');
   assert.equal(result.metrics.document.horizontalOverflow, false);
 });
 
-test('real Edge recovery exposes queued and accepted states and submits only once', {
+test('real Edge Latest and Send remain separately clickable in the right pane and main conversation', {
+  skip: process.env.SWARM_PREVIEW_BROWSER_TEST !== '1', timeout: 90000,
+}, async () => {
+  for (const width of [380, 420, 900, 1100]) {
+    await capturePreview({
+      html: await browserHtml('normal', 15000, 'session', true, width < 500),
+      viewport: { width, height: 720 }, page: 'session', tab: 'messages', edgePath: findEdge(),
+      probe: async ({ evaluate, waitUntil, input }) => {
+        await evaluate(`(() => {
+          const field = document.querySelector('.agy-composer textarea')
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'check delivery')
+          field.dispatchEvent(new Event('input', { bubbles: true }))
+        })()`)
+        await waitUntil("document.querySelector('.agy-composer-send')?.disabled === false")
+        await evaluate(scrollToTopOf(0))
+        await waitUntil("Boolean(document.querySelector('.agy-latest-button'))")
+        await evaluate("window.__previewAppendPost('a later post')")
+        await waitUntil("Boolean(document.querySelector('.agy-unread-badge'))")
+        const hits = await evaluate(`['.agy-composer-send', '.agy-latest-button'].map(selector => {
+          const button = document.querySelector(selector)
+          const box = button.getBoundingClientRect()
+          const x = box.left + box.width / 2, y = box.top + box.height / 2
+          return { x, y, top: box.top, bottom: box.bottom, reachable: button.contains(document.elementFromPoint(x, y)) }
+        })`)
+        assert.ok(hits.every(item => item.reachable), width + ': ' + JSON.stringify(hits))
+        assert.ok(hits[1].bottom < hits[0].top, width + ': unread badge overlaps send')
+        for (const type of ['mousePressed', 'mouseReleased']) {
+          await input('Input.dispatchMouseEvent', { type, x: hits[0].x, y: hits[0].y, button: 'left', clickCount: 1 })
+        }
+        await waitUntil("window.__remoteEvents.filter(e => e.type === 'call' && e.name === 'post').length === 1")
+      },
+    })
+  }
+})
+
+test('real Edge restores an old evidence post outside the latest page after filters change', {
+  skip: process.env.SWARM_PREVIEW_BROWSER_TEST !== '1', timeout: 35000,
+}, async () => {
+  const html = await browserHtml('normal', 15000, 'session', true, true, data => {
+    for (let index = 0; index < 100; index++) {
+      data.board.posts.push({ ...data.board.posts.at(-1), no: data.board.posts.length + 1, text: 'Extra update ' + index })
+    }
+  })
+  await capturePreview({
+    html, viewport: { width: 420, height: 750 }, page: 'session', tab: 'messages', edgePath: findEdge(),
+    probe: async ({ evaluate, waitUntil }) => {
+      await evaluate(`(() => {
+        const select = document.querySelector('.agy-member-filter select')
+        select.value = 'ui-implementer'
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      })()`)
+      await waitUntil("document.querySelector('.agy-member-filter select').value === 'ui-implementer'")
+      await evaluate("document.querySelector('.agy-session-toolbar .agy-tab').click()")
+      await waitUntil("Boolean(document.querySelector('.agy-workline-card .agy-workline-expand'))")
+      await evaluate("document.querySelector('[data-member=ui-designer].agy-workline-card .agy-workline-expand').click()")
+      await waitUntil("Boolean(document.querySelector('[data-member=ui-designer] .agy-delivery-link'))")
+      await evaluate("document.querySelector('[data-member=ui-designer] .agy-delivery-link').click()")
+      await waitUntil("document.activeElement?.dataset.postNo === '2'")
+      await waitUntil("Boolean(document.querySelector('.agy-latest-button'))")
+      await evaluate("window.__previewAppendPost('new post while checking evidence')")
+      assert.equal(await evaluate("document.activeElement?.dataset.postNo"), '2')
+      await evaluate("document.querySelector('.agy-latest-button').click()")
+      await waitUntil("!document.querySelector('.agy-latest-button') && document.querySelector('.agy-session-scroll').scrollTop > 0")
+    },
+  })
+})
+
+test('real Edge recovery exposes in-flight and accepted states and submits only once', {
   skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
   timeout: 40000,
 }, async () => {
@@ -510,20 +592,22 @@ test('real Edge recovery exposes queued and accepted states and submits only onc
       Object.assign(member, { state: 'paused', started: true, cursor: 2, briefNo: 2, report: 0, verdict: 'pending', fault: 'ACTIVATION_LIMIT_REACHED' });
     }), viewport: { width: 460, height: 760 }, page: 'session', tab: 'members', edgePath: findEdge(),
     probe: async ({ evaluate, waitUntil }) => {
-      const card = `document.querySelector('.agy-member-card[data-state="paused"]')`;
+      const card = `document.querySelector('[data-member-session="ui-designer"]').closest('.agy-member-card')`;
       await evaluate(`${card}.querySelector('.agy-member-expand').click()`);
       await waitUntil(`Boolean(${card}.querySelector('.agy-member-block [data-reason]')) || Boolean(${card}.querySelector('.agy-member-block'))`);
       assert.match(await evaluate(`${card}.querySelector('.agy-member-block').textContent`), /ACTIVATION_LIMIT_REACHED/);
       const button = `${card}.querySelector('.agy-member-block .agy-btn')`;
       await evaluate(`${button}.click(); ${button}.click()`);
-      await waitUntil(`Boolean(${card}.querySelector('.agy-recovery-status[data-state="queued"]'))`);
+      await waitUntil(`Boolean(${card}.querySelector('.agy-recovery-status[data-state="sending"]'))`);
       await waitUntil(`Boolean(${card}.querySelector('.agy-recovery-status[data-state="accepted"]'))`, 5000, 'recovery accepted');
-      assert.match(await evaluate(`${card}.querySelector('.agy-recovery-status').textContent`), /已接纳为 #16/);
-      await evaluate(`${button}.click()`);
-      const calls = await evaluate(`window.__remoteEvents.filter(event => event.name === 'post' && event.type === 'call')`);
-      assert.equal(calls.length, 1, 'double click and post-acceptance click share one operation');
-      assert.match(calls[0].payload.clientRequestId, /^[0-9a-f-]{36}$/);
-      assert.match(calls[0].payload.text, /@ui-designer Resume the existing assignment after accepted board record #2/);
+      assert.match(await evaluate(`${card}.querySelector('.agy-recovery-status').textContent`), /成员已接纳至 #10/);
+      assert.equal(await evaluate(`Boolean(${button})`), false, 'no further retry is offered once accepted');
+      const calls = await evaluate(`window.__remoteEvents.filter(event => event.name === 'recoverMember' && event.type === 'call')`);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].payload.expected.cursor, 2);
+      assert.equal(calls[0].payload.expected.through, 10);
+      assert.equal(calls[0].payload.memberId, 'agent-ui-designer');
+      assert.equal(await evaluate(`window.__remoteEvents.some(event => event.name === 'post')`), false);
       assert.equal(calls[0].payload.boardId, 'session-preview');
     },
   });
@@ -965,5 +1049,115 @@ test('real Edge circular node avatars are non-overlapping and inside the node', 
     });
     assert.equal(result.metrics.session.graphNodes, 7);
     assert.equal(result.metrics.document.horizontalOverflow, false);
+  }
+});
+
+test('real Edge large fullscreen board has a scrollable last row and no overlapping node labels', {
+  skip: process.env.SWARM_PREVIEW_BROWSER_TEST !== '1', timeout: 45000,
+}, async () => {
+  const html = await browserHtml('normal', 15000, 'session', true, false, data => {
+    const board = openBoard({ id: 'session-preview', model: { current: () => null } }, 'Check large team')
+    for (let n = 0; n < 32; n++) {
+      const reviewer = 'verifier-' + Math.floor(n / 4)
+      const fields = { id: 'child-' + n, state: 'waiting', started: true, brief: 'Test the board', report: 0, verdict: 'pending' }
+      if (n % 4 === 0) board.members.push({ ...fields, id: reviewer, name: reviewer, role: 'verifier' })
+      board.members.push({ ...fields, name: 'task-' + n, role: 'worker', reviewer })
+    }
+    data.board = board
+  })
+  await capturePreview({
+    html, viewport: { width: 800, height: 620 }, page: 'session', tab: 'graph', edgePath: findEdge(),
+    probe: async ({ evaluate, waitUntil }) => {
+      await evaluate(`document.querySelector('[aria-label="全屏"]').click()`)
+      await waitUntil(`Boolean(document.querySelector('[aria-label="退出全屏"]'))`)
+      await waitUntil(`document.querySelector('.agy-graph-canvas').scrollHeight > innerHeight`)
+      await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))', true)
+      const bounds = await evaluate(`[...document.querySelectorAll('.agy-hex-foreign')].map(node => node.getBoundingClientRect().toJSON())`)
+      assert.equal(bounds.length, 42)
+      for (const [index, rect] of bounds.entries()) {
+        for (const other of bounds.slice(index + 1)) {
+          const overlap = rect.left < other.right && rect.right > other.left && rect.bottom > other.top && rect.top < other.bottom
+          assert.equal(overlap, false, 'two avatar and label boxes overlap')
+        }
+      }
+      await evaluate(`(() => {
+        const canvas = document.querySelector('.agy-graph-canvas')
+        canvas.scrollTop = canvas.scrollHeight
+      })()`)
+      await waitUntil(`(() => {
+        const bottom = document.querySelector('.agy-graph-canvas').getBoundingClientRect().bottom
+        const last = Math.max(...[...document.querySelectorAll('.agy-hex-foreign')].map(node => node.getBoundingClientRect().bottom))
+        return last <= bottom + 1 && last > bottom - 100
+      })()`, 5000, 'last row and label reachable')
+    },
+  })
+})
+
+test('real Edge replaces a queued recovery receipt when the Host advances its cursor', {
+  skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
+  timeout: 40000,
+}, async () => {
+  const result = await capturePreview({
+    html: await browserHtml('queued-recovery', 15000, 'session', true, true, data => {
+      const member = data.board.members.find(item => item.name === 'ui-designer');
+      Object.assign(member, { state: 'waiting', started: true, cursor: 2, briefNo: 2, report: 0, verdict: 'pending', deliveryHold: 'capacity' });
+    }), viewport: { width: 420, height: 760 }, page: 'session', tab: 'members', edgePath: findEdge(),
+    probe: async ({ evaluate, waitUntil }) => {
+      const card = `document.querySelector('[data-member-session="ui-designer"]').closest('.agy-member-card')`;
+      const retry = `${card}.querySelector('.agy-member-block .agy-btn')`;
+      const status = `${card}.querySelector('.agy-recovery-status')`;
+      await evaluate(`${card}.querySelector('.agy-member-expand').click()`);
+      await waitUntil(`Boolean(${retry})`);
+      await evaluate(`${retry}.click()`);
+      await waitUntil(`${status}?.dataset.state === 'queued'`);
+      assert.match(await evaluate(`${status}.textContent`), /#10 仍在排队/);
+      await evaluate('window.__previewAcceptRecovery()');
+      await waitUntil(`${status}?.dataset.state === 'accepted'`);
+      assert.match(await evaluate(`${status}.textContent`), /成员已接纳至 #10/);
+      assert.equal(await evaluate(`Boolean(${retry})`), false);
+      assert.equal(await evaluate("window.__remoteEvents.filter(event => event.type === 'call' && event.name === 'recoverMember').length"), 1);
+      await evaluate('window.__previewAppendPost()');
+      await waitUntil(`!${status} && Boolean(${retry})`);
+    },
+  });
+  assert.equal(result.metrics.previewError, '');
+});
+
+test('real Edge creates, saves and reopens an inherited team with no Provider selected', {
+  skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
+  timeout: 60000,
+}, async () => {
+  let stored = normalizeConfig()
+  for (const reopen of [false, true]) {
+    const result = await capturePreview({
+      html: await browserHtml('normal', 15000, 'settings', true, false, data => {
+        data.config = stored;
+        data.options.providers = [];
+      }),
+      edgePath: findEdge(), viewport: { width: 880, height: 780 }, page: 'settings',
+      probe: async ({ evaluate, waitUntil }) => {
+        await waitUntil("Boolean(document.querySelector('.agy-builder .agy-choice-card'))");
+        const save = "document.querySelector('.agy-savebar .agy-btn.primary')";
+        if (!reopen) {
+          await evaluate("document.querySelector('.agy-builder .agy-choice-card[aria-pressed]').click()");
+          await evaluate("document.querySelector('.agy-builder .agy-choice-card[role=radio]').click()");
+          const add = "document.querySelector('.agy-builder-footer button')";
+          await waitUntil('!' + add + '.disabled');
+          await evaluate(add + '.click()');
+          await waitUntil('!' + save + '.disabled');
+          await evaluate(save + '.click()');
+          await waitUntil("window.__remoteEvents.some(event => event.name === 'saveConfig' && event.type === 'resolved')");
+          const config = await evaluate("window.__remoteEvents.find(event => event.name === 'saveConfig' && event.type === 'call').payload.config");
+          stored = normalizeConfig(config);
+          assert.equal(stored.rules.length, 1);
+          assert.ok(stored.rules[0].workers.every(worker => !worker.provider && !worker.model && !worker.reasoningEffort));
+        }
+        await waitUntil("document.querySelectorAll('.agy-rule .agy-worker-model').length === 3");
+        assert.equal(await evaluate("[...document.querySelectorAll('.agy-rule .agy-worker-model')].every(node => node.textContent.includes('继承协调者模型'))"), true);
+        assert.equal(await evaluate("window.__remoteEvents.some(event => ['models', 'modelInfo'].includes(event.name))"), false);
+        await waitUntil(save + '.disabled');
+      },
+    });
+    assert.equal(result.metrics.previewError, '');
   }
 });

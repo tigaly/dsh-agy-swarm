@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import vm from 'node:vm'
 import TYPERT, { ENDPOINTS, SERVICE, argsCodec, buildInvocation, resultCodec } from '../lib/typert.host.js'
 import { Config, name as pluginName } from '../index.js'
 import { syncWire } from '../tools/sync-wire.mjs'
@@ -14,7 +15,7 @@ const RPC_SEGMENT = /^[A-Za-z0-9_$.-]+$/
 
 test('typert descriptors expose exactly the fixed Remote endpoint contract', () => {
   assert.equal(Array.isArray(TYPERT.invocations), true)
-  assert.deepEqual(ENDPOINTS, ['config', 'saveConfig', 'options', 'models', 'modelInfo', 'start', 'post', 'tell', 'revise', 'removeMember', 'stop', 'setMode'])
+  assert.deepEqual(ENDPOINTS, ['config', 'saveConfig', 'options', 'models', 'modelInfo', 'start', 'post', 'tell', 'revise', 'removeMember', 'stop', 'setMode', 'recoverMember'])
   assert.deepEqual(TYPERT.invocations.map(item => item.method), ENDPOINTS)
   assert.equal(TYPERT.package, '@tigaly/dsh-whale-pod')
   assert.equal(TYPERT.face, 'host')
@@ -78,6 +79,16 @@ test('exported Cordis Config schema supplies defaults and enforces normalized ru
   ] }] }), /reserved swarm name/)
 })
 
+test('configured workers may inherit without writing two empty route strings', () => {
+  const config = { rules: [{ name: 'Read', keywords: ['read'], workers: [{ name: 'reader', brief: 'Read files' }] }] }
+  const worker = new Config(config).rules[0].workers[0]
+  assert.equal(worker.provider, '')
+  assert.equal(worker.model, '')
+  const incomplete = structuredClone(config)
+  incomplete.rules[0].workers[0].model = 'orphan'
+  assert.throws(() => new Config(incomplete), /both be set/)
+})
+
 test('Cordis Config preserves model policies and rejects zero worker capacity', () => {
   const config = new Config({ blockedModels: [' gateway/moma/kimi-k3.1-pro '], maxWorkersPerRound: 12 })
   assert.deepEqual(config.blockedModels, ['gateway/moma/kimi-k3.1-pro'])
@@ -88,9 +99,9 @@ test('Cordis Config preserves model policies and rejects zero worker capacity', 
 
 test('the shipped client mirrors the Host endpoint list and reads the mode projection key', async () => {
   const client = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')
-  for (const endpoint of ENDPOINTS) {
-    assert.ok(client.includes('`' + endpoint + '`'), `client must expose endpoint ${endpoint}`)
-  }
+  const embedded = client.split('// __AGY_RPC_START__')[1].split('// __AGY_RPC_END__')[0]
+  const methods = vm.runInNewContext(embedded + '\nENDPOINTS')
+  assert.deepEqual(Array.from(methods), ENDPOINTS)
   assert.equal(MODE_KEY, 'agySwarmMode')
   assert.equal(modeProjection.key, MODE_KEY)
   assert.match(MODE_EVENT, /^plugin:[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*)+$/)

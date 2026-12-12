@@ -3,23 +3,14 @@ import { isDeepStrictEqual } from 'node:util'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 
 import { EVENT, LEAD, MONITOR, byName, line, note, openBoard, plan, retire } from './board.js'
+import { waitWithSignal } from './abort.js'
 import { boardIsLive } from './auto.js'
+import { MemberScheduler } from './scheduler.js'
+import { canResume, pendingForMember, recoveryTicket } from './delivery.js'
 import { DEFAULT_MAX_WORKERS_PER_ROUND, assertRouteAllowed, resolveAutoAssignment } from './config.js'
 
-/**
- * Text of the coordinator copy injected as a user message.
- *
- * It must never start with a slash command: the Host parses user messages for
- * commands, so a leading `/swarm` re-enters this plugin's own command handler
- * and shows the user a message they never wrote (and, without the active-board
- * guard, would recurse).
- */
-/** Source stamped on the injected coordinator copy.
- *
- * It must not be `user`: the Host parses user messages for slash commands and
- * renders them as the human's own words, which is how a plugin follow-up turned
- * into a visible "/swarm ..." message the user never sent.
- */
+// DSH parses user messages for slash commands. Tag injected guidance as a
+// plugin notice and strip the command so it cannot re-enter this plugin.
 export const GUIDANCE_SOURCE = Object.freeze({ kind: 'agy-swarm', form: 'notice', summary: 'Swarm guidance' })
 
 export function guidance(objective, instruction) {
@@ -32,17 +23,6 @@ const isChild = member => member.role === 'worker' || member.role === 'verifier'
 const sameRoute = (a, b) => a && b && a.provider === b.provider && a.model === b.model
 const sameEffort = (a, b) => (a?.reasoningEffort ?? undefined) === (b?.reasoningEffort ?? undefined)
 const faultText = error => String(error?.message ?? error).slice(0, 400)
-const addressed = (post, name) => post.kind !== 'goal' && post.to.includes(name)
-
-// listModels has no AbortSignal parameter. Release the caller immediately while its read settles.
-async function readCatalog(llm, provider, signal) {
-  signal.throwIfAborted()
-  const cancelled = Promise.withResolvers()
-  const abort = () => cancelled.reject(signal.reason)
-  signal.addEventListener('abort', abort, { once: true })
-  try { return await Promise.race([cancelled.promise, llm.listModels(provider)]) }
-  finally { signal.removeEventListener('abort', abort) }
-}
 
 export class SwarmRuntime {
   constructor(ctx, projection, quietMs, appendRecord, getConfig = () => ({})) {
@@ -51,7 +31,7 @@ export class SwarmRuntime {
     this.quietMs = quietMs
     this.appendRecord = appendRecord
     this.getConfig = getConfig
-    this.inflight = new Map()
+    this.scheduler = new MemberScheduler(job => this.drain(job))
     this.timers = new Map()
     this.epochs = new Map()
     this.lifetime = new AbortController()
@@ -256,10 +236,10 @@ export class SwarmRuntime {
     this.assertRouteAuthorized(root, route, human)
     const current = root.model.current()
     if (sameRoute(current, route) && sameEffort(current, route)) return
-    const catalog = await readCatalog(this.ctx.llm, route.provider, signal)
+    const catalog = await waitWithSignal(signal, () => this.ctx.llm.listModels(route.provider))
     signal.throwIfAborted()
     if (!catalog.some(m => m.id === route.model)) throw new Error('Model is absent from the selected provider’s DSH model catalog.')
-    await this.ctx.llm.resolveCallConfig(route, signal)
+    await waitWithSignal(signal, () => this.ctx.llm.resolveCallConfig(route, signal))
     // Policy may have changed while the provider catalog or call config was in flight.
     this.assertRouteAuthorized(root, route, human)
   }
@@ -276,26 +256,19 @@ export class SwarmRuntime {
 
   /** The sole Host prompt sink for both Web and slash-command direct messages. */
   async promptMember(root, member, text, signal) {
+    this.assertNotSwitching(root, this.board(root), member)
     this.assertMemberRouteAllowed(root, member)
     return this.ctx.subagents.prompt({ requestId: randomUUID(), childSessionId: member.id,
       delivery: 'steer', content: [{ type: 'text', text }] }, signal)
   }
 
-  pending(board, m) {
-    if (!m || m.state === 'killed' || m.state === 'paused' || m.role === 'monitor') return []
-    const posts = board.posts
-    if (!posts.length || posts.at(-1).no <= m.cursor) return []
-    // Projection post numbers are contiguous and one-based. Seek by number for older sparse snapshots too.
-    let lo = 0, hi = posts.length
-    while (lo < hi) {
-      const mid = Math.floor((lo + hi) / 2)
-      if (posts[mid].no <= m.cursor) lo = mid + 1
-      else hi = mid
-    }
-    const pending = posts.slice(lo).filter(post => addressed(post, m.name))
-    // A verifier reads its brief with the first real assignment or mention.
-    if (m.role === 'verifier' && !m.started && pending.every(p => p.kind === 'brief')) return []
-    return pending
+  assertNotSwitching(root, board, member) {
+    if (this.scheduler.selecting(root, board.id, member.id))
+      throw new Error('Wait for the current model change to finish.')
+  }
+
+  pending(board, member) {
+    return member?.state === 'paused' ? [] : pendingForMember(board, member)
   }
 
   async publish(root, id, delta) {
@@ -308,27 +281,44 @@ export class SwarmRuntime {
   async deliver(root, id) {
     const board = this.current(root, id)
     if (!board) return
-    const jobs = []
-    for (const m of board.members) {
-      if (!this.pending(board, m).length) continue
-      const key = id + '/' + m.id
-      let slot = this.inflight.get(key)
-      if (!slot) {
-        slot = { root, boardId: id, memberId: m.id, controller: new AbortController(), again: false }
-        this.inflight.set(key, slot)
-        slot.promise = Promise.resolve().then(async () => {
-          try {
-            do {
-              slot.again = false
-              await this.drain(slot)
-            } while (slot.again && !slot.controller.signal.aborted)
-          } finally { this.inflight.delete(key) }
-        })
-      } else slot.again = true
-      jobs.push(slot.promise)
-    }
+    const jobs = board.members
+      .filter(member => this.pending(board, member).length > 0)
+      .map(member => this.scheduler.deliver(root, id, member.id))
     await Promise.all(jobs)
     this.monitor(root, id)
+  }
+
+  async recoverMember(root, board, member, expected) {
+    this.assertNotSwitching(root, board, member)
+    const pending = pendingForMember(board, member)
+    if (!isDeepStrictEqual(expected, recoveryTicket(member, pending))) {
+      throw new Error('Delivery changed. Check the current assignment and retry if needed.')
+    }
+    if (!canResume(board, member, pending) || this.ctx.agents.get(member.id)?.status === 'running') {
+      throw new Error('Only a paused member or a waiting member with queued work can resume.')
+    }
+    this.assertMemberRouteAllowed(root, member)
+    let through = pending.at(-1)?.no
+    if (!through) {
+      // A failed model turn may already have accepted every original message.
+      // Only this case needs a new wake-up. Its single target is explicit.
+      through = board.posts.length + 1
+      const resume = note('user', [member.name], 'post',
+        `@${member.name} Resume your existing assignment. Read the current brief and any outstanding review on the board before continuing.`)
+      this.change(root, board.id, { posts: [resume] })
+    } else if (member.state === 'paused') {
+      this.change(root, board.id, { update: [{ id: member.id, state: 'waiting', fault: '' }] })
+    }
+
+    await this.scheduler.deliver(root, board.id, member.id, true)
+    const current = this.current(root, board.id)?.members.find(item => item.id === member.id)
+    if (!current || current.state === 'killed') throw new Error('The member or round changed during recovery.')
+    this.monitor(root, board.id)
+    let status = 'queued'
+    if (current.cursor >= through) status = 'accepted'
+    else if (current.state === 'paused') status = 'paused'
+    return { boardId: board.id, memberId: member.id, status, through, cursor: current.cursor,
+      ...(status === 'paused' && { fault: current.fault }) }
   }
 
   async drain({ root, boardId, memberId, controller }) {
@@ -341,7 +331,7 @@ export class SwarmRuntime {
       if (!pending.length) return
       try {
         // Flush the public outbox before handing an assignment to another Session.
-        await this.ctx.sessions.flush(root.session)
+        await waitWithSignal(signal, () => this.ctx.sessions.flush(root.session))
         board = this.current(root, boardId)
         const current = board?.members.find(item => item.id === m.id)
         // A running turn owns its current model and outbox. Do not interrupt it or advance its cursor;
@@ -379,12 +369,19 @@ export class SwarmRuntime {
           }
         }
         if (!signal.aborted && this.current(root, boardId)) {
-          this.change(root, boardId, { update: [{ id: m.id, started: true, cursor: pending.at(-1).no }] })
+          this.change(root, boardId, { update: [{ id: m.id, started: true, cursor: pending.at(-1).no, deliveryHold: null }] })
         }
       } catch (error) {
         if (signal.aborted || !this.current(root, boardId)) return
         // A new end edge frees capacity. Keep the public assignment in the outbox until then.
-        if (['ACTIVATION_LIMIT_REACHED', 'ACTIVATION_CLOSING'].includes(error.code)) return
+        if (['ACTIVATION_LIMIT_REACHED', 'ACTIVATION_CLOSING'].includes(error.code)) {
+          const deliveryHold = error.code === 'ACTIVATION_LIMIT_REACHED' ? 'capacity' : 'closing'
+          const latest = this.current(root, boardId).members.find(item => item.id === memberId)
+          if (latest?.state === 'waiting' && latest.deliveryHold !== deliveryHold) {
+            this.change(root, boardId, { update: [{ id: memberId, deliveryHold }] })
+          }
+          return
+        }
         if (!m.started && ['DUPLICATE_CHILD', 'DUPLICATE_AGENT_NAME'].includes(error.code)) {
           // A crash may separate native catalog admission from our cursor commit.
           try {
@@ -497,10 +494,11 @@ export class SwarmRuntime {
   }
 
   monitor(root, id) {
+    if (!this.current(root, id)) return
     const existing = this.timers.get(id)
     if (existing) clearTimeout(existing)
     this.timers.delete(id)
-    if (!this.current(root, id) || root.status === 'running') return
+    if (root.status === 'running') return
     const timer = setTimeout(() => {
       this.timers.delete(id)
       const board = this.current(root, id)
@@ -543,7 +541,7 @@ export class SwarmRuntime {
   }
 
   cancelMember(root, id, member) {
-    this.inflight.get(id + '/' + member.id)?.controller.abort()
+    this.scheduler.cancel(root, id, member.id)
     this.epochs.delete(member.id)
     if (isChild(member)) this.ctx.subagents.interrupt(member.id, { kind: 'ancestor', agent: root })
   }
@@ -575,8 +573,7 @@ export class SwarmRuntime {
   busy(root) {
     const board = this.board(root)
     if (board?.phase !== 'active') return false
-    const prefix = board.id + '/'
-    for (const key of this.inflight.keys()) if (key.startsWith(prefix)) return true
+    if (this.scheduler.busy(root, board.id)) return true
     // Capacity refusals leave the persisted outbox untouched after the in-flight promise settles.
     return board.members.some(member => isChild(member) && this.pending(board, member).length > 0)
   }
@@ -603,9 +600,10 @@ export class SwarmRuntime {
 
   detach(root) {
     if (this.closed) return
-    for (const slot of this.inflight.values()) if (slot.root === root) slot.controller.abort()
+    this.scheduler.detach(root)
+    for (const [id, epoch] of this.epochs) if (epoch.root === root) this.epochs.delete(id)
     const board = this.board(root)
-    if (board) {
+    if (board && (!this.ctx.agents.get(root.id) || this.ctx.agents.get(root.id) === root)) {
       this.roundNotes.delete(board.id)
       clearTimeout(this.timers.get(board.id)); this.timers.delete(board.id)
     }
@@ -617,12 +615,12 @@ export class SwarmRuntime {
     this.roundNotes.clear()
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.timers.clear()
-    for (const slot of this.inflight.values()) slot.controller.abort()
+    const settled = this.scheduler.dispose()
     for (const [id, { root }] of this.epochs) {
       if (this.ctx.agents.get(root.id) === root && this.ctx.agents.get(id))
         this.ctx.subagents.interrupt(id, { kind: 'ancestor', agent: root })
     }
-    await Promise.allSettled([...this.inflight.values()].map(slot => slot.promise))
+    await settled
     this.epochs.clear()
   }
 }

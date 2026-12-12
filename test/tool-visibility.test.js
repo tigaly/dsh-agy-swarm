@@ -51,3 +51,19 @@ for (const channel of ['rc', 'alpha']) {
     await assert.rejects(f.tool('swarm_board', f.root).execute({}, { agent: f.root, signal: new AbortController().signal }), /round changed/)
   })
 }
+
+test('aborting one tool releases its own wait without cancelling shared automatic startup', async () => {
+  const f = toolHarness('rc')
+  f.enable()
+  const pending = Promise.withResolvers()
+  f.waiting(pending.promise)
+  const first = new AbortController()
+  const invoke = signal => f.tool('swarm_board', f.root).execute({}, { agent: f.root, signal })
+  const cancelled = invoke(first.signal)
+  const other = invoke(new AbortController().signal)
+  first.abort()
+  await assert.rejects(cancelled, { name: 'AbortError' })
+  f.activate()
+  pending.resolve({ board: f.board })
+  assert.match(await other, /Test/)
+})

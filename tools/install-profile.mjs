@@ -16,13 +16,22 @@ const pkg = JSON.parse(readFileSync(source + '/package.json', 'utf8'))
 if (pkg.name !== pkgId) throw new Error('Unexpected package identity: ' + pkg.name)
 
 const original = readFileSync(manifestPath, 'utf8')
-const manifest = JSON.parse(original)
-manifest.dependencies ??= {}
-for (const name of legacy) delete manifest.dependencies[name]
-manifest.dependencies[pkgId] = spec
-manifest.dsh ??= {}
-manifest.dsh.profile ??= {}
-const bundles = manifest.dsh.profile.bundles ?? []
+function requireObject(value, field) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`Invalid ${field}: expected an object.`)
+  }
+  return value
+}
+
+// Arrays accept named properties in JS but JSON.stringify silently drops them.
+// Validate all containers before modifying either profile file.
+const manifest = requireObject(JSON.parse(original), 'profile manifest')
+const dependencies = requireObject(manifest.dependencies ??= {}, 'dependencies')
+const dsh = requireObject(manifest.dsh ??= {}, 'dsh')
+const profile = requireObject(dsh.profile ??= {}, 'dsh.profile')
+for (const name of legacy) delete dependencies[name]
+dependencies[pkgId] = spec
+const bundles = profile.bundles ?? []
 if (!Array.isArray(bundles)) throw new Error('Invalid dsh.profile.bundles: expected a list.')
 const nextBundles = []
 for (const name of bundles) {
@@ -30,7 +39,7 @@ for (const name of bundles) {
   if (mapped !== pkgId || !nextBundles.includes(pkgId)) nextBundles.push(mapped)
 }
 if (!nextBundles.includes(pkgId)) nextBundles.push(pkgId)
-manifest.dsh.profile.bundles = nextBundles
+profile.bundles = nextBundles
 
 const patch = existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : ''
 const nextPatch = migrateOverride(patch, pkgId, legacy)

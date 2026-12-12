@@ -53,7 +53,7 @@ export function parseArgs(argv) {
   return options
 }
 
-export function checkLockfile(root = process.cwd()) {
+export function checkLockfile(root = PLUGIN_ROOT) {
   const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
   const lock = JSON.parse(readFileSync(resolve(root, 'package-lock.json'), 'utf8'))
   assert.equal(lock.lockfileVersion, 3, 'npm lockfileVersion must be 3.')
@@ -61,7 +61,7 @@ export function checkLockfile(root = process.cwd()) {
   assert.equal(lock.version, manifest.version)
   const lockedRoot = lock.packages?.['']
   assert.ok(lockedRoot, 'package-lock.json is missing its root package.')
-  for (const field of ['dependencies', 'devDependencies', 'peerDependencies', 'engines']) {
+  for (const field of ['name', 'version', 'dependencies', 'devDependencies', 'peerDependencies', 'peerDependenciesMeta', 'engines']) {
     assert.deepEqual(lockedRoot[field], manifest[field], `package-lock.json root ${field} is stale.`)
   }
   console.log(`PASS lockfile: ${manifest.name}@${manifest.version}, lockfileVersion 3, manifest fields synchronized.`)
@@ -150,7 +150,7 @@ function runChannel(channel, runtimeEntry, browser, strict) {
     ...(browser && { SWARM_PREVIEW_BROWSER_TEST: '1' }),
   }
   delete env.DSH_ASAR
-  const result = spawnSync(command, args, { stdio: 'inherit', env, shell: !npmCli && process.platform === 'win32' })
+  const result = spawnSync(command, args, { cwd: PLUGIN_ROOT, stdio: 'inherit', env, shell: !npmCli && process.platform === 'win32' })
   if (result.error) throw result.error
   if (result.status !== 0) throw new Error(`${channel} npm test failed with exit code ${result.status}.`)
   console.log(`PASS ${channel} npm test${browser ? ' (including real Edge)' : ''}.`)

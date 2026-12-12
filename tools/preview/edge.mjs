@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -177,20 +178,41 @@ async function keyboardFocus(cdp, sessionId, selector) {
   if (!found) throw new Error(`Could not focus preview element: ${selector}`);
 }
 
-export async function capturePreview({
-  html, viewport, page, tab = 'overview', focus = 'none', mode = 'normal', timeoutMs = 15000,
-  edgePath, scroll = 'auto', probe = null,
-}) {
+// CLI users get one short-lived process. Browser suites can share the process
+// while every capture gets its own incognito context, storage and page.
+export async function capturePreview(options) {
+  const browser = await openPreviewBrowser(options.edgePath);
+  try { return await browser.capture(options); }
+  finally { await browser.close(); }
+}
+
+export async function openPreviewBrowser(edgePath) {
+  const started = performance.now();
   const edge = findEdge(edgePath);
-  const tempRoot = process.env.SWARM_PREVIEW_TEMP || 'N:\\pi-tmp';
+  const tempRoot = process.env.SWARM_PREVIEW_TEMP || tmpdir();
   const runDir = await mkdtemp(join(tempRoot, 'swarm-preview-'));
   const profileDir = join(runDir, 'profile');
-  const htmlPath = join(runDir, 'preview.html');
-  await writeFile(htmlPath, html, 'utf8');
-
   let child;
   let cdp;
   let stderr = '';
+  let pageId = 0;
+
+  async function close() {
+    if (cdp) {
+      try { await cdp.send('Browser.close'); } catch { /* process cleanup below */ }
+      cdp.close();
+    }
+    if (child?.pid && child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise(resolveExit => child.once('exit', resolveExit));
+      await Promise.race([exited, sleep(5000, undefined, { ref: false })]);
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill();
+        await Promise.race([exited, sleep(5000, undefined, { ref: false })]);
+      }
+    }
+    await rm(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+
   try {
     child = spawn(edge, [
       '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profileDir}`,
@@ -202,97 +224,111 @@ export async function capturePreview({
 
     const webSocketUrl = await waitForDevTools(child, join(profileDir, 'DevToolsActivePort'));
     cdp = await CdpConnection.connect(webSocketUrl);
-    const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
-    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
-    await cdp.send('Page.enable', {}, sessionId);
-    await cdp.send('Runtime.enable', {}, sessionId);
-    await cdp.send('Emulation.setDeviceMetricsOverride', {
-      width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false,
-      screenWidth: viewport.width, screenHeight: viewport.height,
-    }, sessionId);
-    await cdp.send('Emulation.setEmulatedMedia', {
-      features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
-    }, sessionId);
-    const navigation = await cdp.send('Page.navigate', { url: pathToFileURL(htmlPath).href }, sessionId);
-    if (navigation.errorText) throw new Error(`Could not open preview HTML: ${navigation.errorText}`);
-
-    await waitUntil(cdp, sessionId, `document.body?.dataset.previewReady === 'true' || document.body?.dataset.previewError === 'true'`, Math.max(20000, timeoutMs + 10000), 'rendered content').catch(async (error) => {
-      const debug = await evaluate(cdp, sessionId, `JSON.stringify({ previewError: window.__previewError, ready: document.body?.dataset.previewReady, app: document.querySelector('#app')?.innerHTML?.slice(0, 1200), moduleLoaded: Boolean(window.__swarmPreview), react: Boolean(window.React), reactDom: Boolean(window.ReactDOM), detail: window.__previewDebug })`).catch(() => 'debug unavailable');
-      throw new Error(`${error.message}\nPreview debug: ${debug}`);
-    });
-
-    if (page === 'session' && tab !== 'overview') {
-      const tabIndexes = { messages: 1, members: 2, graph: 3 };
-      const tabIndex = tabIndexes[tab];
-      if (tabIndex === undefined) throw new Error(`Unsupported session tab: ${tab}`);
-      await evaluate(cdp, sessionId, `document.querySelectorAll('.agy-session-toolbar .agy-tabs [role="tab"]')[${tabIndex}].click()`);
-      const selectors = { messages: '.agy-post', members: '.agy-member-card', graph: '.agy-graph-node' };
-      await waitUntil(cdp, sessionId, `document.querySelector(${JSON.stringify(selectors[tab])})`, 5000, `${tab} tab`);
-      if (tab === 'messages' && scroll === 'auto') {
-        await waitUntil(cdp, sessionId, `(() => { const posts = document.querySelectorAll('.agy-post'); const last = posts[posts.length - 1]; if (!last) return false; const box = last.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight; })()`, 5000, 'automatic latest scroll');
-        await waitForScrollStable(cdp, sessionId, { atBottom: true });
-      }
-    }
-
-    if (focus === 'task') {
-      if (page !== 'settings' || mode !== 'normal') throw new Error('--focus task requires normal settings page.');
-      await keyboardFocus(cdp, sessionId, '.agy-choice-card');
-    } else if (focus === 'save') {
-      if (page !== 'settings' || mode !== 'normal') throw new Error('--focus save requires normal settings page.');
-      await evaluate(cdp, sessionId, `document.querySelector('.agy-switch').click()`);
-      await waitUntil(cdp, sessionId, `!document.querySelector('.agy-savebar .agy-btn.primary').disabled`, 3000, 'enabled save button');
-      await keyboardFocus(cdp, sessionId, '.agy-savebar .agy-btn.primary');
-    } else if (focus !== 'none') {
-      throw new Error(`Unsupported focus target: ${focus}`);
-    }
-
-    if (scroll === 'latest') {
-      await evaluate(cdp, sessionId, `(() => { const scroller = ${resolveScrollerSource}; if (!scroller) return false; if (scroller === document.scrollingElement) window.scrollTo({ top: 0, behavior: 'instant' }); else scroller.scrollTo({ top: 0, behavior: 'instant' }); return true; })()`);
-      await waitUntil(cdp, sessionId, `document.querySelector('.agy-latest-button')`, 3000, 'latest button after scrolling up');
-      await evaluate(cdp, sessionId, `window.__previewLatestSeen = true; document.querySelector('.agy-latest-button')?.click()`);
-      await waitUntil(cdp, sessionId, `!document.querySelector('.agy-latest-button')`, 3000, 'latest button dismissed');
-      await waitForScrollStable(cdp, sessionId, { atBottom: true });
-    } else if (scroll === 'bottom' || (scroll === 'top' && page === 'session')) {
-      const expression = page === 'session'
-        ? `(() => { const scroller = ${resolveScrollerSource}; if (!scroller) return false; const top = ${scroll === 'bottom' ? 'scroller.scrollHeight' : '0'}; if (scroller === document.scrollingElement) window.scrollTo({ top, behavior: 'instant' }); else scroller.scrollTo({ top, behavior: 'instant' }); return true; })()`
-        : `(() => { window.scrollTo(0, ${scroll === 'bottom' ? 'document.documentElement.scrollHeight' : '0'}); return true; })()`;
-      await evaluate(cdp, sessionId, expression);
-      await evaluate(cdp, sessionId, 'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))', true);
-    }
-
-    if (probe) {
-      await probe({
-        evaluate: (expression, awaitPromise = false) => evaluate(cdp, sessionId, expression, awaitPromise),
-        waitUntil: (expression, timeout = 5000, description = 'preview probe') => waitUntil(cdp, sessionId, expression, timeout, description),
-        waitForScroll: (options = {}) => waitForScrollStable(cdp, sessionId, options),
-        input: (method, params = {}) => cdp.send(method, params, sessionId),
-        wheel: async ({ x, y, deltaY = 0, deltaX = 0 }) => {
-          await cdp.send('Input.dispatchMouseEvent', {
-            type: 'mouseWheel', x, y, deltaX, deltaY, modifiers: 0, pointerType: 'mouse', button: 'none', clickCount: 0,
-          }, sessionId);
-        },
-      });
-    }
-
-    await evaluate(cdp, sessionId, 'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))', true);
-    const metrics = await evaluate(cdp, sessionId, metricsExpression);
-    if (metrics?.previewError) throw new Error(`Preview render failed: ${metrics.previewError}`);
-    const screenshot = await cdp.send('Page.captureScreenshot', {
-      format: 'png', fromSurface: true, captureBeyondViewport: false,
-    }, sessionId);
-    return { png: Buffer.from(screenshot.data, 'base64'), metrics, edge };
   } catch (error) {
-    if (stderr) error.message += `\nEdge stderr (tail):\n${stderr}`;
+    await close();
     throw error;
-  } finally {
-    if (cdp) {
-      try { await cdp.send('Browser.close'); } catch { /* process cleanup below */ }
-      cdp.close();
-    }
-    if (child && child.exitCode === null) {
-      await Promise.race([new Promise((resolveExit) => child.once('exit', resolveExit)), sleep(5000)]);
-      if (child.exitCode === null) child.kill();
-    }
-    await rm(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
+
+  const launchMs = Math.round(performance.now() - started);
+  async function capture(options) {
+    const htmlPath = join(runDir, 'preview-' + (++pageId) + '.html');
+    const { browserContextId } = await cdp.send('Target.createBrowserContext', { disposeOnDetach: true });
+    try {
+      await writeFile(htmlPath, options.html, 'utf8');
+      return await capturePage(cdp, edge, browserContextId, htmlPath, options);
+    } catch (error) {
+      if (stderr) error.message += `\nEdge stderr (tail):\n${stderr}`;
+      throw error;
+    } finally {
+      try { await cdp.send('Target.disposeBrowserContext', { browserContextId }); }
+      finally { await rm(htmlPath, { force: true, maxRetries: 3, retryDelay: 100 }); }
+    }
+  }
+  return { capture, close, launchMs };
+}
+
+async function capturePage(cdp, edge, browserContextId, htmlPath, {
+  viewport, page, tab = 'overview', focus = 'none', mode = 'normal', timeoutMs = 15000,
+  scroll = 'auto', probe = null,
+}) {
+  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', browserContextId });
+  const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+  await cdp.send('Page.enable', {}, sessionId);
+  await cdp.send('Page.bringToFront', {}, sessionId);
+  await cdp.send('Runtime.enable', {}, sessionId);
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false,
+    screenWidth: viewport.width, screenHeight: viewport.height,
+  }, sessionId);
+  await cdp.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+  }, sessionId);
+  const navigation = await cdp.send('Page.navigate', { url: pathToFileURL(htmlPath).href }, sessionId);
+  if (navigation.errorText) throw new Error(`Could not open preview HTML: ${navigation.errorText}`);
+
+  await waitUntil(cdp, sessionId, `document.body?.dataset.previewReady === 'true' || document.body?.dataset.previewError === 'true'`, Math.max(20000, timeoutMs + 10000), 'rendered content').catch(async (error) => {
+    const debug = await evaluate(cdp, sessionId, `JSON.stringify({ previewError: window.__previewError, ready: document.body?.dataset.previewReady, app: document.querySelector('#app')?.innerHTML?.slice(0, 1200), moduleLoaded: Boolean(window.__swarmPreview), react: Boolean(window.React), reactDom: Boolean(window.ReactDOM), detail: window.__previewDebug })`).catch(() => 'debug unavailable');
+    throw new Error(`${error.message}\nPreview debug: ${debug}`);
+  });
+
+  if (page === 'session' && tab !== 'overview') {
+    const tabIndexes = { messages: 1, members: 2, graph: 3 };
+    const tabIndex = tabIndexes[tab];
+    if (tabIndex === undefined) throw new Error(`Unsupported session tab: ${tab}`);
+    await evaluate(cdp, sessionId, `document.querySelectorAll('.agy-session-toolbar .agy-tabs [role="tab"]')[${tabIndex}].click()`);
+    const selectors = { messages: '.agy-post', members: '.agy-member-card', graph: '.agy-graph-node' };
+    await waitUntil(cdp, sessionId, `document.querySelector(${JSON.stringify(selectors[tab])})`, 5000, `${tab} tab`);
+    if (tab === 'messages' && scroll === 'auto') {
+      await waitUntil(cdp, sessionId, `(() => { const posts = document.querySelectorAll('.agy-post'); const last = posts[posts.length - 1]; if (!last) return false; const box = last.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight; })()`, 5000, 'automatic latest scroll');
+      await waitForScrollStable(cdp, sessionId, { atBottom: true });
+    }
+  }
+
+  if (focus === 'task') {
+    if (page !== 'settings' || mode !== 'normal') throw new Error('--focus task requires normal settings page.');
+    await keyboardFocus(cdp, sessionId, '.agy-choice-card');
+  } else if (focus === 'save') {
+    if (page !== 'settings' || mode !== 'normal') throw new Error('--focus save requires normal settings page.');
+    await evaluate(cdp, sessionId, `document.querySelector('.agy-switch').click()`);
+    await waitUntil(cdp, sessionId, `!document.querySelector('.agy-savebar .agy-btn.primary').disabled`, 3000, 'enabled save button');
+    await keyboardFocus(cdp, sessionId, '.agy-savebar .agy-btn.primary');
+  } else if (focus !== 'none') {
+    throw new Error(`Unsupported focus target: ${focus}`);
+  }
+
+  if (scroll === 'latest') {
+    await evaluate(cdp, sessionId, `(() => { const scroller = ${resolveScrollerSource}; if (!scroller) return false; if (scroller === document.scrollingElement) window.scrollTo({ top: 0, behavior: 'instant' }); else scroller.scrollTo({ top: 0, behavior: 'instant' }); return true; })()`);
+    await waitUntil(cdp, sessionId, `document.querySelector('.agy-latest-button')`, 3000, 'latest button after scrolling up');
+    await evaluate(cdp, sessionId, `window.__previewLatestSeen = true; document.querySelector('.agy-latest-button')?.click()`);
+    await waitUntil(cdp, sessionId, `!document.querySelector('.agy-latest-button')`, 3000, 'latest button dismissed');
+    await waitForScrollStable(cdp, sessionId, { atBottom: true });
+  } else if (scroll === 'bottom' || (scroll === 'top' && page === 'session')) {
+    const expression = page === 'session'
+      ? `(() => { const scroller = ${resolveScrollerSource}; if (!scroller) return false; const top = ${scroll === 'bottom' ? 'scroller.scrollHeight' : '0'}; if (scroller === document.scrollingElement) window.scrollTo({ top, behavior: 'instant' }); else scroller.scrollTo({ top, behavior: 'instant' }); return true; })()`
+      : `(() => { window.scrollTo(0, ${scroll === 'bottom' ? 'document.documentElement.scrollHeight' : '0'}); return true; })()`;
+    await evaluate(cdp, sessionId, expression);
+    await evaluate(cdp, sessionId, 'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))', true);
+  }
+
+  if (probe) {
+    await probe({
+      evaluate: (expression, awaitPromise = false) => evaluate(cdp, sessionId, expression, awaitPromise),
+      waitUntil: (expression, timeout = 5000, description = 'preview probe') => waitUntil(cdp, sessionId, expression, timeout, description),
+      waitForScroll: (options = {}) => waitForScrollStable(cdp, sessionId, options),
+      input: (method, params = {}) => cdp.send(method, params, sessionId),
+      wheel: async ({ x, y, deltaY = 0, deltaX = 0 }) => {
+        await cdp.send('Input.dispatchMouseEvent', {
+          type: 'mouseWheel', x, y, deltaX, deltaY, modifiers: 0, pointerType: 'mouse', button: 'none', clickCount: 0,
+        }, sessionId);
+      },
+    });
+  }
+
+  await evaluate(cdp, sessionId, 'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))', true);
+  const metrics = await evaluate(cdp, sessionId, metricsExpression);
+  if (metrics?.previewError) throw new Error(`Preview render failed: ${metrics.previewError}`);
+  const screenshot = await cdp.send('Page.captureScreenshot', {
+    format: 'png', fromSurface: true, captureBeyondViewport: false,
+  }, sessionId);
+  return { png: Buffer.from(screenshot.data, 'base64'), metrics, edge };
 }

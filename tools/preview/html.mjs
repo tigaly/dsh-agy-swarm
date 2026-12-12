@@ -154,7 +154,7 @@ window.__ModuleLoader__ = {
       if (mode === 'timeout' && name === 'options') return new Promise(() => {});
       await delay(40);
     }
-    if (mode === 'slow-post' && (name === 'post' || name === 'tell')) await delay(180);
+    if (mode === 'slow-post' && (name === 'post' || name === 'tell' || name === 'recoverMember')) await delay(180);
     let result;
     if (name === 'config') result = { config: copy(data.config) };
     else if (name === 'options') result = copy(data.options);
@@ -162,6 +162,24 @@ window.__ModuleLoader__ = {
     else if (name === 'modelInfo') result = { efforts: (data.options.reasoningEfforts || []).map((id) => ({ id, name: id, description: id })), defaultEffort: data.options.currentSettings.reasoningEffort };
     else if (name === 'saveConfig') result = { config: copy(payload.config) };
     else if (name === 'getBoard') result = copy(data.board);
+    else if (name === 'recoverMember') {
+      const member = data.board.members.find(item => item.id === payload.memberId && item.name === payload.name);
+      if (!member || payload.boardId !== data.board.id) throw new Error('Stale member');
+      const through = payload.expected.through || data.board.posts.length + 1;
+      if (!payload.expected.through) {
+        data.board.posts.push({ no: through, at: new Date().toISOString(), from: 'user', to: [member.name], kind: 'post', text: 'Resume this assignment.' });
+      }
+      const queued = mode === 'queued-recovery';
+      const accept = () => Object.assign(member, { cursor: through, state: 'waiting', started: true, fault: '', deliveryHold: null });
+      if (queued) {
+        Object.assign(member, { state: 'waiting', deliveryHold: 'capacity', fault: '' });
+        window.__previewAcceptRecovery = () => {
+          accept();
+          window.ReactDOM.flushSync(() => updatePreviewBoard(copy(data.board)));
+        };
+      } else accept();
+      result = { boardId: data.board.id, memberId: member.id, through, cursor: member.cursor, status: queued ? 'queued' : 'accepted' };
+    }
     else if (name === 'post' || name === 'tell') {
       // 真人发言：按 @提及 真的写进假 board（@lead 解析成协调者），供 UI 回执与时间线断言。
       // 注意：这段代码活在模板字符串里，正则里不能出现反斜杠转义（\b/\s 会被提前吃掉）。
@@ -181,7 +199,7 @@ window.__ModuleLoader__ = {
     else if (name === 'comment' || name === 'startBoard' || name === 'assign') result = copy(data.board);
     else throw new Error('Unknown fake remote method: ' + name);
     window.__remoteEvents.push({ name, type: 'resolved', at: Date.now() });
-    if (name === 'post' && updatePreviewBoard) window.ReactDOM.flushSync(() => updatePreviewBoard(copy(data.board)));
+    if ((name === 'post' || name === 'recoverMember' || (name === 'tell' && !result.private)) && updatePreviewBoard) window.ReactDOM.flushSync(() => updatePreviewBoard(copy(data.board)));
     return result;
   }
 

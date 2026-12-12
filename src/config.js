@@ -1,32 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { validAlias } from './alias.js'
+import { DEFAULT_MAX_WORKERS_PER_ROUND, DEFAULT_QUIET_MS, LIMITS, blockedModelKey,
+  missingRouteField, sanitizeDisplayName } from './config-policy.js'
 
-export const DEFAULT_QUIET_MS = 30_000
-export const DEFAULT_MAX_WORKERS_PER_ROUND = 8
-export const LIMITS = Object.freeze({
-  quietMs: 3_600_000,
-  blockedModels: 64,
-  maxWorkersPerRound: 32,
-  rules: 50,
-  ruleId: 64,
-  ruleName: 80,
-  taskTypes: 16,
-  taskType: 64,
-  role: 64,
-  keywords: 32,
-  keyword: 120,
-  workersPerRule: 32,
-  workersTotal: 128,
-  brief: 10_000,
-  displayName: 24,
-  provider: 128,
-  model: 256,
-  reasoningEffort: 64,
-  cwd: 1024,
-  configBytes: 262_144,
-  objective: 50_000,
-  message: 50_000,
-})
+export { DEFAULT_MAX_WORKERS_PER_ROUND, DEFAULT_QUIET_MS, LIMITS, sanitizeDisplayName }
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const fail = message => { throw new Error('Invalid swarm configuration: ' + message) }
@@ -50,12 +27,6 @@ function alias(value, field) {
   try { return validAlias(name) } catch (error) { fail(`${field}: ${error.message}`) }
 }
 
-/** 去掉控制字符与多余空白；显示名不参与协议，因此不套用 alias 的 ASCII 限制。 */
-export function sanitizeDisplayName(value) {
-  if (value === undefined || value === null) return value
-  return String(value).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()
-}
-
 function optionalText(target, key, value, field, max) {
   if (value === undefined || value === null) return
   const normalized = text(value, field, max, false)
@@ -73,12 +44,13 @@ export function assertRouteAllowed(route, blockedModels = []) {
 
 function normalizeWorker(input, path) {
   if (!isObject(input)) fail(`${path} must be an object.`)
-  const provider = text(input.provider, `${path}.provider`, LIMITS.provider, false)
-  const model = text(input.model, `${path}.model`, LIMITS.model, false)
-  if (Boolean(provider) !== Boolean(model)) fail(`${path}: provider and model must either both be set or both be empty to inherit the coordinator.`)
+  const provider = text(input.provider ?? '', `${path}.provider`, LIMITS.provider, false)
+  const model = text(input.model ?? '', `${path}.model`, LIMITS.model, false)
   const reasoningEffort = input.reasoningEffort === undefined || input.reasoningEffort === null ? undefined
     : text(input.reasoningEffort, `${path}.reasoningEffort`, LIMITS.reasoningEffort, false)
-  if (!provider && reasoningEffort) fail(`${path}.reasoningEffort requires an explicit provider and model.`)
+  const missing = missingRouteField({ provider, model, reasoningEffort })
+  if (missing === 'provider' || missing === 'model') fail(`${path}: provider and model must either both be set or both be empty to inherit the coordinator.`)
+  if (missing === 'reasoningEffort') fail(`${path}.reasoningEffort requires an explicit provider and model.`)
   const worker = {
     name: alias(input.name, `${path}.name`),
     brief: text(input.brief, `${path}.brief`, LIMITS.brief),
@@ -108,14 +80,9 @@ export function normalizeConfig(input) {
   if (typeof autoAssign !== 'boolean') fail('autoAssign must be a boolean.')
   const blockedValues = array(input.blockedModels ?? [], 'blockedModels', LIMITS.blockedModels)
   const blockedModels = blockedValues.map((value, index) => {
-    const path = `blockedModels[${index}]`
-    if (typeof value !== 'string') fail(`${path} must be "provider/model".`)
-    const item = value.trim()
-    const separator = item.indexOf('/')
-    const provider = item.slice(0, separator).trim()
-    const model = item.slice(separator + 1).trim()
-    if (separator <= 0 || !provider || !model) fail(`${path} must be "provider/model".`)
-    return `${provider}/${model}`
+    const key = blockedModelKey(value)
+    if (!key) fail(`blockedModels[${index}] must be "provider/model".`)
+    return key
   })
   const maxWorkersPerRound = input.maxWorkersPerRound ?? DEFAULT_MAX_WORKERS_PER_ROUND
   if (!Number.isSafeInteger(maxWorkersPerRound) || maxWorkersPerRound < 1 || maxWorkersPerRound > LIMITS.maxWorkersPerRound) {

@@ -45,13 +45,13 @@ node tools/simulate-team.mjs \
 | `--effort <effort>` | 协调者推理强度，必须和 `--coordinator` 一起使用。 |
 | `--help` / `-h` | 显示帮助。 |
 
-未指定 `--config` 时，路径为：
+未指定 `--config` 时，工具从以下位置读取 desktop 的配置补丁。
 
 ```text
-${DSH_HOME:-D:\DSH_HOME}/profiles/desktop/cordis.patch.yml
+${DSH_HOME:-$HOME/.dsh}/profiles/desktop/cordis.patch.yml
 ```
 
-Windows 示例使用 `$env:DSH_HOME` 设置环境变量；bash 示例使用 `DSH_HOME=/path`。命令行 `--dsh-home` 优先于环境变量。
+Windows 示例使用 `$env:DSH_HOME` 设置环境变量；bash 示例使用 `DSH_HOME=/path`。命令行 `--dsh-home` 优先于环境变量。Windows 上没有显式指定路径且默认补丁文件不存在时，仍兼容历史路径 `D:\DSH_HOME\profiles\desktop\cordis.patch.yml`。预演只读取指定配置文件，宿主实际生效的所有叠加配置仍需在目标机核对。
 
 ## 配置与协调者路由
 

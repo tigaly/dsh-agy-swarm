@@ -1,8 +1,14 @@
 # Whale Pod 交接与发布 SOP
 
+## 本次审查候选 0.8.7-rc.1
+
+交付源码基于 0.8.6。此次变更同时涉及 Host、Web 与一项新增 Remote。未推送、未发布、未安装。合并前请阅读 [Review & Debug](Review&Debug.md)、[功能排期](功能TODO.md) 和 [异机验收](../TESTING.md)。优先确认真实收件、模型切换以及升级和回退后的旧板。历史版本的 tag、散列与实机测试结果均不属于本候选。
+
+## 0.8.6 及更早版本的维护记录
+
 > **0.8.6 交接**　源码已基于 0.8.5 更新至 0.8.6（筛选栏统一控件规格、成员页头像跳子会话、关系图验收者与评审图例）。下方历史版本记录只用于对照，当前发布事实以 0.8.6 各行及实际回读为准；本版验证边界与异机步骤见 [TESTING.md](../TESTING.md)，源码部署步骤见第 4 节。
 
-> 文档基线：当前源码为 **`@tigaly/dsh-whale-pod` 0.8.6**，已正式发布（npm `latest` + GitHub Release `v0.8.6` 并装进本机 desktop profile）。用户真机已确认讨论板筛选栏对齐；成员页头像跳子会话与关系图验收者两项在当次真机会话里**没有活动项目可点**，只完成自动化与真实 Edge 验证，仍需一次有活跃鲸群的会话复核。0.8.0 因 Typert namespace 崩溃已 deprecated。
+> 原维护记录的基线为 **`@tigaly/dsh-whale-pod` 0.8.6**，已正式发布（npm `latest` + GitHub Release `v0.8.6` 并装进本机 desktop profile）。用户真机已确认讨论板筛选栏对齐；成员页头像跳子会话与关系图验收者两项在当次真机会话里**没有活动项目可点**，只完成自动化与真实 Edge 验证，仍需一次有活跃鲸群的会话复核。0.8.0 因 Typert namespace 崩溃已 deprecated。
 >
 > 更早的发布基线：**0.7.11**，`master@99b48c5`（tag `v0.7.11`）。
 >
@@ -20,7 +26,7 @@
 
 | 项 | 当前事实 | 接手后先做什么 |
 | --- | --- | --- |
-| 版本 | 当前 `package.json` 为 **0.8.5**，`name` 为 **`@tigaly/dsh-whale-pod`**，已发布（npm `latest` + GitHub Release + tag `v0.8.5`）。Loader `id: agy-swarm` 不变。0.8.0 因 Typert namespace 崩溃不可用，已 deprecated。F2 为**右侧栏标签**（会话行/行菜单 → 右栏四页）。0.8.1 全面评审的 2.1–2.8 与候选实现对应关系见 `docs/候选版修复对照.md`，仍须按 `TESTING.md` 留下真实结果。 | README 位于 tgz 内，文档变更后必须重新 pack；不要复用文档修改前计算的字节数或 hash。 |
+| 版本 | 上一轮归档的 `package.json` 为 **0.8.5**，`name` 为 **`@tigaly/dsh-whale-pod`**，已发布（npm `latest` + GitHub Release + tag `v0.8.5`）。Loader `id: agy-swarm` 不变。0.8.0 因 Typert namespace 崩溃不可用，已 deprecated。F2 为**右侧栏标签**（会话行/行菜单 → 右栏四页）。0.8.1 全面评审的 2.1–2.8 与候选实现对应关系见 `docs/候选版修复对照.md`，仍须按 `TESTING.md` 留下真实结果。 | README 位于 tgz 内，文档变更后必须重新 pack；不要复用文档修改前计算的字节数或 hash。 |
 | Git | 0.8.6 已推送：annotated tag `v0.8.6`（tag 对象 `dcb49dae`）→ `980752d`；上一已发布 tag 为 `v0.8.5`。本机 `github.com:443` 被网络阻断（TLS 反复重协商后重置），而 `ssh.github.com`/`github.com:22` 可达：已生成专用密钥 `~/.ssh/github_tigaly_ed25519` 并在 GitHub 登记，`origin` 改为 `git@github.com:tigaly/dsh-agy-swarm.git`，`git push`/`ls-remote` 走 SSH 22 正常（master 与 tag 均 Everything up-to-date）。本次发布当时 SSH 尚未就绪，先用 REST API 逐对象推送：blob/tree/commit 的 SHA 与本地逐一比对后快进 `refs/heads/master`，annotated tag 对象与本地逐字节一致（`dcb49dae`），退化实现已入仓为 `tools/api-push.mjs`：`npm run push:api -- --dry-run` 只做本地预检（不联网、不要凭据），`-- --push [--commit <rev>] [--tag vX.Y.Z|-]` 才真正调 API；令牌依次取 `--token`、`GITHUB_TOKEN`、`GH_TOKEN`、`gh auth token`。 | 改动后核对 `git rev-parse HEAD origin/master` 与 `git ls-remote --tags origin v0.8.6`，不要复用同名 tag。若直连恢复，优先用普通 `git push`；API 路径只作为阻断时的等价替代，并且必须先比对 SHA 再更新 ref。 |
 | GitHub Release | `v0.8.6` 已发布（<https://github.com/tigaly/dsh-agy-swarm/releases/tag/v0.8.6>），资产 `tigaly-dsh-whale-pod-0.8.6.tgz` 为 **1,045,450 B**，API 回读 `digest = sha256:26fd3e81dbdc77d11b759d23bc92e6e254e88625be3a2ff259f074c415cdea75`，与本地文件一致。创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 后续补丁要重新打包并 bump 版本；不要覆盖同名 tag/资产。GitHub 直连偶发 `Recv failure`/`Could not connect`，push 与 `gh` 都需要重试并回读确认。 |
 | npm | `@tigaly/dsh-whale-pod@0.8.6` 已发布，`dist-tags` 的 `latest` 与 `next` 均为 `0.8.6`；`0.8.0` 已 `npm deprecate`（Typert namespace 崩溃）。安装命令：`dsh plugin --profile <p> add @tigaly/dsh-whale-pod@0.8.6`。注意本机默认 registry 是华为镜像（只读），发布必须显式 `--registry=https://registry.npmjs.org`（`publishConfig.registry` 已固定该值）。 | 同名版本不可覆盖；发布失败先回读 registry 实际状态，再决定补丁版本。`npm publish <dir>/x.tgz` 会把路径当 git spec，必须用 `./dist/x.tgz` 或绝对路径。 |

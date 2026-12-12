@@ -25,7 +25,10 @@ function replaceRegion(source, name, body) {
 export function syncWire({ write = false } = {}) {
   const rpc = plainSource('src/rpc-contract.js')
   let client = replaceRegion(read('lib/client.js'), 'RPC', rpc)
+  client = replaceRegion(client, 'ALIAS', plainSource('src/alias.js'))
+  client = replaceRegion(client, 'CONFIG_POLICY', plainSource('src/config-policy.js'))
   client = replaceRegion(client, 'FACTS', plainSource('src/facts.js'))
+  client = replaceRegion(client, 'DELIVERY', plainSource('src/delivery.js'))
   const host = read('src/typert.js').replace(/\r\n/g, '\n')
   const [sharedImport, ...metadata] = host.split('\n')
   if (!sharedImport.endsWith("from './rpc-contract.js'")) throw new Error('Unexpected Host metadata import')

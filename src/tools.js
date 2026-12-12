@@ -1,6 +1,6 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { LEAD, boardText, byName, finish, message, note, plan, report, review, revise } from './board.js'
-import { assertRouteAllowed } from './config.js'
+import { waitWithSignal } from './abort.js'
 
 const string = (description, required = false) => ({ type: 'string', description, ...(required && { required }) })
 const route = { type: 'object', additionalProperties: false, properties: {
@@ -29,7 +29,7 @@ export function registerSwarmTools(ctx, rt, { mode, auto } = {}) {
         exec.signal.throwIfAborted()
         const pending = auto?.waitForStart(exec.agent)
         if (pending) {
-          const opened = await pending
+          const opened = await waitWithSignal(exec.signal, () => pending)
           if (!opened?.board || !rt.current(exec.agent, opened.board.id)) throw new Error('The requested Whale Pod round changed. Read the board again.')
         }
         exec.signal.throwIfAborted()
@@ -167,25 +167,38 @@ export function registerSwarmTools(ctx, rt, { mode, auto } = {}) {
 
 export async function switchModel(rt, root, board, name, route, signal, human) {
   if (!route?.provider || !route.model) throw new Error('Supply the DSH provider and model ids.')
-  await rt.validateRoute(root, route, signal, human)
-  signal.throwIfAborted()
+  const target = byName(board, name)
+  const lifetime = AbortSignal.any([signal, rt.lifetime.signal])
+  await rt.scheduler.select(root, board.id, target.id, async cancelled => {
+    const selection = AbortSignal.any([lifetime, cancelled])
+    await rt.validateRoute(root, route, selection, human)
+    selection.throwIfAborted()
+    await selectMemberRoute(rt, root, board, target, route, selection, human)
+  })
+  await rt.deliver(root, board.id)
+}
+
+async function selectMemberRoute(rt, root, board, target, route, signal, human) {
   const current = rt.current(root, board.id)
   if (!current) throw new Error('Whale Pod is no longer active.')
-  const m = byName(current, name)
-  if (!['worker', 'verifier'].includes(m.role) || !['waiting', 'paused'].includes(m.state)
-    || rt.inflight.has(board.id + '/' + m.id)) throw new Error('Select a waiting or paused worker or verifier.')
+  const m = byName(current, target.name)
+  if (m.id !== target.id || !['worker', 'verifier'].includes(m.role) || !['waiting', 'paused'].includes(m.state))
+    throw new Error('Select a waiting or paused worker or verifier.')
   const live = rt.ctx.agents.get(m.id)
   if (live?.status === 'running') throw new Error('Member is running.')
   // Close the validation-to-selection window with the latest synchronous policy snapshot.
-  assertRouteAllowed(route, rt.policy().blockedModels ?? [])
+  rt.assertRouteAuthorized(root, route, human)
   let pendingRoute = false
   if (m.started && typeof rt.ctx.subagents.selectModel === 'function') {
     await rt.ctx.subagents.selectModel(m.id, route, { kind: 'ancestor', agent: root }, signal)
-    if (rt.current(root, board.id)?.members.find(item => item.id === m.id)?.state === 'killed')
-      throw new Error('Member was retired while switching model.')
+    signal.throwIfAborted()
   } else if (live) live.model.select(route)
   else pendingRoute = m.started
   // RC cold children apply their pending selection during agent/created, before their first step.
-  await rt.publish(root, board.id, { update: [{ id: m.id, route, pendingRoute, state: 'waiting', fault: '' }],
+  const latest = rt.current(root, board.id)?.members.find(item => item.id === m.id)
+  if (!latest || latest.state === 'killed') throw new Error('The member or round changed while switching model.')
+  // A lifecycle edge can arrive during native selection. Never overwrite a running turn.
+  // The public note wakes a paused member, and the next delivery rechecks live policy.
+  rt.change(root, board.id, { update: [{ id: m.id, route, pendingRoute }],
     posts: [note(human ? 'user' : LEAD, [m.name], 'post', `Use DSH model ${route.provider}/${route.model} for your pending work.`)] })
 }

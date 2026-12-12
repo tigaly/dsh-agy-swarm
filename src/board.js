@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { namePattern, validAlias } from './alias.js'
-import { briefOf, briefVersion, currentPass, deliveryFacts, recordedVerdict, reviewOf, revisionPrefix } from './facts.js'
+import { briefOf, briefVersion, currentPass, currentReport, deliveryFacts, indexHistory, recordedVerdict, reviewOf, revisionPrefix } from './facts.js'
 
 export const EVENT = 'plugin:dsh-agy-swarm/change'
 export const WORKTREE = 'plugin:worktree/created'
@@ -32,6 +32,7 @@ const memberSchema = z.object({
   isolated: z.boolean().optional(), checkout: checkoutSchema.optional(),
   started: z.boolean(), state: z.enum(['waiting', 'working', 'paused', 'killed']),
   cursor: z.number().int().nonnegative(), report: z.number().int().nonnegative(),
+  deliveryHold: z.enum(['capacity', 'closing']).nullable().optional(),
   verdict: z.enum(['pending', 'changes', 'pass']), fault: z.string().optional(),
 })
 const postSchema = z.object({
@@ -285,14 +286,16 @@ export function report(board, worker, evidence, briefNo) {
 
 export function review(board, verifier, args) {
   const worker = byName(board, args.worker)
-  if (verifier.role !== 'verifier' || verifier.state === 'killed' || worker.reviewer !== verifier.name || worker.state === 'killed') {
+  verifier = board.members.find(person => person.id === verifier.id)
+  if (verifier?.role !== 'verifier' || verifier.state === 'killed' || worker.role !== 'worker'
+      || worker.reviewer !== verifier.name || worker.state === 'killed') {
     throw new Error('Only the assigned verifier may review an active worker’s report.')
   }
   if (!worker.report || worker.report !== args.report || worker.verdict !== 'pending') {
     throw new Error('Review the latest pending report on the board.')
   }
   const current = deliveryFacts(worker, board.posts, board.members)
-  if (current.report?.no !== worker.report || current.reviewer !== verifier.name) {
+  if (!currentReport(worker, current) || current.review || current.reviewer !== verifier.name) {
     throw new Error('The pending report no longer matches this assignment or verifier. Read the board again.')
   }
   if (!['changes', 'pass'].includes(args.verdict)) throw new Error('Expected changes or pass.')
@@ -307,7 +310,8 @@ export function review(board, verifier, args) {
 export function finish(board, summary) {
   const workers = board.members.filter(m => m.role === 'worker' && m.state !== 'killed')
   if (!workers.length) throw new Error('Assign workers before finishing.')
-  const missing = workers.filter(m => !currentPass(m, deliveryFacts(m, board.posts, board.members)))
+  const history = indexHistory(board)
+  const missing = workers.filter(member => !currentPass(member, history.forMember(member)))
   if (missing.length) throw new Error(`Independent verification pending: ${missing.map(m => '@' + m.name).join(', ')}`)
   return { phase: 'complete', posts: [note(LEAD, [], 'finish', nonblank(summary, 'summary'))] }
 }
@@ -322,8 +326,9 @@ export function boardText(board, { after = 0, member: filter, limit = 40, latest
   if (!Number.isSafeInteger(after) || after < 0) throw new Error('after must be a non-negative post number.')
   const matching = board.posts.filter(p => p.no > after && (!filter || p.from === filter || p.to.includes(filter) || reviewOf(p)?.workerName === filter))
   const page = latest ? matching.slice(-limit) : matching.slice(0, limit)
+  const history = indexHistory(board)
   const roster = board.members.map(m => {
-    const verdict = m.report ? recordedVerdict(m, deliveryFacts(m, board.posts, board.members)) : m.verdict
+    const verdict = m.report ? recordedVerdict(m, history.forMember(m)) : m.verdict
     const info = [m.role, m.state, m.route?.model, m.reviewer && 'review @' + m.reviewer, m.briefNo && 'brief #' + m.briefNo,
       m.group && 'group @' + m.group, m.report && `#${m.report} ${verdict}`, m.fault, m.checkout?.path ?? m.cwd].filter(Boolean)
     return `@${m.name}  ${info.join(' · ')}`

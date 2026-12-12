@@ -5,7 +5,8 @@ import { spawnSync } from 'node:child_process';
 import { avatarSeedOf, avatarSvg } from '../lib/avatar.js';
 import { createPreviewData } from '../tools/preview/fixtures.mjs';
 import { buildPreviewHtml, instrumentClient } from '../tools/preview/html.mjs';
-import { capturePreview, findEdge, findReactUmd } from '../tools/preview/edge.mjs';
+import { findEdge, findReactUmd } from '../tools/preview/edge.mjs';
+import { capturePreview } from './preview-browser.mjs';
 
 const clientUrl = new URL('../lib/client.js', import.meta.url);
 
@@ -62,7 +63,7 @@ test('讨论板正序滚底、上滚未读与回底清未读逻辑存在', async
   assert.match(source, /followRef\.current = true; setShowLatest\(false\); setUnread\(0\)/);
   assert.match(source, /\[tab, board\?\.id, query, member\]/);
   assert.match(source, /if \(followRef\.current\) scrollToLatest\(\)/);
-  assert.match(source, /else \{ setUnread\(value => value \+ added\); setShowLatest\(true\) \}/);
+  assert.match(source, /else \{ setUnread\(value => value \+ matching\); setShowLatest\(true\) \}/);
   assert.match(source, /className: `agy-latest-button`.*scrollToLatest\(`smooth`\)/);
   assert.match(source, /followRef\.current = atBottom; setShowLatest\(!atBottom\)/);
 });
@@ -344,8 +345,9 @@ test('概览与关系图使用与服务端、导出器相同的验收事实读�
   const facts = await readFile(new URL('../src/facts.js', clientUrl), 'utf8');
   const embedded = source.split('// __AGY_FACTS_START__')[1].split('// __AGY_FACTS_END__')[0];
   assert.equal(embedded.trim().replace(/\r\n/g, '\n'), facts.split('export {')[0].trim().replace(/\r\n/g, '\n'));
-  // 概览的工作线也走 posts 口径，避免与关系图两套算法
-  assert.match(source, /const line = worklineFor\(member, board\.posts, board\.members\)/);
-  assert.match(source, /const worklines = liveWorkers\.map\(item => worklineFor\(item, board\.posts, board\.members\)\)/);
-  assert.match(source, /const passedCount = worklines\.filter\(item => item\.passed\)\.length/);
+  // Rendering may reuse an indexed view, but every count is still produced by the shared decision reader.
+  assert.ok(source.includes('const line = worklineFor(member, board.posts, board.members, history.forMember(member))'));
+  assert.ok(source.includes('worklineFor(item, board.posts, board.members, history.forMember(item))'));
+  assert.ok(source.includes('currentPass(member, history.forMember(member))'));
+  assert.ok(source.includes('const passedCount = stats.passed'));
 });

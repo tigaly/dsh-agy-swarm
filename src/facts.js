@@ -5,7 +5,11 @@ const revisionPrefix = 'Revised assignment. Submit a new report.\n'
 function briefOf(post, member) {
   if (!Array.isArray(post?.to) || !post.to.includes(member.name) || typeof post.text !== 'string') return null
   if (post.fact) {
-    return post.fact.type === 'brief' && post.fact.memberId === member.id && typeof post.fact.brief === 'string' ? post.fact.brief : null
+    const assigned = post.kind === 'brief' && post.from === 'coordinator'
+    const revised = post.kind === 'post' && ['coordinator', 'user'].includes(post.from)
+    const { type, memberId, brief } = post.fact
+    if ((!assigned && !revised) || type !== 'brief' || !memberId || memberId !== member.id) return null
+    return typeof brief === 'string' && brief.trim() ? brief : null
   }
   if (post.from === 'coordinator' && post.kind === 'brief') return post.text
   if (post.kind === 'post' && ['coordinator', 'user'].includes(post.from) && post.text?.startsWith(revisionPrefix)) {
@@ -15,20 +19,60 @@ function briefOf(post, member) {
 }
 
 function reviewOf(post) {
-  if (post?.kind !== 'review') return null
+  if (post?.kind !== 'review' || typeof post.text !== 'string') return null
   if (post.fact) {
     const fact = post.fact
     return fact.type === 'review' && ['changes', 'pass'].includes(fact.verdict)
-      && typeof fact.evidence === 'string' && Number.isSafeInteger(fact.reportNo) ? fact : null
+      && typeof fact.workerName === 'string' && typeof fact.evidence === 'string'
+      && Number.isSafeInteger(fact.reportNo) && fact.reportNo > 0 ? fact : null
   }
   const match = /^@([a-z][a-z0-9-]{0,31}) #(\d+) \[(changes|pass)\](?:\s+([\s\S]*))?$/.exec(post.text)
   return match ? { workerName: match[1], reportNo: Number(match[2]), verdict: match[3], evidence: (match[4] || '').trim() } : null
 }
 
+// An imported snapshot can contain duplicate handles or duplicate session ids.
+// Only unambiguous participants may be credited with an independent verdict.
+function uniqueRoster(members) {
+  if (!members) return null
+  const byName = new Map(), ids = new Set(), duplicates = new Set()
+  for (const member of members) {
+    if (ids.has(member.id)) duplicates.add(member.id)
+    ids.add(member.id)
+    byName.set(member.name, byName.has(member.name) ? null : member)
+  }
+  for (const [name, member] of byName) {
+    if (typeof name !== 'string' || !name.trim() || typeof member?.id !== 'string'
+        || !member.id.trim() || duplicates.has(member.id)) byName.delete(name)
+  }
+  return byName
+}
+
+function signedByReviewer(post, decision, member, reviewer, briefNo, roster, retired) {
+  if (!decision.evidence.trim() || post.from !== reviewer || retired.has(reviewer)) return false
+  const recipient = decision.verdict === 'pass' ? 'coordinator' : member.name
+  if (!Array.isArray(post.to) || post.to.length !== 1 || post.to[0] !== recipient) return false
+  const signer = roster?.get(reviewer)
+  if (roster) {
+    const author = roster.get(member.name)
+    if (author?.role !== 'worker' || author.id !== member.id || signer?.role !== 'verifier' || retired.has(signer.id)) return false
+  }
+  return !post.fact || (decision.memberId === member.id && decision.briefNo === briefNo
+    && (!signer || decision.reviewerId === signer.id))
+}
+
+function reportMatches(post, member, briefNo, reviewer, structured, revisedLegacy) {
+  const recipient = Array.isArray(post.to) && post.to.length === 1 ? post.to[0] : ''
+  if (!recipient || briefNo <= 0 || post.no <= briefNo || typeof post.text !== 'string' || !post.text.trim()) return false
+  if (structured && reviewer !== recipient) return false
+  if (!post.fact) return !revisedLegacy
+  const fact = post.fact
+  return fact.type === 'report' && fact.memberId === member.id && fact.briefNo === briefNo && fact.reviewer === recipient
+}
+
 // One chronological fold is also used for a prefix during replay. A report
 // carries its assigned reviewer in v1's single-recipient envelope; a handoff
 // of a pending report has a distinct coordinator-authored record.
-function deliveryFacts(member, posts, members, reviewersAtPost) {
+function deliveryFacts(member, posts, members, reviewersAtPost, roster = uniqueRoster(members)) {
   let brief = '', briefNo = 0, report = null, review = null, reviewer = '', latest = null
   const retired = new Set()
   let structured = false, revisedLegacy = false, conflictingReview = false
@@ -47,20 +91,16 @@ function deliveryFacts(member, posts, members, reviewersAtPost) {
       reviewer = post.fact?.reviewer || reviewer
     }
     if (post.kind === 'report' && post.from === member.name) {
-      const fact = post.fact
-      const recipient = Array.isArray(post.to) && post.to.length === 1 ? post.to[0] : ''
-      const valid = fact ? fact.type === 'report' && fact.memberId === member.id && fact.briefNo === briefNo
-        && fact.reviewer === recipient && (!structured || reviewer === recipient)
-        : !revisedLegacy && (!structured || reviewer === recipient)
-      report = valid && briefNo > 0 && post.no > briefNo && typeof post.text === 'string' && post.text.trim() ? post : null
+      report = reportMatches(post, member, briefNo, reviewer, structured, revisedLegacy) ? post : null
       review = null
       conflictingReview = false
-      if (report && (!structured || !reviewer)) reviewer = recipient
+      if (report) reviewer = post.to[0]
     }
-    if (post.fact?.type === 'retire' && Array.isArray(post.fact.workers) && post.fact.workers.includes(member.id)) reviewer = post.fact.nextReviewer
     if (post.kind === 'notice' && post.from === 'coordinator') {
-      if (post.fact?.type === 'retire') retired.add(post.fact.memberId)
-      else {
+      if (post.fact?.type === 'retire') {
+        retired.add(post.fact.memberId)
+        if (Array.isArray(post.fact.workers) && post.fact.workers.includes(member.id)) reviewer = post.fact.nextReviewer
+      } else {
         const name = /^Retired @([a-z][a-z0-9-]{0,31})$/.exec(post.text)?.[1]
         if (name) retired.add(name)
       }
@@ -73,11 +113,7 @@ function deliveryFacts(member, posts, members, reviewersAtPost) {
     if (post.from === member.name || (Array.isArray(post.to) && post.to.includes(member.name)) || decision?.workerName === member.name) latest = post
     if (decision?.workerName === member.name && reviewersAtPost) reviewersAtPost.set(post, reviewer)
     if (!decision || !report || decision.workerName !== member.name || decision.reportNo !== report.no) continue
-    if (post.no <= report.no || !decision.evidence?.trim() || post.from !== reviewer) continue
-    const signer = members?.find(person => person.name === post.from && person.role === 'verifier')
-    if ((members && !signer) || retired.has(post.from) || (signer && retired.has(signer.id))) continue
-    if (post.fact && (decision.memberId !== member.id || decision.briefNo !== briefNo
-        || (signer && decision.reviewerId !== signer.id))) continue
+    if (post.no <= report.no || !signedByReviewer(post, decision, member, reviewer, briefNo, roster, retired)) continue
     // A report must return to pending through resubmission before the Host can
     // record another verdict. Conflicting decisions in an export are unknown.
     if (review || conflictingReview) { review = null; conflictingReview = true }
@@ -86,9 +122,54 @@ function deliveryFacts(member, posts, members, reviewersAtPost) {
   return { brief, briefNo, report, review, reviewer, latest, ordered, passed: ordered && reviewOf(review)?.verdict === 'pass' }
 }
 
-function currentPass(member, facts) {
-  return member.verdict === 'pass' && facts.passed && facts.report?.no === member.report
+// Build an index for a single immutable projection. A review targets its named
+// worker even when the public envelope is addressed to the coordinator.
+// Retirement records apply to every history because they can invalidate a signer.
+function indexHistory(board) {
+  const { posts, members } = board
+  const roster = uniqueRoster(members)
+  const histories = new Map(members.map(member => [member.name, []]))
+  const byNo = new Map()
+  const facts = new Map()
+  let ordered = true
+  let previous = 0
+  for (const post of posts) {
+    if (!Number.isSafeInteger(post.no) || post.no <= previous) ordered = false
+    previous = post.no
+    byNo.set(post.no, post)
+    if (post.fact?.type === 'retire' || (post.kind === 'notice' && post.from === 'coordinator')) {
+      for (const history of histories.values()) history.push(post)
+      continue
+    }
+    const involved = new Set(Array.isArray(post.to) ? post.to : [])
+    involved.add(post.from)
+    const review = reviewOf(post)
+    if (review) involved.add(review.workerName)
+    for (const name of involved) histories.get(name)?.push(post)
+  }
+  const reviewersAtPost = new Map()
+  function forMember(member) {
+    if (!facts.has(member)) {
+      const chain = deliveryFacts(member, histories.get(member.name) || [], members, reviewersAtPost, roster)
+      if (!ordered) {
+        chain.ordered = false
+        chain.passed = false
+      }
+      facts.set(member, chain)
+    }
+    return facts.get(member)
+  }
+  return { byNo, forMember, reviewersAtPost, ordered, roster }
+}
+
+function currentReport(member, facts) {
+  return facts.ordered && Boolean(facts.report) && facts.report.no === member.report
     && (member.briefNo == null || member.briefNo === facts.briefNo)
+    && (member.brief == null || member.brief === facts.brief)
+}
+
+function currentPass(member, facts) {
+  return member.verdict === 'pass' && facts.passed && currentReport(member, facts)
 }
 
 // Legacy projections may contain a pass/changes member field without the
@@ -96,8 +177,9 @@ function currentPass(member, facts) {
 // wherever that projection is displayed.
 function recordedVerdict(member, facts) {
   if (member.verdict === 'pass') return currentPass(member, facts) ? 'pass' : 'unverified'
-  if (member.verdict === 'changes' && (!facts.ordered || facts.report?.no !== member.report
+  if (member.verdict === 'changes' && (!currentReport(member, facts)
       || reviewOf(facts.review)?.verdict !== 'changes')) return 'unverified'
+  if (member.verdict === 'pending' && member.report && (!currentReport(member, facts) || facts.review)) return 'unverified'
   return member.verdict
 }
 
@@ -106,9 +188,10 @@ function recordedVerdict(member, facts) {
 function boardAt(board, count) {
   if (count >= board.posts.length) return board
   const posts = board.posts.slice(0, Math.max(0, count))
+  const history = indexHistory({ members: board.members, posts })
   const members = board.members.flatMap(member => {
     const child = member.role === 'worker' || member.role === 'verifier'
-    const facts = deliveryFacts(member, posts, board.members)
+    const facts = history.forMember(member)
     if (child && !facts.briefNo) return []
     const retired = posts.some(post => post.fact?.type === 'retire' ? post.fact.memberId === member.id
       : post.kind === 'notice' && post.from === 'coordinator' && post.text === 'Retired @' + member.name)
@@ -124,4 +207,4 @@ function briefVersion(board, member) {
   return member.briefNo ?? deliveryFacts(member, board.posts, board.members).briefNo
 }
 
-export { boardAt, briefOf, briefVersion, currentPass, deliveryFacts, recordedVerdict, reviewOf, revisionPrefix }
+export { boardAt, briefOf, briefVersion, currentPass, currentReport, deliveryFacts, indexHistory, recordedVerdict, reviewOf, revisionPrefix }

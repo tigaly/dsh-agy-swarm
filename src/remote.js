@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { byName, message, nonblank, note, revise } from './board.js'
 import { LIMITS, copyConfig, normalizeConfig } from './config.js'
 import { configurationOptions } from './options.js'
+import { waitWithSignal } from './abort.js'
 
 const isPlainObject = value => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
@@ -128,10 +129,11 @@ export class SwarmRemote {
     const options = configurationOptions(this.getConfig())
     if (typeof this.ctx.llm?.listProviders !== 'function') return { ...options, providers: [], providerError: 'The Host LLM catalog is unavailable.' }
     try {
-      const providers = await this.ctx.llm.listProviders()
+      const providers = await waitWithSignal(this.rt.lifetime.signal, () => this.ctx.llm.listProviders())
       if (!Array.isArray(providers)) throw new Error('The Host returned an invalid Provider catalog.')
       return { ...options, providers: structuredClone(providers), providerError: '' }
     } catch (error) {
+      this.rt.lifetime.signal.throwIfAborted()
       return { ...options, providers: [], providerError: error?.message || String(error) }
     }
   }
@@ -140,7 +142,7 @@ export class SwarmRemote {
     argsOf(args, ['provider'])
     const provider = text(args.provider, 'provider', 128)
     if (typeof this.ctx.llm?.listModels !== 'function') throw new Error('The Host LLM catalog is unavailable.')
-    const models = await this.ctx.llm.listModels(provider)
+    const models = await waitWithSignal(this.rt.lifetime.signal, () => this.ctx.llm.listModels(provider))
     if (!Array.isArray(models)) throw new Error('The Host returned an invalid model catalog.')
     return { provider, models: structuredClone(models) }
   }
@@ -150,7 +152,8 @@ export class SwarmRemote {
     const provider = text(args.provider, 'provider', 128)
     const model = text(args.model, 'model', 256)
     if (typeof this.ctx.llm?.resolveModelInfo !== 'function') throw new Error('The Host LLM catalog is unavailable.')
-    const info = await this.ctx.llm.resolveModelInfo(provider, model, args.signal)
+    const signal = this.rt.lifetime.signal
+    const info = await waitWithSignal(signal, () => this.ctx.llm.resolveModelInfo(provider, model, signal))
     return { provider, model, efforts: Array.isArray(info?.reasoning?.efforts) ? structuredClone(info.reasoning.efforts) : [],
       defaultEffort: typeof info?.reasoning?.defaultEffort === 'string' ? info.reasoning.defaultEffort : '' }
   }
@@ -159,7 +162,7 @@ export class SwarmRemote {
     argsOf(args, ['sessionId', 'objective'])
     const root = this.root(args.sessionId)
     const objective = text(args.objective, 'objective', LIMITS.objective)
-    const result = await this.rt.startConfigured(root, objective, [], this.getConfig(), new AbortController().signal)
+    const result = await this.rt.startConfigured(root, objective, [], this.getConfig())
     return { board: structuredClone(result.board), mode: result.mode }
   }
 
@@ -253,6 +256,13 @@ export class SwarmRemote {
     const committed = snapshot(this.rt.board(root))
     await delivery
     return committed
+  }
+
+  async recoverMember(args) {
+    argsOf(args, ['sessionId', 'boardId', 'memberId', 'name', 'expected'])
+    const { root, board } = this.active(args.sessionId)
+    assertRound(board, args.boardId)
+    return this.rt.recoverMember(root, board, targetedMember(board, args), args.expected)
   }
 
   async stop(args) {

@@ -214,6 +214,7 @@ test('--print-schema is derived from and checked against the live projection sch
     .filter(([, schema]) => !schema.safeParse(undefined).success)
     .map(([field]) => field)
   assert.deepEqual(printed.member.required, requiredMemberFields)
+  assert.deepEqual(Object.keys(printed.member.properties).sort(), Object.keys(member.shape).sort())
   assert.equal(printed.board.properties.phase, board.shape.phase.options.join(' | '))
   assert.equal(printed.member.properties.role, member.shape.role.options.join(' | '))
   assert.equal(printed.member.properties.state, member.shape.state.options.join(' | '))
@@ -281,4 +282,33 @@ test('--out cannot alias the input board snapshot and an error never writes the 
     assert.match(failed.stderr, /Cannot read board JSON/)
     assert.equal(existsSync(join(directory, 'failed.md')), false)
   } finally { rmSync(directory, { recursive: true, force: true }) }
+})
+
+test('ambiguous identities and mismatched evidence cannot certify an imported snapshot', () => {
+  const mutations = [
+    board => board.members.push({ ...board.members[3], id: 'another-verifier' }),
+    board => { board.members[2].id = board.members[3].id },
+    board => { board.members[2].brief = 'This is a different assignment.' },
+    board => { board.posts[6].to = ['developer'] },
+    board => { board.posts[6].text = { toString: false } },
+  ]
+  for (const modify of mutations) {
+    const board = structuredClone(DEMO_BOARD)
+    modify(board)
+    const markdown = renderAcceptance(board)
+    assert.match(markdown, /最终通过：—/)
+    assert.match(markdown, /当前结论：无法核实/)
+    assert.match(markdown, /报告 #6 原文/)
+  }
+})
+
+test('damaged brief fields and large Markdown payloads preserve the report without throwing', () => {
+  const board = structuredClone(DEMO_BOARD)
+  board.members[2].brief = { bad: true }
+  const manyTicks = '` '.repeat(150000)
+  board.posts[5].text += '\n' + manyTicks
+  const markdown = renderAcceptance(board)
+  assert.ok(markdown.includes(manyTicks))
+  assert.match(markdown, /任务简报不是文本/)
+  assert.match(markdown, /最终通过：—/)
 })

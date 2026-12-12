@@ -222,3 +222,19 @@ test('projection round-trips a board whose members carry displayName', () => {
   assert.equal(replay.board.members.find(m => m.name === 'docs').displayName, '文档发布')
   assert.equal(board.phase, 'active')
 })
+
+test('only the live verifier identity can review the exact current assignment', () => {
+  const j = journal()
+  j.append(plan(j.board, { workers: workers(1) }))
+  const worker = () => byName(j.board, 'fix-1')
+  const verifier = byName(j.board, 'verifier')
+  j.append({ update: [{ id: worker().id, cursor: worker().briefNo }] })
+  j.append(report(j.board, worker(), 'implementation', worker().briefNo))
+  const args = { worker: worker().name, report: worker().report, verdict: 'pass', evidence: 'Checked independently.' }
+  assert.throws(() => review(j.board, { ...verifier, id: 'stale-session' }, args), /assigned verifier/)
+  const damaged = structuredClone(j.board)
+  byName(damaged, 'fix-1').brief = 'Another task'
+  assert.throws(() => review(damaged, verifier, args), /no longer matches/)
+  j.append(review(j.board, verifier, args))
+  assert.equal(finish(j.board, 'Signed.').phase, 'complete')
+})

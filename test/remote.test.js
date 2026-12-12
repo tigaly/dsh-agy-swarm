@@ -4,6 +4,8 @@ import { projection } from '../src/board.js'
 import { normalizeConfig } from '../src/config.js'
 import { SwarmRemote } from '../src/remote.js'
 import { SwarmRuntime } from '../src/runtime.js'
+import { pendingForMember, recoveryTicket } from '../src/delivery.js'
+import { plan } from '../src/board.js'
 import { createSwarmService } from '../src/service.js'
 
 const autoConfig = () => ({ quietMs: 60_000, autoAssign: true, rules: [
@@ -57,6 +59,78 @@ function fixture(t, options = {}) {
   t.after(() => rt.dispose())
   return { remote, rt, root, edits, prompts, signals, starts, cancels, getConfig: () => currentConfig }
 }
+
+function recoveryArgs(f, name = 'alpha') {
+  const board = f.rt.board(f.root)
+  const member = board.members.find(item => item.name === name)
+  return { sessionId: f.root.id, boardId: board.id, name, memberId: member.id,
+    expected: recoveryTicket(member, pendingForMember(board, member)) }
+}
+
+test('recovery retries only the original target and reports a queued receipt until the Host accepts', async t => {
+  const f = fixture(t)
+  const board = f.rt.open(f.root, 'Recovery')
+  f.rt.change(f.root, board.id, plan(board, { workers: [
+    { name: 'alpha', brief: 'Implement' }, { name: 'beta', brief: 'Verify' },
+  ] }))
+  const count = f.rt.board(f.root).posts.length
+  const args = recoveryArgs(f)
+  const targets = []
+  let room = false
+  f.rt.ctx.subagents.startActivation = async request => {
+    targets.push(request.childId)
+    if (!room) throw Object.assign(new Error('Full'), { code: 'ACTIVATION_LIMIT_REACHED' })
+    return { result: Promise.resolve(), dispose() {} }
+  }
+  const [first, duplicate] = await Promise.all([f.remote.recoverMember(args), f.remote.recoverMember(args)])
+  assert.deepEqual(first, duplicate)
+  assert.equal(first.status, 'queued')
+  assert.equal(first.cursor, 0)
+  assert.equal(f.rt.board(f.root).members.find(item => item.name === 'alpha').deliveryHold, 'capacity')
+  assert.deepEqual(targets, [args.memberId])
+  room = true
+  const accepted = await f.remote.recoverMember(args)
+  assert.equal(accepted.status, 'accepted')
+  assert.equal(accepted.cursor, args.expected.through)
+  assert.equal(f.rt.board(f.root).posts.length, count)
+  assert.deepEqual(targets, [args.memberId, args.memberId])
+  await assert.rejects(f.remote.recoverMember(args), /Delivery changed/)
+  assert.equal(targets.length, 2)
+})
+
+test('paused recovery without an outbox adds only one directed wake and never changes a different round', async t => {
+  const f = fixture(t, { config: autoConfig() })
+  await f.remote.start({ sessionId: 'root', objective: 'Fix API' })
+  const board = f.rt.board(f.root)
+  const member = board.members.find(item => item.name === 'alpha')
+  f.rt.change(f.root, board.id, { update: [{ id: member.id, state: 'paused', fault: 'model paused' }] })
+  const args = recoveryArgs(f)
+  await assert.rejects(f.remote.recoverMember({ ...args, boardId: 'other' }), /out of date/)
+  await assert.rejects(f.remote.recoverMember({ ...args, memberId: 'other' }), /member changed/)
+  const result = await f.remote.recoverMember(args)
+  assert.equal(result.status, 'accepted')
+  await assert.rejects(f.remote.recoverMember(args), /Delivery changed/)
+  const current = f.rt.board(f.root)
+  assert.equal(current.posts.length, board.posts.length + 1)
+  assert.deepEqual(current.posts.at(-1).to, ['alpha'])
+})
+
+test('a stale recovery cannot wake a newly revised task, and policy refusal preserves a paused outbox', async t => {
+  const f = fixture(t)
+  const board = f.rt.open(f.root, 'Changing assignment')
+  f.rt.change(f.root, board.id, plan(board, { workers: [{ name: 'alpha', brief: 'Original' }] }))
+  const args = recoveryArgs(f)
+  f.rt.change(f.root, board.id, { update: [{ id: args.memberId, state: 'paused' }] })
+  const next = f.rt.board(f.root)
+  await f.remote.saveConfig({ config: { blockedModels: ['test/base'] } })
+  await assert.rejects(f.remote.recoverMember(args), /blocked/)
+  assert.equal(f.rt.board(f.root), next)
+  await f.remote.saveConfig({ config: { blockedModels: [] } })
+  await f.remote.revise({ sessionId: 'root', boardId: board.id, memberId: args.memberId, name: args.name, brief: 'Replacement' })
+  const starts = f.starts.length
+  await assert.rejects(f.remote.recoverMember(args), /Delivery changed/)
+  assert.equal(f.starts.length, starts)
+})
 
 test('Service wrapper binds the frozen typertRemote in its constructor and delegates every endpoint', async () => {
   const calls = []
@@ -332,4 +406,24 @@ test('concurrent RPC retries return the same receipt and never publish another c
   assert.equal(f.rt.board(f.root).posts.filter(p => p.text === request.text).length, 1)
   await assert.rejects(f.remote.post({ ...request, text: 'another draft' }), /another draft/)
   assert.equal((await f.remote.post(request)).post, a.post)
+})
+
+test('catalog reads use Host lifetime and release their callers when the plugin unloads', async t => {
+  const f = fixture(t)
+  const pending = Promise.withResolvers()
+  let receivedSignal
+  Object.assign(f.rt.ctx.llm, {
+    listProviders: () => pending.promise,
+    listModels: () => pending.promise,
+    resolveModelInfo(provider, model, signal) { receivedSignal = signal; return pending.promise },
+  })
+  const calls = [
+    f.remote.options({}), f.remote.models({ provider: 'test' }),
+    f.remote.modelInfo({ provider: 'test', model: 'base' }),
+  ]
+  assert.equal(receivedSignal, f.rt.lifetime.signal)
+  const checks = calls.map(call => assert.rejects(call, { name: 'AbortError' }))
+  await f.rt.dispose()
+  await Promise.all(checks)
+  pending.resolve([])
 })

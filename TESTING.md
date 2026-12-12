@@ -2,9 +2,23 @@
 
 在两套各自可对话的 DSH 环境中分别验收 `0.2.2-rc.5` 和 `0.2.3-alpha.4`。下面列的是预期结果。请在实际运行后记录 DSH 版本、Node 版本、模型 ID、相关帖号和观察到的结果。
 
-## 0.8.3 的异机放行条件
+## 0.8.7-rc.1 的异机放行条件
 
-本版基于 0.8.2，已完成 Desktop RC 的普通消息自动组队与真实模型调用；完整异常矩阵和 Alpha 真宿主仍需分别验收。请分别在支持 RC 和 Alpha 的 Node 上运行；Alpha 的 Node 要求为 `^24.22.3 || >=26.13.1`。新宿主与新 Web 资产应一起装载。建议先复制一份含非默认规则、黑名单、旧任务历史的验收 profile，记录实际 tgz 哈希与版本。
+本候选基于 0.8.6。RC 和 Alpha 均需从本次 tgz 重新验收。请为每个通道选择满足对应宿主 `engines.node` 的 Node 版本，记录 tgz 的 SHA-256，保留一份带有非默认规则、黑名单和旧会话的独立 profile。请同时更新宿主插件和 Web 资产。历史版本的实机结论只供对照。
+
+### 本轮重点
+
+| 操作 | 应观察到的结果 | 建议留存的证据 |
+| --- | --- | --- |
+| 填满并发名额，连续两次点击一个等待成员的恢复按钮，再释放名额 | 先显示排队，原帖和游标保持不变。释放后只接纳原任务，更新进度并隐藏重试。其他成员没有因按钮被额外点名 | 目标成员 ID、原帖号、前后游标、实际启动或收件次数 |
+| 让已收完消息的成员执行失败，再恢复。用另一个停留在旧简报的面板重试 | 仅写一个定向公开提醒。过期操作明确失败，不能修改新简报，也不能唤醒同名替补 | 两次操作前后的板和子会话记录 |
+| 切换等待成员的模型，同时公开点名。再试一次并在握手期间退员或重开根会话 | 该成员的公开投递等待换模结论，其他成员可继续工作。退员后无旧结果复活，重开后不会等待旧投递 | 目标路由、实际使用路由、事件顺序和成员状态 |
+| 目录不可用时创建继承团队并保存重开，再只选 Provider，最后改成禁用路线 | 继承可以保存，半条路线和命中黑名单的显式路线均被拒绝。使用协调者的实际路由开班 | 保存的规则、有效路由与配置错误提示 |
+| 同一验收员待审两份，返工其中一份，签收另一份后更换验收员 | 两份代码报告各出现一次。返工回到执行者，已签报告继续署原签收人，新的报告交给新验收员 | 工作线、交接面板、公开验收帖、导出的 Markdown |
+| 在侧栏 380/420 和主区 900/1100 像素点击「最新」与发送，跳到长板早期证据后注入新帖 | 两个按钮可分别命中，目标帖高亮且获焦，未读更新不移走目标，回到最新后重新跟随 | 当前焦点帖号、发送次数、滚动位置 |
+| 用受控任务板查看 32 名执行者、8 名验收员、协调者与监控者 | 全屏画布能纵向读取全部 42 个节点，标签完整且节点不相交。可使用预制板验证布局，无需实际启动 40 个子会话 | 视口尺寸、末行节点、退出全屏后的状态 |
+
+### 原有能力回归
 
 1. **载入和迁移**　比较升级前后的有效配置、原板和其他 bundle 顺序。首次打开设置并调用 config/options。分别验证引号、换序键、重复 override、错误模块名与安装失败恢复。严格发布门禁传入对应宿主包内的入口，核对宿主版本、Node、两版 peer 及 Alpha 的 session-store。
 2. **消息与轮次**　给成员写私信后移除该成员，点击发送时应保留草稿、公开板零新增。重新选择协调者的公开定向或另一名成员的私信，检查真实接纳和可见范围。两个面板分别输入草稿，切页、连续按两次快捷键、延迟回执、超时重试；同一操作仍只有一条，下一份草稿保留。让 A 轮的停止确认框跨到 B，B 不得改变。
@@ -19,7 +33,7 @@
 
 ```sh
 dsh --profile swarm-acceptance --from-default-profile web --dump-config
-dsh plugin --profile swarm-acceptance add @tigaly/dsh-whale-pod@0.8.3 --registry=https://registry.npmjs.org
+dsh plugin --profile swarm-acceptance add ./tigaly-dsh-whale-pod-0.8.7-rc.1.tgz
 dsh --profile swarm-acceptance --dump-config
 dsh --profile swarm-acceptance
 ```
@@ -97,16 +111,17 @@ npm test
 
 ### 干净副本与可移植 runtime 解析
 
-标准干净验收使用独立 worktree，而不是复用当前目录的依赖：
+完整源码 ZIP 可直接解压到新目录后安装锁定的开发依赖。Git 检出也可用以下命令建立独立工作树，目标目录须尚未存在。
 
 ```sh
-git worktree add --detach N:/pi-tmp/swarm-r7-clean HEAD
-cd N:/pi-tmp/swarm-r7-clean
+git worktree add --detach ../whale-check HEAD
+cd ../whale-check
 npm ci --ignore-scripts
+npm run check
 npm test
 ```
 
-请使用一个全新的目标目录；验证未提交补丁时只同步源码/锁文件，**不要**复制 `node_modules`。本轮锁文件生成于源码工作区：先建立上述 worktree，再把该工作区中含未提交改动的 `package-lock.json` 与 R7 变更文件同步到 `N:/pi-tmp/r7-worktree`，最后在目标 worktree 执行安装和测试。`git archive HEAD` 只包含已提交内容，不会带上尚未提交的锁文件；直接照 archive 命令导出旧 HEAD 会再次触发缺锁文件错误。
+验证未提交补丁时，请先把对应源码、脚本和锁文件同步到验收副本。不要复制 `node_modules`。从开发机打出的候选包应与验收副本的运行文件逐项一致。
 
 源码命名检查在 Git 检出中读取跟踪文件，在完整源码 ZIP 内直接检查源文件。发布记录仍应注明对应提交、实际验收包哈希和真实宿主结果。
 
@@ -138,10 +153,14 @@ npm run release:check -- --channel alpha --runtime /path/to/alpha/node_modules/@
 
 ### 会话面板与关系图的真实浏览器回归
 
-`test/visual/preview-harness.test.mjs` 含 4 项静态契约检查和 14 项真实 Edge（headless + CDP）场景；`test/whale-ui.test.mjs` 另有 1 项右栏真实 Edge 场景。因此当前完整 `npm test` 在未设置环境变量时应跳过 15 项真实 Edge，而不是把旧的 14 项计数当固定契约。真实浏览器部分直接对渲染后的会话面板发滚轮事件、测量页签位置、全屏容器尺寸和圆形节点/圆内头像比例，不使用 mock 浏览器。React UMD 从仓库 `node_modules`、DSH profile 或 `N:\pi-tmp\swarm-preview-deps` 自动探测。
+真实 Edge 场景分布在 `test/visual/preview-harness.test.mjs` 和 `test/whale-ui.test.mjs`。默认关闭时这些测试会列为 skipped。请以当次总数为准。下面的命令运行两份文件，覆盖真实渲染、键盘焦点、滚动、全屏几何、设置保存和收件回执。预览中的 Remote 与投影由演示数据提供。
+
+浏览器套件按测试文件启动独立的 Edge 进程，每次截图都创建新的临时浏览器上下文。启用 `SWARM_PREVIEW_TIMING=1` 可分别观察进程启动、单次预览和首个 Remote 请求后的时间。命令行单次预览仍独立启动和关闭进程。
+
+优先使用现有 React 18 UMD。可将 `SWARM_PREVIEW_DEPS` 指向含 `node_modules/react` 和 `node_modules/react-dom` 的独立目录。浏览器使用临时配置，默认在系统临时目录中运行，也可设置 `SWARM_PREVIEW_TEMP` 指向已有可写目录。Edge 在非默认位置时设置 `EDGE_PATH`。
 
 ```sh
-SWARM_PREVIEW_BROWSER_TEST=1 node --test test/visual/preview-harness.test.mjs
+SWARM_PREVIEW_BROWSER_TEST=1 node --test test/visual/preview-harness.test.mjs test/whale-ui.test.mjs
 ```
 
 「回到最新」共用 `tools/preview/edge.mjs` 的 `waitForScrollStable()`：它按真实滚动器逐帧采样，要求 `scrollTop` 连续多帧稳定且确实到底；超时输出 selector、`scrollTop`、`scrollHeight`、`clientHeight` 与剩余距离，不用固定 sleep 或断言重试掩盖动画竞态。下面命令可单独复跑三条相关场景；发布前连续执行三次，三次都应是 `tests 3 / pass 3 / fail 0 / skipped 0`：

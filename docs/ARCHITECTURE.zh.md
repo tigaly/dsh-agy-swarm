@@ -1,8 +1,8 @@
 # Whale Pod 架构设计
 
-> 适用版本：`@tigaly/dsh-whale-pod` 0.8.5
+> 适用版本：`@tigaly/dsh-whale-pod` 0.8.7-rc.1
 >
-> 代码基线：0.8.2 → 0.8.3（2026-12-11）
+> 代码基线：0.8.6 → 0.8.7-rc.1（2026-12-12）
 >
 > 本文描述当前实现，不把 0.4.x / 0.5.x 的历史行为当作现状。用户入口见 [README](../README.md)，发布与运维见 [交接文档](HANDOFF.zh.md)。
 
@@ -68,9 +68,13 @@ flowchart LR
 | `src/tools.js` | 七个 `swarm_*` 工具、角色权限、系统提示和工具 guard。 |
 | `src/auto.js` | 观察已提交的 `user/message`，在开启每消息自动协作的根会话中触发一次开班。 |
 | `src/mode.js` | 每会话自动协作开关及其 `agySwarmMode` 投影。 |
-| `src/remote.js` | 十二个 Remote 端点的参数白名单、根会话鉴权和业务委托。 |
+| `src/remote.js` | 校验 Remote 参数白名单和根会话身份，再转交业务层。 |
+| `src/delivery.js` | 消费游标、寻址、未启动验收员的简报等待和恢复前置条件。通过 sync-wire 同步到浏览器。 |
+| `src/scheduler.js` | 按根 Agent 实例、轮次和成员合并投递，协调换模与投递。成员退出、会话分离及实例销毁时取消对应任务。 |
+| `src/abort.js` | 解除被取消的调用者与共享任务之间的等待关系。 |
+| `src/config-policy.js` · `src/alias.js` | 两端共用的字段上限、默认值、路线组合、禁用模型键和别名规则。 |
 | `src/service.js` | `dsh-whale-pod` 行本地 Cordis Service 薄封装；npm 包名是 `@tigaly/dsh-whale-pod`，合法 RPC `serviceKey` / `namespace` 则是独立的 `dsh-whale-pod`，构造时冻结 `typertRemote`。 |
-| `src/typert.js` / `lib/typert.host.js` | Remote 描述符与 JSON codec；两处内容保持一致。 |
+| `src/typert.js` / `lib/typert.host.js` | 宿主编解码器和自动生成的描述符。修改源模块后运行 `node tools/sync-wire.mjs --write`。 |
 
 ### 2.2 Client 与资源
 
@@ -258,7 +262,7 @@ coordinator swarm_finish
 
 `/swarm` 另提供用户命令：`board [编号] [@成员]`、`status`、`post`、`tell`、`revise`、`model`、`remove`、`stop`、`help`。`tell` 走 DSH 子会话用户消息，不把正文复制到公开板。命令控制词开头有歧义时，用 `/swarm start <完整任务>` 强制按任务处理。
 
-### 6.2 十二个 Remote 端点
+### 6.2 十三个 Remote 端点
 
 下表列出全部许可字段，额外字段一律拒绝。除标为“可选”的参数外，其余字段都是当前 Host 的必填项；尤其不能用旧版只带 `sessionId` 的写请求操作现有 board。
 
@@ -276,8 +280,17 @@ coordinator swarm_finish
 | `removeMember` | `sessionId`, `boardId`, `memberId`, `name` | 移除成员；不能命名为 `remove`，以免撞 Cordis 生命周期方法。 |
 | `stop` | `sessionId`, `boardId` | 停止确认时看到的那一轮并中断相关执行；旧 boardId 会被拒绝。 |
 | `setMode` | `sessionId`, `enabled` | 保存并 flush 每消息自动协作开关。 |
+| `recoverMember` | `sessionId`, `boardId`, `memberId`, `name`, `expected` | 对等待且有积压或已暂停的 worker/verifier 恢复投递。返回 `boardId`、`memberId`、`through`、`cursor`、`status` 和可选 `fault`。 |
 
 `root(sessionId)` 要求 ID 对应内存中的真实根 Agent，且 `session.header.id` 与 `subagents.rootOf()` 都匹配。`start` 和 `setMode` 只要求真实根会话；操作现有队伍的端点还要求活动 board 中的 coordinator 身份。`post/tell` 的短期请求缓存不保存私信正文，但只覆盖当前服务实例内的有限重试，不构成跨进程恰好一次保证；公开回执只确认登板，私信回执只确认 Host 已接纳。
+
+### 6.3 恢复投递的边界
+
+`expected` 由收件游标 `cursor`、简报号 `briefNo`、报告号 `reportNo`、验收结论 `verdict` 和最后待收帖号 `through` 组成。旧板可缺少简报号，未记录的编号按 0 比较。宿主按当前投影重建并比较这些字段。成员变更、板过期、工作中、被禁用或正在切换模型时拒绝该操作。
+
+有积压时复用原始公开帖。暂停且没有积压时，宿主追加一条仅点名该成员的公开提醒。两条路径都只调度这个成员。v1 成员新增可选 `deliveryHold` 表示名额不足（`capacity`）或等待先前会话释放（`closing`），成功后清空。收件游标覆盖 `through` 才返回 `accepted`，否则返回 `queued` 或 `paused`。页面以后续投影修正较早回执。此机制不承诺跨进程恰好投递一次。
+
+同一份不可变板使用 `indexHistory` 建立帖号和参与人索引。签收依据签署时的授权及身份，替补验收员只接手待办。切换历史帧时先截取前缀，再还原当时的简报、退员和验收状态。网页仍接收整份投影，定位旧帖时只渲染目标附近的一段历史。
 
 ## 7. Client 状态与图形不变量
 
@@ -355,7 +368,7 @@ Host 配置上限以 `src/config.js` 为准：50 条规则、每规则 32 个 wo
 | 层级 | 命令 | 能证明什么 | 不能替代什么 |
 | --- | --- | --- | --- |
 | 语法 | `npm run check` | Host/Client 入口可解析 | 不执行行为 |
-| 主套件 | `npm test` | 协议、配置、运行内存模型、Client 纯函数和静态预览契约 | 当前未设环境变量时共 15 个真实 Edge 场景跳过：preview-harness 14 个、whale-ui 右栏 1 个 |
+| 主套件 | `npm test` | 协议、配置、运行内存模型、Client 纯函数和静态预览契约 | 默认跳过启用开关控制的真实 Edge 场景，计数以本次运行结果为准 |
 | 真实 Edge | `SWARM_PREVIEW_BROWSER_TEST=1 npm test`；也可按 `TESTING.md` 单跑浏览器文件 | 真实渲染、滚动、回放、全屏、圆形节点、设置失败态与右栏布局 | fake Remote 不证明真实 Host、Provider 或持久化 |
 | 异机验收 | 按 `TESTING.md` | 真实 DSH RC/Alpha、模型、profile、重开恢复和 GUI 操作 | 必须由实际目标环境执行并记录版本与结果 |
 

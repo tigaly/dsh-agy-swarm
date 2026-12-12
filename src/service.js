@@ -23,6 +23,7 @@ export function createSwarmService(Service, remote) {
     revise(args) { return remote.revise(args) }
     removeMember(args) { return remote.removeMember(args) }
     stop(args) { return remote.stop(args) }
+    recoverMember(args) { return remote.recoverMember(args) }
     setMode(args) { return remote.setMode(args) }
   }
 }

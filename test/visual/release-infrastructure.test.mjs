@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import test from 'node:test'
 import { join, resolve } from 'node:path'
@@ -130,6 +130,7 @@ test('R7 strict release mode fails when a supported channel has no runtime', () 
   assert.match(diagnostic.stdout, /2 skipped/)
 })
 
+
 // tools/api-push.mjs 是 443 被阻断时的等价推送路径：预检必须零副作用、零凭据，
 // 且预检算出的提交/父提交/文件必须与本地 git 事实一致，否则测试没有意义。
 const API_PUSH = fileURLToPath(new URL('../../tools/api-push.mjs', import.meta.url))
@@ -180,5 +181,23 @@ test('api-push parses flags, accepts ssh and https remotes, and rejects unknown 
     assert.equal(withTag.tag.sha, spawnSync('git', ['rev-parse', `refs/tags/${tagName}`], { encoding: 'utf8', cwd: REPO_ROOT }).stdout.trim())
     assert.match(withTag.tag.message, /\S/)
     assert.ok(withTag.tag.tagger.name.length > 0)
+  }
+})
+
+
+test('release diagnostics detect a stale root version and optional peer metadata', () => {
+  const root = mkdtempSync(join(tmpdir(), 'whale-lock-'))
+  try {
+    const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
+    writeFileSync(join(root, 'package.json'), JSON.stringify(manifest))
+    const lock = { name: manifest.name, version: manifest.version, lockfileVersion: 3, packages: { '': manifest } }
+    for (const key of ['name', 'version', 'peerDependenciesMeta']) {
+      const changed = structuredClone(lock)
+      delete changed.packages[''][key]
+      writeFileSync(join(root, 'package-lock.json'), JSON.stringify(changed))
+      assert.throws(() => checkLockfile(root), new RegExp('root ' + key + ' is stale'))
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })

@@ -3,7 +3,7 @@
 import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { currentPass, deliveryFacts, recordedVerdict, reviewOf } from '../src/facts.js'
+import { currentPass, indexHistory, recordedVerdict, reviewOf } from '../src/facts.js'
 import { sameFile } from './file-identity.mjs'
 
 const USAGE = `Usage:
@@ -57,6 +57,7 @@ const SCHEMA = {
         reasoningEffort: 'string (optional)',
       },
       pendingRoute: 'boolean (optional)',
+      deliveryHold: 'capacity | closing | null (optional)',
       isolated: 'boolean (optional)',
       checkout: {
         path: 'string',
@@ -120,7 +121,8 @@ function htmlText(value) {
 
 function fence(value) {
   const text = typeof value === 'string' ? value : '—'
-  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map(match => match[0].length))
+  let longest = 0
+  for (const match of text.matchAll(/`+/g)) longest = Math.max(longest, match[0].length)
   const marker = '`'.repeat(Math.max(3, longest + 1))
   return `${marker}text\n${text}\n${marker}`
 }
@@ -252,7 +254,7 @@ export function renderAcceptance(input) {
   const lastFinish = finishPosts.at(-1)
   const endAt = lastFinish?.at || '—'
   if (board.phase === 'complete' && !hasText(lastFinish?.at)) gap('轮次已 complete，但缺少带时间的 finish 帖，结束时间无法确定。')
-  const latestAt = [...posts].reverse().find(post => hasText(post.at))?.at || '—'
+  const latestAt = posts.findLast(post => hasText(post.at))?.at || '—'
 
   const workers = members.filter(member => member.role === 'worker')
   if (board.phase === 'complete' && !workers.some(member => member.state !== 'killed')) {
@@ -261,9 +263,13 @@ export function renderAcceptance(input) {
   const reports = posts.filter(post => post.kind === 'report')
   const reviewPosts = posts.filter(post => post.kind === 'review')
   const reviews = reviewPosts.map(parseReview)
-  const reviewersAtPost = new Map()
-  const facts = new Map(workers.map(worker => [worker, deliveryFacts(worker, posts, members, reviewersAtPost)]))
-  if ([...facts.values()].some(chain => !chain.ordered)) gap('帖子编号缺失、重复或顺序错误，无法从快照核实签收。')
+  const { forMember, reviewersAtPost, roster, ordered } = indexHistory({ posts, members })
+  for (const member of members) {
+    if (!roster.has(member.name)) gap(`${memberLabel(member)} 的成员名或会话 ID 缺失、无效或重复，身份无法核实。`)
+    if (member.brief != null && typeof member.brief !== 'string') gap(`${memberLabel(member)} 的任务简报不是文本，已忽略该字段。`)
+  }
+  const facts = new Map(workers.map(worker => [worker, forMember(worker)]))
+  if (!ordered) gap('帖子编号缺失、重复或顺序错误，无法从快照核实签收。')
   const evidencePass = member => {
     const chain = facts.get(member)
     if (!currentPass(member, chain)) return null
@@ -295,7 +301,7 @@ export function renderAcceptance(input) {
     if (member.verdict === 'pass') {
       const finalPass = evidencePass(member)
       if (!finalPass) {
-        const unsigned = [...reviews].reverse().find(review => review.workerName === member.name
+        const unsigned = reviews.findLast(review => review.workerName === member.name
           && review.verdict === 'pass' && review.report === member.report)
         if (unsigned && !hasText(unsigned.evidence))
           gap(`${label} 的通过帖 ${postLabel(unsigned.post)} 没有证据正文，缺少证据的标记不导出为最终通过。`)
@@ -331,7 +337,7 @@ export function renderAcceptance(input) {
     const ownReports = reports.filter(post => post.from === member.name)
     const ownReviews = reviews.filter(review => review.workerName === member.name)
     lines.push(`### ${memberLabel(member)}`, '')
-    lines.push(`- 任务简报：${member.brief ? member.brief.replace(/\r?\n/g, '<br>') : '—'}`)
+    lines.push(`- 任务简报：${hasText(member.brief) ? markdownCell(member.brief) : '—'}`)
     const verdict = recordedVerdict(member, facts.get(member))
     lines.push(`- 当前报告：${postNumber(member.report)}；当前结论：${verdict === 'unverified' ? '无法核实' : display(verdict)}；指定验证者：${hasText(member.reviewer) ? `@${member.reviewer}` : '—'}`)
     lines.push('')
@@ -353,8 +359,8 @@ export function renderAcceptance(input) {
     lines.push('')
     const rework = ownReviews.filter(review => review.verdict === 'changes')
     const finalPass = evidencePass(member)
-    lines.push(`- 返工项：${rework.length ? rework.map(review => `${postLabel(review.post)} ${review.evidence || '—'}`).join('；') : '—'}`)
-    lines.push(`- 最终通过：${finalPass ? `${postLabel(finalPass.post)}（报告 ${postNumber(finalPass.report)}）${finalPass.evidence || '—'}` : '—'}`, '')
+    lines.push(`- 返工项：${rework.length ? rework.map(review => `${postLabel(review.post)} ${markdownCell(review.evidence)}`).join('；') : '—'}`)
+    lines.push(`- 最终通过：${finalPass ? `${postLabel(finalPass.post)}（报告 ${postNumber(finalPass.report)}）${markdownCell(finalPass.evidence)}` : '—'}`, '')
     for (const post of ownReports) {
       lines.push('<details>', `<summary>报告 ${postLabel(post)} 原文 · ${htmlText(display(post.at))}</summary>`, '', fence(post.text), '', '</details>', '')
     }
@@ -364,7 +370,7 @@ export function renderAcceptance(input) {
   lines.push('| 帖号 | 时间 | 验证者 | 成员 | 报告 | 结论 | 证据 |', '| --- | --- | --- | --- | --- | --- | --- |')
   if (!reviews.length) lines.push('| — | — | — | — | — | — | — |')
   for (const review of reviews) {
-    const verifier = members.find(member => member.name === review.post.from)
+    const verifier = roster.get(review.post.from)
     const worker = workers.find(member => member.name === review.workerName)
     if (!review.recognized) gap(`评审 ${postLabel(review.post)} 不符合「@成员 #报告号 [changes|pass] 证据」格式，关联信息可能不完整。`)
     if (!verifier || verifier.role !== 'verifier') gap(`评审 ${postLabel(review.post)} 的作者 ${display(review.post.from)} 不是成员表中的 verifier，独立性无法确认。`)
@@ -381,7 +387,7 @@ export function renderAcceptance(input) {
 
   lines.push('## 收尾摘要', '')
   if (!finishPosts.length) lines.push('—', '')
-  for (const post of finishPosts) lines.push(`- ${postLabel(post)} · ${display(post.at)} · ${display(post.from)}：${display(post.text)}`, '')
+  for (const post of finishPosts) lines.push(`- ${postLabel(post)} · ${display(post.at)} · ${markdownCell(post.from)}：${markdownCell(post.text)}`, '')
   lines.push('## 未完成与风险', '')
   if (!risks.length) lines.push(gaps.length ? '- 无法核实，见数据缺口。' : '- 无（仅依据当前快照；不包含快照之外的检查。）')
   else for (const item of risks) lines.push(`- ${item}`)

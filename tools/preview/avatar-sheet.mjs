@@ -10,6 +10,7 @@
 // 否则素材四角的透明像素和圆角效果看不到，对照图就不代表真实观感。
 
 import { spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -154,19 +155,21 @@ async function main() {
   const edge = findEdge(options.edge);
   const outPath = resolve(options.out);
   await mkdir(dirname(outPath), { recursive: true });
-  const tempRoot = process.env.SWARM_PREVIEW_TEMP || 'N:\\pi-tmp';
+  const tempRoot = process.env.SWARM_PREVIEW_TEMP || tmpdir();
   const runDir = await mkdtemp(join(tempRoot, 'avatar-sheet-'));
   const profileDir = join(runDir, 'profile');
   const htmlPath = join(runDir, 'sheet.html');
-  await writeFile(htmlPath, buildHtml(), 'utf8');
-
-  // 先量一次页面尺寸，再按整页高度截图，避免固定窗口高度截断浅色表的最后一行。
-  const width = 860;
-  const probeOut = join(runDir, 'probe.png');
-  await shoot(edge, htmlPath, profileDir, probeOut, width, 600, 1);
-  const height = await measureHeight(edge, htmlPath, profileDir, width).catch(() => 2200);
-  await shoot(edge, htmlPath, profileDir, outPath, width, Math.max(700, Math.ceil(height) + 8), options.scale);
-  await rm(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  try {
+    await writeFile(htmlPath, buildHtml(), 'utf8');
+    // Measure the full page so the last row survives at every scale.
+    const width = 860;
+    const probeOut = join(runDir, 'probe.png');
+    await shoot(edge, htmlPath, profileDir, probeOut, width, 600, 1);
+    const height = await measureHeight(edge, htmlPath, profileDir, width).catch(() => 2200);
+    await shoot(edge, htmlPath, profileDir, outPath, width, Math.max(700, Math.ceil(height) + 8), options.scale);
+  } finally {
+    await rm(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
   console.log(`头像对照图：${outPath}`);
 }
 

@@ -1,4 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isAlias, isMap, isSeq } from 'yaml'
@@ -7,8 +9,6 @@ import { openBoard, plan } from '../src/board.js'
 import { readYamlDocument } from './profile-yaml.mjs'
 import { sameFile } from './file-identity.mjs'
 
-const DEFAULT_DSH_HOME = 'D:\\DSH_HOME'
-const DEFAULT_WORKER_LIMIT = 8
 const SWARM_IDS = new Set(['agy-swarm', 'dsh-agy-swarm', '@tigaly/dsh-whale-pod'])
 const DEFAULT_MODEL_IDS = new Set(['agent-default-model', '@deepseek-ai/dsh-agent-default-model'])
 
@@ -17,7 +17,7 @@ export const USAGE = `Usage:
                              [--dsh-home directory] [--coordinator provider/model] [--effort effort]
 
 Without --config, read agy-swarm from $DSH_HOME/profiles/desktop/cordis.patch.yml
-(DSH_HOME defaults to D:\\DSH_HOME). The standalone --coordinator value is split at
+(DSH_HOME defaults to ~/.dsh). The standalone --coordinator value is split at
 its first slash; the remainder, including any slash, is the model id.`
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -112,9 +112,17 @@ export function parseConfiguration(source, format) {
     disabled: unwrapped.disabled }
 }
 
+function desktopPatchPath(dshHome) {
+  const patch = home => path.join(home, 'profiles', 'desktop', 'cordis.patch.yml')
+  if (dshHome) return patch(dshHome)
+  const standard = patch(path.join(homedir(), '.dsh'))
+  if (process.platform !== 'win32' || existsSync(standard)) return standard
+  const legacy = patch('D:\\DSH_HOME')
+  return existsSync(legacy) ? legacy : standard
+}
+
 export async function loadConfiguration(options = {}) {
-  const dshHome = options.dshHome || process.env.DSH_HOME || DEFAULT_DSH_HOME
-  const filename = path.resolve(options.config || path.join(dshHome, 'profiles', 'desktop', 'cordis.patch.yml'))
+  const filename = path.resolve(options.config || desktopPatchPath(options.dshHome || process.env.DSH_HOME))
   const source = await readFile(filename, 'utf8')
   let parsed
   try { parsed = parseConfiguration(source, path.extname(filename).toLowerCase()) } catch (error) {
@@ -165,7 +173,7 @@ export function simulateTeam(input, objective, coordinatorRoute = null) {
   const members = board.members.concat(delta.add)
   const configuredRoles = new Map(assignment.config.rules.flatMap(rule =>
     rule.workers.map(worker => [worker.name, worker.role ?? null])))
-  const maxWorkersPerRound = assignment.config.maxWorkersPerRound ?? input?.maxWorkersPerRound ?? DEFAULT_WORKER_LIMIT
+  const { maxWorkersPerRound } = assignment.config
   const plannedWorkers = members.filter(member => member.role === 'worker')
   const overflow = new Set(plannedWorkers.slice(maxWorkersPerRound).map(member => member.name))
   const overflowWorkers = plannedWorkers.filter(member => overflow.has(member.name)).map(member => member.name)

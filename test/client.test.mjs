@@ -21,9 +21,9 @@ assert.ok(start >= 0 && end > start, 'pure-function extraction markers must exis
 const context = vm.createContext({ PACKAGE: '@tigaly/dsh-whale-pod', SERVICE: 'dsh-whale-pod', URL, crypto: globalThis.crypto })
 vm.runInContext(`${source.slice(start + startMarker.length, end)}\nglobalThis.pureApi = {
   unwrapRemoteResult, descriptorsFor, argsCodec, isRoundWrite, createComposerDraftBook, briefVersion, createWorker, createRule, isPlainObject, stableJson,
-  normalizeConfig, cleanConfig, validateConfig, parseKeywords, utf8Length, moveItem,
+  LIMITS, missingRouteField, normalizeConfig, cleanConfig, validateConfig, parseKeywords, utf8Length, moveItem,
   prepareOptions, buildRule, addTeamRule, findMatchingTeam, teamSelectionKey, commonWorkerRoute, updateRuleTaskTypes, withWorkerRole, uniqueAlias, withConfigurationMetadata,
-  commandBoardId, boardStats, filterPosts, buildGraph, recordedVerdict,
+  commandBoardId, boardStats, filterPosts, buildGraph, recordedVerdict, nextRoundAction,
   browserStorage, normalizeWhaleTab, whaleTabStorageKey, readWhaleTab, writeWhaleTab,
   WHALE_SIDE_TAB,
   writeConversationViewPreference,
@@ -31,7 +31,7 @@ vm.runInContext(`${source.slice(start + startMarker.length, end)}\nglobalThis.pu
   hexRadii, buildHoneycomb, buildMentionEdges, hexAvatarLayout,
   memberLabel, memberIdentity, memberTitle, collectDisplayNames, fillDisplayNames, withWorkerRole, objectiveTailOf,
   worklineFor, worklineTitleLines, boardStats,
-  pendingForMember, memberBlockInfo, recoveryRequestId, recoveryDraft, deliveryFacts, deliveryChain, deliverySummary, handoffItems,
+  pendingForMember, memberBlockInfo, currentRecovery, recoveryTicket, indexHistory, currentPass, deliveryFacts, deliveryChain, deliverySummary, handoffItems,
 }`, context, { filename: 'client-pure.js' })
 const pure = context.pureApi
 
@@ -91,8 +91,8 @@ test('graph review legend is bilingual, business-colored and leaves waiting and 
   assert.ok(source.includes("'graph.hint': `连线表示通信和验收关系；选择成员节点可筛选其通信。`"))
 })
 
-test('Remote descriptors match the twelve Host endpoints and avoid Cordis lifecycle names', () => {
-  const endpoints = ['config', 'saveConfig', 'options', 'models', 'modelInfo', 'start', 'post', 'tell', 'revise', 'removeMember', 'stop', 'setMode']
+test('Remote descriptors match the Host endpoints and avoid Cordis lifecycle names', () => {
+  const endpoints = ['config', 'saveConfig', 'options', 'models', 'modelInfo', 'start', 'post', 'tell', 'revise', 'removeMember', 'stop', 'setMode', 'recoverMember']
   assert.equal(endpoints.includes('remove'), false, 'remove is reserved by the Cordis Service lifecycle')
   const descriptors = pure.descriptorsFor('@tigaly/dsh-whale-pod', endpoints)
   assert.deepEqual(Array.from(descriptors, item => item.method), endpoints)
@@ -328,7 +328,7 @@ test('configuration validation enforces Host length, count and UTF-8 byte limits
     ['rules.0.id', 64], ['rules.0.name', 80],
     ['rules.0.workers.0.brief', 10000], ['rules.0.workers.0.provider', 128],
     ['rules.0.workers.0.model', 256], ['rules.0.workers.0.reasoningEffort', 64],
-    ['rules.0.workers.0.cwd', 1024],
+    ['rules.0.workers.0.cwd', 1024], ['rules.0.workers.0.displayName', 24],
   ]
   for (const [path, limit] of longFields) {
     const config = validConfig()
@@ -2038,7 +2038,7 @@ test('a review only counts for the report it reviewed', () => {
   assert.equal(changes.passed, false)
 })
 
-test('handoff facts expose queued work, recovery identity and one deterministic request body', () => {
+test('handoff exposes the exact pending range and only allows an eligible member to resume', () => {
   const worker = { id: 'worker-id', name: 'tester', role: 'worker', brief: 'Test packages', briefNo: 2,
     state: 'paused', started: false, cursor: 2, report: 0, verdict: 'pending', reviewer: 'verifier', fault: 'capacity' }
   const verifier = { id: 'verifier-id', name: 'verifier', role: 'verifier', brief: 'Verify', state: 'waiting', started: false, cursor: 0, report: 0, verdict: 'pending' }
@@ -2059,12 +2059,17 @@ test('handoff facts expose queued work, recovery identity and one deterministic 
   assert.equal(info.canRecover, true)
   assert.equal(info.cursor, 2)
   assert.equal(info.briefNo, 2)
-  const first = pure.recoveryRequestId(board.id, worker.id, info.cursor, info.briefNo, info.reportNo)
-  assert.equal(first, pure.recoveryRequestId(board.id, worker.id, 2, 2, 0))
-  assert.match(first, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
-  assert.notEqual(first, pure.recoveryRequestId(board.id, worker.id, 3, 2, 0))
-  assert.equal(pure.recoveryDraft(board, worker), pure.recoveryDraft(board, worker))
-  assert.match(pure.recoveryDraft(board, worker), /@tester Resume the existing assignment after accepted board record #2/)
+  assert.deepEqual({ ...info.ticket }, { cursor: 2, briefNo: 2, reportNo: 0, verdict: 'pending', through: 3 })
+  const waiting = { ...worker, state: 'waiting' }
+  const receipt = { status: 'queued', through: 3, expected: info.ticket }
+  const progress = changed => pure.currentRecovery(receipt, changed, pure.memberBlockInfo(board, changed))
+  assert.equal(progress(waiting).status, 'queued')
+  assert.equal(progress({ ...waiting, cursor: 3 }).status, 'accepted')
+  assert.equal(progress({ ...waiting, briefNo: 5 }), null)
+  assert.equal(progress({ ...waiting, state: 'killed' }), null)
+  assert.equal(progress({ ...waiting, cursor: 4 }), null)
+  assert.equal(pure.memberBlockInfo(board, { ...worker, state: 'working' }).canRecover, false)
+  assert.equal(pure.memberBlockInfo(board, { ...worker, state: 'waiting', deliveryHold: 'capacity' }).reason, 'capacity')
   const items = pure.handoffItems(board)
   assert.equal(items.length, 1)
   assert.equal(items[0].member.name, 'tester')
@@ -2100,6 +2105,141 @@ test('delivery details and handoff share verified brief-report-review facts', ()
   assert.deepEqual(Array.from(chain.missing), [])
   assert.equal(pure.memberBlockInfo(board, worker).canRecover, false)
   assert.equal(pure.handoffItems(board).length, 0)
+  const action = pure.nextRoundAction({ ...board, phase: 'active' }, [worker], pure.indexHistory(board))
+  assert.equal(action.key, 'finish')
   assert.match(pure.deliverySummary(board, worker), /Verdict: pass/)
   assert.match(pure.deliverySummary(board, worker), /Reviewer: @verifier/)
+})
+
+test('fullscreen geometry keeps labels inside the canvas at the actual staffing limit', () => {
+  for (const workers of [1, 2, 4, 8, 16, 32]) {
+    const board = boardFixture()
+    board.posts = []
+    board.members = board.members.filter(item => ['coordinator', 'monitor'].includes(item.role))
+    for (let i = 0; i < workers; i++) {
+      const reviewer = 'verifier-' + Math.floor(i / 4)
+      if (i % 4 === 0) board.members.push({ name: reviewer, role: 'verifier', state: 'waiting' })
+      board.members.push({ name: 'test-' + i, role: 'worker', reviewer, state: 'waiting', verdict: 'pending' })
+    }
+    for (const [width, height] of [[380, 600], [800, 520], [1100, 720], [1600, 900]]) {
+      const graph = pure.buildHoneycomb(board, null, { compact: width < 640, box: { width, height } })
+      const nodes = [graph.coordinator, ...graph.tasks]
+      assert.equal(nodes.length, board.members.length)
+      for (const [index, node] of nodes.entries()) {
+        assert.ok(node.x >= node.rx && node.x + node.rx <= graph.width)
+        assert.ok(node.y >= node.ry && node.y + node.ry + node.labelHeight <= graph.height)
+        for (const other of nodes.slice(index + 1)) {
+          if (Math.abs(node.x - other.x) >= node.rx + other.rx) continue
+          const upper = node.y < other.y ? node : other
+          assert.ok(Math.abs(node.y - other.y) >= node.ry + other.ry + upper.labelHeight,
+            workers + ' workers, ' + width + 'px: ' + node.id + ' overlaps ' + other.id)
+        }
+      }
+    }
+  }
+})
+
+test('handoff separates returned work from unsigned reports and includes every outstanding review', () => {
+  const verifier = { id: 'v', name: 'verifier', role: 'verifier', state: 'waiting', started: true, cursor: 7 }
+  const board = { phase: 'active', members: [verifier], posts: [] }
+  for (const name of ['left', 'right', 'back']) {
+    board.posts.push({ no: board.posts.length + 1, kind: 'brief', text: 'Check ' + name, from: 'coordinator', to: [name] })
+    board.posts.push({ no: board.posts.length + 1, kind: 'report', from: name, to: ['verifier'], text: name + ' results' })
+    board.members.push({ id: name, name, reviewer: 'verifier', role: 'worker', cursor: 7,
+      report: board.posts.length, verdict: name === 'back' ? 'changes' : 'pending', state: 'waiting' })
+  }
+  board.posts.push({ no: 7, kind: 'review', from: 'verifier', to: ['back'], text: '@back #6 [changes] update tests' })
+  const items = pure.handoffItems(board)
+  assert.deepEqual(Array.from(items, item => item.member.name), ['verifier', 'back'])
+  assert.deepEqual(Array.from(items[0].unsignedReports), [2, 4])
+  assert.equal(items[1].openBrief, 5)
+  assert.equal(items[1].unsignedReports.length, 0)
+  assert.equal(pure.handoffItems({ ...board, phase: 'stopped' }).length, 0)
+})
+
+test('a signed delivery continues to identify the actual signer after reassignment', () => {
+  const worker = { name: 'w', id: 'w', role: 'worker', report: 2, verdict: 'pass', reviewer: 'verifier-2' }
+  const board = { members: [worker, { name: 'verifier', role: 'verifier', id: 'v', state: 'killed' }], posts: [
+    { no: 1, from: 'coordinator', to: ['w'], kind: 'brief', text: 'Do it' },
+    { no: 2, from: 'w', to: ['verifier'], kind: 'report', text: 'Done' },
+    { no: 3, from: 'verifier', to: ['coordinator'], kind: 'review', text: '@w #2 [pass] reviewed' },
+    { no: 4, from: 'coordinator', to: [], kind: 'notice', text: 'Retired @verifier',
+      fact: { type: 'retire', memberId: 'v', workers: ['w'], nextReviewer: 'verifier-2' } },
+  ] }
+  assert.equal(pure.deliveryChain(board, worker).reviewer, 'verifier')
+  assert.match(pure.deliverySummary(board, worker), /Reviewer: @verifier\n/)
+})
+
+test('an orphaned pending report remains visible as an evidence gap, not a new review', () => {
+  const worker = { id: 'w', name: 'worker', role: 'worker', cursor: 6, reviewer: 'verifier',
+    state: 'waiting', verdict: 'pending', briefNo: 1, brief: 'Test', report: 6 }
+  const verifier = { id: 'v', name: 'verifier', role: 'verifier', cursor: 6, state: 'waiting' }
+  const board = { phase: 'active', members: [worker, verifier], posts: [
+    { no: 1, kind: 'brief', text: 'Test', from: 'coordinator', to: ['worker'] },
+  ] }
+  assert.equal(pure.deliveryChain(board, worker).verdict, 'unverified')
+  assert.equal(pure.nextRoundAction(board, [worker], pure.indexHistory(board)).key, 'unverified')
+  assert.equal(pure.memberBlockInfo(board, worker).reason, 'unverified')
+  assert.equal(pure.memberBlockInfo(board, verifier).waiting.length, 0)
+  const items = pure.handoffItems(board)
+  assert.equal(items.length, 1)
+  assert.equal(items[0].unverified, true)
+  assert.equal(items[0].member, worker)
+})
+
+test('Host and settings agree on inheritance, partial routes and trimmed exact blacklist keys', () => {
+  const config = validConfig()
+  const worker = config.rules[0].workers[0]
+  for (const [provider, model, reasoningEffort, blockedModels, code] of [
+    ['', '', '', [], ''],
+    ['gateway', '', '', [], 'required'],
+    ['', 'fast', '', [], 'required'],
+    ['', '', 'max', [], 'effortRequiresRoute'],
+    ['gateway', 'org/fast', 'max', [' gateway / org/fast '], 'routeBlocked'],
+    ['gateway', 'org/fast', 'max', [' gateway / org/Fast '], ''],
+  ]) {
+    Object.assign(worker, { provider, model, reasoningEffort })
+    config.blockedModels = blockedModels
+    const issues = pure.validateConfig(config)
+    const clean = JSON.parse(JSON.stringify(pure.cleanConfig(config)))
+    if (code) {
+      assert.ok(issues.some(issue => issue.code === code))
+      assert.throws(() => hostNormalizeConfig(clean))
+    } else {
+      assert.equal(issues.length, 0)
+      const normalized = hostNormalizeConfig(clean)
+      assert.deepEqual(normalized.blockedModels, clean.blockedModels)
+      assert.equal(normalized.rules[0].workers[0].provider, provider)
+    }
+  }
+})
+
+test('settings can create, save and reopen an inherited team without a model catalog', async () => {
+  let stored = hostNormalizeConfig(), saves = 0
+  const remote = async (key, args) => {
+    if (key === 'config') return { config: structuredClone(stored) }
+    if (key === 'options') return configurationOptions()
+    if (key === 'saveConfig') {
+      saves++
+      stored = hostNormalizeConfig(JSON.parse(JSON.stringify(args.config)))
+      return { config: stored }
+    }
+    throw new Error('Unexpected catalog request ' + key)
+  }
+  const ui = createSettingsHarness(remote)
+  ui.render(); await ui.flush()
+  ui.component('TaskTypePicker').props.onChange(['frontend'])
+  ui.component('TemplatePicker').props.onChange('fullstack')
+  ui.render()
+  assert.ok(!ui.button('settings.createRule').props.disabled)
+  ui.button('settings.createRule').props.onClick()
+  ui.render()
+  await ui.button('action.save').props.onClick(); await ui.flush()
+  assert.equal(saves, 1)
+  assert.ok(stored.rules[0].workers.length)
+  assert.ok(stored.rules[0].workers.every(worker => !worker.provider && !worker.model && !worker.reasoningEffort))
+  const reopened = createSettingsHarness(remote)
+  reopened.render(); await reopened.flush()
+  assert.equal(reopened.rules().length, 1)
+  assert.equal(reopened.rules()[0].props.rule.id, stored.rules[0].id)
 })

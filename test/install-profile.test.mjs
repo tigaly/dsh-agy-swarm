@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
-const REPO = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')
-const HELPER = REPO + '/tools/install-profile.mjs'
+const HELPER = fileURLToPath(new URL('../tools/install-profile.mjs', import.meta.url))
+
 const LEGACY = 'dsh-agy-swarm'
 const CURRENT = '@tigaly/dsh-whale-pod'
 
 function sandbox(fn) {
-  const root = mkdtempSync(join(process.env.SWARM_TMP || (existsSync('N:\\pi-tmp') ? 'N:\\pi-tmp' : tmpdir()), 'install-profile-'))
+  const root = mkdtempSync(join(process.env.SWARM_TMP || tmpdir(), 'install-profile-'))
   try {
     return fn(root)
   } finally {
@@ -120,4 +121,16 @@ test('override name is updated when config precedes it and nested rule names sta
   assert.match(text, / {2}name: '@tigaly\/dsh-whale-pod'/)
   assert.match(text, /- name: API/)
   assert.doesNotMatch(text, /dsh-agy-swarm/)
+}))
+
+test('invalid manifest containers fail before either the bundle or the override is rewritten', () => sandbox(root => {
+  const ctx = prepare(root)
+  const originalPatch = readFileSync(ctx.patch, 'utf8')
+  for (const invalid of [[], { dependencies: [] }, { dsh: [] }, { dsh: { profile: [] } }]) {
+    const before = JSON.stringify(invalid)
+    writeFileSync(ctx.manifest, before)
+    run(args(ctx), { expectFailure: true })
+    assert.equal(readFileSync(ctx.manifest, 'utf8'), before)
+    assert.equal(readFileSync(ctx.patch, 'utf8'), originalPatch)
+  }
 }))

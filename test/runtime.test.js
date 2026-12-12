@@ -758,3 +758,90 @@ test('retiring a verifier on a blocked route keeps the assignment instead of cop
   assert.equal(replacement.state, 'waiting')
   assert.deepEqual(replacement.route, { provider: 'test', model: 'fast' })
 })
+
+test('model selection serializes only its member and never overwrites a start edge', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two))
+  const left = byName(f.read(), 'left')
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  let calls = 0
+  f.ctx.subagents.selectModel = async () => { calls++; entered.resolve(); await release.promise }
+  const change = () => switchModel(f.rt, f.root, f.read(), 'left', { provider: 'test', model: 'fast' },
+    new AbortController().signal, false)
+  const selection = change()
+  await entered.promise
+  await assert.rejects(change(), /current delivery or model change/)
+  await assert.rejects(f.rt.promptMember(f.root, left, 'do not interrupt', new AbortController().signal), /model change/)
+  const delivery = f.publish(message(f.read(), 'user', '@left @right Please continue'))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(f.sent.map(item => item.id), [byName(f.read(), 'right').id])
+  const info = { id: left.id, parentSessionId: f.root.id, runId: 'native' }
+  f.rt.onStart(info)
+  release.resolve()
+  await Promise.all([selection, delivery])
+  assert.equal(calls, 1)
+  assert.equal(byName(f.read(), 'left').state, 'working')
+  assert.equal(byName(f.read(), 'left').route.model, 'fast')
+  assert.equal(f.sent.length, 1)
+  f.rt.onEnd({ ...info, stopReason: 'completed' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(f.sent.length, 2)
+  assert.equal(f.sent[1].id, left.id)
+  assert.match(f.sent[1].text, /Please continue/)
+  assert.match(f.sent[1].text, /test\/fast/)
+})
+
+test('a rejected native model change releases public posts queued during the attempt', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two))
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  f.ctx.subagents.selectModel = async () => { entered.resolve(); await release.promise; throw new Error('native refusal') }
+  const selection = switchModel(f.rt, f.root, f.read(), 'left', { provider: 'test', model: 'fast' },
+    new AbortController().signal, false)
+  await entered.promise
+  const delivery = f.publish(message(f.read(), 'user', '@left queued alongside selection'))
+  release.resolve()
+  await assert.rejects(selection, /native refusal/)
+  await delivery
+  assert.equal(f.sent.length, 1)
+  assert.match(f.sent[0].text, /queued alongside selection/)
+  assert.equal(byName(f.read(), 'left').route, undefined)
+  assert.equal(f.rt.busy(f.root), false)
+})
+
+test('retirement aborts native selection and its late result cannot revive the member', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two))
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  f.ctx.subagents.selectModel = async (_, __, ___, signal) => { entered.resolve(signal); await release.promise }
+  const selection = switchModel(f.rt, f.root, f.read(), 'left', { provider: 'test', model: 'fast' },
+    new AbortController().signal, false)
+  const signal = await entered.promise
+  await f.rt.remove(f.root, f.read(), 'left')
+  assert.equal(signal.aborted, true)
+  release.resolve()
+  await assert.rejects(selection, { name: 'AbortError' })
+  assert.equal(byName(f.read(), 'left').state, 'killed')
+  assert.equal(f.read().posts.some(post => post.text.includes('test/fast')), false)
+})
+
+test('a reopened coordinator with the same session id gets a fresh job while old work unwinds', async t => {
+  const f = fixture(t)
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  f.ctx.sessions.flush = async () => { entered.resolve(); await release.promise }
+  const original = f.publish(plan(f.read(), { workers: [two.workers[0]] }))
+  await entered.promise
+  f.rt.detach(f.root)
+  const reopened = { ...f.root }
+  f.ctx.agents.get = id => id === reopened.id ? reopened : undefined
+  f.ctx.sessions.flush = async () => true
+  f.rt.restore(reopened)
+  release.resolve()
+  await original
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(f.starts.length, 1)
+  assert.equal(f.starts[0].parent, reopened)
+  assert.equal(byName(f.read(), 'left').cursor, byName(f.read(), 'left').briefNo)
+  assert.equal(f.rt.busy(reopened), false)
+  assert.ok(f.rt.timers.has(f.read().id))
+})

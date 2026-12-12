@@ -238,3 +238,32 @@ test('only the live verifier identity can review the exact current assignment', 
   j.append(review(j.board, verifier, args))
   assert.equal(finish(j.board, 'Signed.').phase, 'complete')
 })
+
+test('auto-assigned verifiers carry a readable display name and keep it through replacement', () => {
+  // 验收者由运行时自动创建，客户端不会为它生成显示名：关系图上只有 @别名时，
+  // 与带显示名的执行者混在一起会显得格格不入（用户反馈）。这里是唯一的来源。
+  const j = journal()
+  const board = j.append(plan(j.board, { workers: [
+    { name: 'docs', brief: 'Write docs', displayName: '文档发布' },
+    { name: 'tester', brief: 'Run tests' },
+  ] }))
+  const verifier = board.members.find(m => m.role === 'verifier')
+  assert.equal(verifier.displayName, '验收 · 文档发布', '默认取本组第一个带显示名的执行者')
+
+  const explicit = journal()
+  const named = explicit.append(plan(explicit.board, {
+    workers: [{ name: 'docs', brief: 'Write docs' }], verifier_display_name: '独立复核',
+  }))
+  assert.equal(named.members.find(m => m.role === 'verifier').displayName, '独立复核', '显式名称优先')
+
+  const bare = journal()
+  const plain = bare.append(plan(bare.board, { workers: [{ name: 'docs', brief: 'Write docs' }] }))
+  assert.equal(plain.members.find(m => m.role === 'verifier').displayName, '验收 · docs', '没有显示名时退回别名')
+
+  j.append({ update: [{ id: verifier.id, state: 'killed' }] })
+  const handoff = retire(j.board, verifier)
+  j.append(handoff)
+  const nextReviewer = handoff.posts.find(post => post.fact?.type === 'retire').fact.nextReviewer
+  const replacement = byName(j.board, nextReviewer)
+  assert.equal(replacement.displayName, '验收 · 文档发布', '替补验收者沿用原显示名')
+})

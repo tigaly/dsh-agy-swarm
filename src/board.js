@@ -176,9 +176,21 @@ export function plan(board, args, defaultRoute) {
     const reviewer = verifierCount === 1 ? 'verifier' : `verifier-${verifierCount}`
     const batch = args.workers.slice(i, i + Math.ceil((names.length - i) / groupsLeft))
     const targets = names.slice(i, i + batch.length).map(n => '@' + n).join(', ')
+    // 验收者由运行时自动创建，客户端不会为它生成显示名；这里给一个可读的默认标签，
+    // 否则关系图/成员卡上只有 @别名，与新队伍里带显示名的执行者显得格格不入。
+    // 显式传入的 verifier_display_name 优先，其次取本组第一个执行者的显示名（或别名）。
+    const explicitLabel = String(args.verifier_display_name ?? '').trim()
+    const batchLabel = String(batch.find(spec => String(spec.displayName || '').trim())?.displayName
+      ?? batch[0]?.name ?? '').trim().slice(0, 16)
+    const verifierDisplayName = explicitLabel ? explicitLabel.slice(0, 24)
+      : batchLabel ? `验收 · ${batchLabel}`.slice(0, 24) : ''
+    const verifierFields = {
+      ...(verifierDisplayName && { displayName: verifierDisplayName }),
+      ...((args.verifier_route || defaultRoute) ? { route: args.verifier_route ?? defaultRoute } : {}),
+    }
     const check = member(reviewer, 'verifier',
       `Independently verify ${targets}. Inspect actual artifacts and exercise the stated acceptance criteria. Send a separate verdict with evidence for each current report. Report defects to its author.`,
-      (args.verifier_route || defaultRoute) ? { route: args.verifier_route ?? defaultRoute } : {})
+      verifierFields)
     add.push(check)
     posts.push({ ...note(LEAD, [reviewer], 'brief', check.brief),
       fact: { type: 'brief', memberId: check.id, brief: check.brief } })
@@ -250,7 +262,11 @@ export function retire(board, m) {
     fact.nextReviewer = reviewer
     fact.workers = workers.map(worker => worker.id)
     const brief = 'Take over independent verification for ' + workers.map(w => '@' + w.name).join(', ') + '.'
-    delta.add = [member(reviewer, 'verifier', brief, m.route ? { route: m.route } : {})]
+    // 替补验收者沿用原验收者的显示名，避免退员后同一批人在 UI 上突然只剩 @别名。
+    delta.add = [member(reviewer, 'verifier', brief, {
+      ...(m.displayName && { displayName: m.displayName }),
+      ...(m.route ? { route: m.route } : {}),
+    })]
     delta.posts.push({ ...note(LEAD, [reviewer], 'brief', brief),
       fact: { type: 'brief', memberId: delta.add[0].id, brief } })
     for (const w of workers) {

@@ -53,6 +53,7 @@ export function registerSwarmTools(ctx, rt, { mode, auto } = {}) {
         route,
       } } },
       verifier_route: { ...route, description: 'Optional authorized DSH provider/model for independent verification.' },
+      verifier_display_name: string('Optional human label for the auto-assigned verifier, e.g. 体验验收. Defaults to "验收 · <first worker label>". Does not affect @mentions.'),
     }, async (args, { root, board }, signal) => {
       if (args.workers.some(w => w.isolated) && !ctx.tools.get('create_worktree', root)) {
         throw new Error('Enable DSH’s worktree bundle or assign an existing isolated checkout with cwd.')

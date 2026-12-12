@@ -1322,6 +1322,25 @@ test('verifier graph node shows its display name and state without a worker prog
   root.props.onKeyDown({ key: ' ', preventDefault() {} })
   assert.deepEqual(selected, ['verifier-frontend', 'verifier-frontend', 'verifier-frontend'])
 })
+test('a verifier node without a display name falls back to the role label, never a bare alias', () => {
+  const board = boardFixture()
+  const member = board.members.find(item => item.role === 'verifier')
+  delete member.displayName
+  const model = pure.buildHoneycomb(board, board.posts.length, {})
+  const node = model.tasks.find(item => item.kind === 'verifier')
+  const ui = createSessionHarness()
+  const tree = ui.render(ui.components.HoneycombNode, { node, names: {}, onSelect: () => {} }, true)
+  const alias = ui.findAll(tree, item => item.props?.className === 'agy-hex-alias')[0]
+  assert.equal(alias.props.children[0], 'role.verifier', '旧板没有显示名时用角色名，和协调者/监控者一致')
+  // 有显示名时仍优先显示显示名，不受回退影响。
+  member.displayName = '文档验收'
+  const named = pure.buildHoneycomb(board, board.posts.length, {})
+  const namedTree = ui.render(ui.components.HoneycombNode, {
+    node: named.tasks.find(item => item.kind === 'verifier'), names: {}, onSelect: () => {},
+  }, true)
+  assert.equal(ui.findAll(namedTree, item => item.props?.className === 'agy-hex-alias')[0].props.children[0], '文档验收')
+})
+
 
 test('an open confirmation belongs to its round, and the first round after an empty projection sends its ID', async () => {
   const calls = []

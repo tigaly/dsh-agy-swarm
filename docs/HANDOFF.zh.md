@@ -1,22 +1,22 @@
 # Whale Pod 交接与发布 SOP
 
-## 本次审查候选 0.8.7-rc.3
+## 当前正式版 0.8.7
 
-第三方交付包（0.8.7-rc.1，基于 `2a346ca`）已 3-way 合入本仓为 `15dcabb`；随后协调者修复审查复现的阻断缺陷（`6af0c73`，rc.2），并补验收者显示名（`1b7ccb2`，rc.3）。此次变更同时涉及 Host、Web 与一项新增 Remote（`recoverMember`，共 13 个）。
+0.8.7 已正式发布并通过用户真机确认（重启后关系图验收者、成员页头像跳会话均正常）。源码合并了第三方交付包 0.8.7-rc.1，并由本仓修复其审查发现的阻断缺陷（rc.2）与补齐验收者显示名（rc.3）。
 
 | 项 | 当前事实 |
 | --- | --- |
-| 版本 | `package.json` 为 **0.8.7-rc.3** |
-| Git | master `1b7ccb2`；annotated tag `v0.8.7-rc.3`（tag 对象 `67fd208b`）→ `1b7ccb2`；上一候选 tag `v0.8.7-rc.2`（tag 对象 `74d3e189`）→ `6af0c73`；上一正式 tag 为 `v0.8.6` |
-| npm | `dist-tags`：**`next` = 0.8.7-rc.3**，`latest` 仍为 **0.8.6**；registry 回读的 tarball 与本地逐字节一致 |
-| GitHub | pre-release `v0.8.7-rc.3` 与 `v0.8.7-rc.2` 均为 `draft=false`、公开 API 200；rc.3 资产 `tigaly-dsh-whale-pod-0.8.7-rc.3.tgz` **1,056,227 B**，`digest = sha256:42939f737938954ec7f8e267a6e9ed9f88cc4f34fc709f5bcc173674831eec98`。注意：rc.2 的 release 曾因「先建 release、后删轻量 tag 再推 annotated tag」留在 draft 态，已用 `gh release edit --draft=false --prerelease` 修复并回读 |
-| 本地包 | `dist/tigaly-dsh-whale-pod-0.8.7-rc.3.tgz`，同上 hash（`dist/` 被 gitignore） |
-| 验证 | 默认 **299 项 / 272 通过 / 0 失败 / 27 项 Edge 条件跳过**；`SWARM_PREVIEW_BROWSER_TEST=1` **299/299/0/0**（exit 0）；协作者另在隔离副本做过回退验证（回退 `src/tools.js`、`src/board.js`、`client.js` 回退分支后新用例均变红） |
-| 审查 | 交付包自述见 [Review & Debug](Review&Debug.md)；rc.2 的「换模失败扣住投递队列」与 rc.3 的「验收者显示名」两项均经独立复验并附可证伪证据 |
-| 边界 | 全部测试运行在本仓离线 harness（Host 为受控替身）+ 真实 Edge 客户端，**未连接真实 DSH 宿主 / provider / 模型**；交付包自述的 293 项是交付机数字 |
-| 待办 | 本机 desktop profile 已装 rc.3 但**尚未重启**；真机验收（恢复投递、换模串行、重开会话、验收者显示名、大队伍关系图）通过后再 bump `0.8.7` 并提升 `latest` |
+| 版本 | `package.json` 为 **0.8.7**（内容与 0.8.7-rc.3 相同，只改版本号） |
+| Git | master `e675978`；annotated tag `v0.8.7`（tag 对象 `348b2f2d`）→ `e675978`；上一候选 tag `v0.8.7-rc.3`（`67fd208b`）→ `1b7ccb2` |
+| npm | `dist-tags`：**`latest` = `next` = 0.8.7**；registry 回读 tarball 与本地逐字节一致 |
+| GitHub | Release <https://github.com/tigaly/dsh-agy-swarm/releases/tag/v0.8.7>，`draft=false`、`prerelease=false`；资产 `tigaly-dsh-whale-pod-0.8.7.tgz` **1,057,145 B**，`digest = sha256:a6eda088b1bc588cee5f7686cae0479738aefa8aa1ddb2e723377952d094cb50` |
+| 本地包 | `dist/tigaly-dsh-whale-pod-0.8.7.tgz`，同上 hash（`dist/` 被 gitignore） |
+| Desktop profile | 已装 **0.8.7**（9 个依赖全部解析、无悬空链接），备份目录 `D:\DSH_HOME\backups\install-desktop-20261212-15*` |
+| 验证 | 默认 **299 项 / 272 通过 / 0 失败 / 27 项 Edge 条件跳过**；`SWARM_PREVIEW_BROWSER_TEST=1` **299/299/0/0**；rc.2 与 rc.3 两轮增量均经独立复验并附回退变红证据 |
+| 边界 | 自动化全部运行在离线 harness + 真实 Edge 客户端，未连接真实 DSH 宿主 / provider / 模型；真机结论以用户当次确认（重启后目视）为准 |
+| 已知边界 | 工作树绝对路径与宿主错误文本会进入公开板与验收单导出，外发前需脱敏 |
 
-工作树历史：`3916f17`（0.8.6 + api-push 工具）→ `15dcabb`（合并 rc.1，47 files / +2146 / −716）→ `6af0c73`（rc.2 投递释放修复）→ `4d1d3be`/`2361e47`（docs）→ `1b7ccb2`（rc.3 验收者显示名）。
+工作树历史：`3916f17`（0.8.6 + api-push）→ `15dcabb`（合并 rc.1）→ `6af0c73`（rc.2 投递释放修复）→ `4d1d3be`/`2361e47`/`036c46e`（docs）→ `1b7ccb2`（rc.3 验收者显示名）→ `e675978`（0.8.7 正式版）。
 
 ## 0.8.6 及更早版本的维护记录
 

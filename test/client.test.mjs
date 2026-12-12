@@ -1594,6 +1594,8 @@ test('the human user renders a neutral avatar and settings previews follow the c
   assert.ok(source.includes("'avatar.user': \`我（当前用户）\`") && source.includes("'avatar.user': \`You (current user)\`"),
     'both dictionaries must describe the neutral user avatar')
   assert.ok(source.includes('agy-avatar-user'), 'the neutral avatar has its own class')
+  // 传名字而不是预先算好的数字种子：数字会跳过模型映射（0.8.10 的真实缺陷）。
+  assert.ok(source.includes('const seed = coordinator ? 0 : name'), 'Avatar must pass the raw name so model mapping runs')
   assert.ok(source.includes('h(Avatar, { name: role?.label || worker.name, role: \`worker\`, small: true, model: worker.model })'),
     'settings worker rows preview the avatar of the selected model')
 })

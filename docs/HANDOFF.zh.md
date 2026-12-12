@@ -1,8 +1,8 @@
 # Whale Pod 交接与发布 SOP
 
-> **0.8.5 交接**　源码已基于 0.8.4 更新至 0.8.5（右栏独立滚动、头像直达子会话、等待原因与交付详情）。下方历史版本记录只用于对照，当前发布事实以 0.8.5 各行及实际回读为准；本版验证边界与异机步骤见 [TESTING.md](../TESTING.md)，源码部署步骤见第 4 节。
+> **0.8.6 交接**　源码已基于 0.8.5 更新至 0.8.6（筛选栏统一控件规格、成员页头像跳子会话、关系图验收者与评审图例）。下方历史版本记录只用于对照，当前发布事实以 0.8.6 各行及实际回读为准；本版验证边界与异机步骤见 [TESTING.md](../TESTING.md)，源码部署步骤见第 4 节。
 
-> 文档基线：当前源码为 **`@tigaly/dsh-whale-pod` 0.8.5**，已正式发布（npm `latest` + GitHub Release `v0.8.5` 并装进本机 desktop profile）；右栏滚动/头像跳转/等待卡三项待用户真机确认。0.8.0 因 Typert namespace 崩溃已 deprecated。
+> 文档基线：当前源码为 **`@tigaly/dsh-whale-pod` 0.8.6**，已正式发布（npm `latest` + GitHub Release `v0.8.6` 并装进本机 desktop profile）。用户真机已确认讨论板筛选栏对齐；成员页头像跳子会话与关系图验收者两项在当次真机会话里**没有活动项目可点**，只完成自动化与真实 Edge 验证，仍需一次有活跃鲸群的会话复核。0.8.0 因 Typert namespace 崩溃已 deprecated。
 >
 > 更早的发布基线：**0.7.11**，`master@99b48c5`（tag `v0.7.11`）。
 >
@@ -21,12 +21,12 @@
 | 项 | 当前事实 | 接手后先做什么 |
 | --- | --- | --- |
 | 版本 | 当前 `package.json` 为 **0.8.5**，`name` 为 **`@tigaly/dsh-whale-pod`**，已发布（npm `latest` + GitHub Release + tag `v0.8.5`）。Loader `id: agy-swarm` 不变。0.8.0 因 Typert namespace 崩溃不可用，已 deprecated。F2 为**右侧栏标签**（会话行/行菜单 → 右栏四页）。0.8.1 全面评审的 2.1–2.8 与候选实现对应关系见 `docs/候选版修复对照.md`，仍须按 `TESTING.md` 留下真实结果。 | README 位于 tgz 内，文档变更后必须重新 pack；不要复用文档修改前计算的字节数或 hash。 |
-| Git | 0.8.5 已推送：annotated tag `v0.8.5` → `bbaf4d8`；上一已发布 tag 为 `v0.8.3`。 | 改动后重新核对 `git rev-parse HEAD origin/master` 与 `git ls-remote --tags origin v0.8.5`，不要复用同名 tag。 |
-| GitHub Release | `v0.8.5` 已发布（<https://github.com/tigaly/dsh-agy-swarm/releases/tag/v0.8.5>），资产 `tigaly-dsh-whale-pod-0.8.5.tgz` 为 **1,043,226 B**，`gh release view v0.8.5 --json assets` 回读 `digest = sha256:24b2eb32e9e38b4935e1427cbcd026abc18caa46606e8dd2f7bb300f5d3ba89e`，与本地文件一致。创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 后续补丁要重新打包并 bump 版本；不要覆盖同名 tag/资产。GitHub 直连偶发 `Recv failure`/`Could not connect`，push 与 `gh` 都需要重试并回读确认。 |
-| npm | `@tigaly/dsh-whale-pod@0.8.5` 已发布，`dist-tags` 的 `latest` 与 `next` 均为 `0.8.5`；`0.8.0` 已 `npm deprecate`（Typert namespace 崩溃）。安装命令：`dsh plugin --profile <p> add @tigaly/dsh-whale-pod@0.8.5`。注意本机默认 registry 是华为镜像（只读），发布必须显式 `--registry=https://registry.npmjs.org`（`publishConfig.registry` 已固定该值）。 | 同名版本不可覆盖；发布失败先回读 registry 实际状态，再决定补丁版本。`npm publish <dir>/x.tgz` 会把路径当 git spec，必须用 `./dist/x.tgz` 或绝对路径。 |
-| 本地包 | 最终发版包为 `dist/tigaly-dsh-whale-pod-0.8.5.tgz`，**1,043,226 B**，SHA-256 `24b2eb32e9e38b4935e1427cbcd026abc18caa46606e8dd2f7bb300f5d3ba89e`；从 registry `npm pack` 回来与本地逐字节一致。`dist/` 被 gitignore。 | Release、npm、Confluence 与 profile 必须使用同一组字节/hash；上传或安装后回读核对，不再改动包内 README/TESTING。 |
+| Git | 0.8.6 已推送：annotated tag `v0.8.6`（tag 对象 `dcb49dae`）→ `980752d`；上一已发布 tag 为 `v0.8.5`。本机 `github.com:443` 被网络阻断（TLS 反复重协商后重置，`api.github.com` 正常），本次改用 REST API 逐对象推送：blob/tree/commit 的 SHA 与本地逐一比对后快进 `refs/heads/master`，annotated tag 对象亦与本地逐字节一致，脚本 `N:/pi-tmp/pod-086/api-push.mjs`。 | 改动后核对 `git rev-parse HEAD origin/master` 与 `git ls-remote --tags origin v0.8.6`，不要复用同名 tag。若直连恢复，优先用普通 `git push`；API 路径只作为阻断时的等价替代，并且必须先比对 SHA 再更新 ref。 |
+| GitHub Release | `v0.8.6` 已发布（<https://github.com/tigaly/dsh-agy-swarm/releases/tag/v0.8.6>），资产 `tigaly-dsh-whale-pod-0.8.6.tgz` 为 **1,045,450 B**，API 回读 `digest = sha256:26fd3e81dbdc77d11b759d23bc92e6e254e88625be3a2ff259f074c415cdea75`，与本地文件一致。创建方式见第 5 节（`gh` 需 `GH_CONFIG_DIR=N:\goldbach-tools\gh-config`）。 | 后续补丁要重新打包并 bump 版本；不要覆盖同名 tag/资产。GitHub 直连偶发 `Recv failure`/`Could not connect`，push 与 `gh` 都需要重试并回读确认。 |
+| npm | `@tigaly/dsh-whale-pod@0.8.6` 已发布，`dist-tags` 的 `latest` 与 `next` 均为 `0.8.6`；`0.8.0` 已 `npm deprecate`（Typert namespace 崩溃）。安装命令：`dsh plugin --profile <p> add @tigaly/dsh-whale-pod@0.8.6`。注意本机默认 registry 是华为镜像（只读），发布必须显式 `--registry=https://registry.npmjs.org`（`publishConfig.registry` 已固定该值）。 | 同名版本不可覆盖；发布失败先回读 registry 实际状态，再决定补丁版本。`npm publish <dir>/x.tgz` 会把路径当 git spec，必须用 `./dist/x.tgz` 或绝对路径。 |
+| 本地包 | 最终发版包为 `dist/tigaly-dsh-whale-pod-0.8.6.tgz`，**1,045,450 B**，SHA-256 `26fd3e81dbdc77d11b759d23bc92e6e254e88625be3a2ff259f074c415cdea75`；从 registry `npm pack` 回来与本地逐字节一致。`dist/` 被 gitignore。 | Release、npm、Confluence 与 profile 必须使用同一组字节/hash；上传或安装后回读核对，不再改动包内 README/TESTING。 |
 | Confluence | 页面 **461473105**（`http://conf.cmss.com/pages/viewpage.action?pageId=461473105`）子页 **461473105 v29** 与父页 **457936594 v11** 已改为**版本无关**的稳定页：只写 npm 通用安装（不带版本号）、零附件、5 张外链截图，版本与发布信息指向 npm/GitHub；因此常规发版**不需要**再改 Confluence。`verify --hash` 为 **ALL PASS**，tgz 回环 SHA-256 一致。 | 下次更新前先 `get` 回读版本与附件；更新后立刻 `verify --hash`，删旧包走 `DELETE /rest/api/content/{attachmentId}`（`conf_client` 无 delete 子命令，用 `cli.s.delete`）。 |
-| Desktop profile | desktop `package.json` spec 指向 `dist/tigaly-dsh-whale-pod-0.8.5.tgz`（已重装并重启）、`pnpm-lock.yaml` 已同步、`dsh.profile.bundles` 与 `- id: agy-swarm` 覆盖行的顶层 `name` 均为新包名；重启后设置页/右栏/旧 board、普通消息自动组队与真实模型调用已由用户确认；0.8.5 的右栏滚动、头像跳转与等待卡三项待用户当次确认。 | 核对 `$DSH_HOME/profiles/<profile>/package.json`、lockfile、`cordis.patch.yml`、`node_modules/` 与上述 hash；重启后按 TESTING 验收，不把安装成功等同于 GUI 已验收。 |
+| Desktop profile | desktop `package.json` spec 指向 `dist/tigaly-dsh-whale-pod-0.8.6.tgz`（已重装并重启）、`pnpm-lock.yaml` 已同步、`dsh.profile.bundles` 与 `- id: agy-swarm` 覆盖行的顶层 `name` 均为新包名；重启后设置页/右栏/旧 board、普通消息自动组队与真实模型调用已由用户确认；0.8.5 的右栏滚动、头像跳转与等待卡三项待用户当次确认。 | 核对 `$DSH_HOME/profiles/<profile>/package.json`、lockfile、`cordis.patch.yml`、`node_modules/` 与上述 hash；重启后按 TESTING 验收，不把安装成功等同于 GUI 已验收。 |
 | 用户验收 | 自动化与真实 Edge 全绿不替代真机观感验收；0.7.5～0.7.11 的宿主端修复需要重启 DSH 才生效。 | 安装最终包并重启后核对进程 StartTime、GUI 地址、`设置 → 鲸群`、两个侧边栏入口（应打开**右侧栏**鲸群标签）、右栏四页与页签记忆。 |
 
 > **0.8.3 发布物复核（2026-12-11）**　官方 tgz 与本地 dist 的 SHA-256 均为 `1a3f6b099b141e12ca6ee2d2a6e5b798fe0f6c93b55afe99dc087b7359f993a6`，共 **40 个文件**，包含 `docs/功能TODO.md`。与发布提交 `db55015` 对比，`TESTING.md` 和该 TODO 仍有 rc 版本文字；后续文档修正不在已发布的 0.8.3 tgz 内。若要让包内文档也消除这些残留，必须另发补丁版本并重打、回读，不得覆盖 0.8.3 或把后续提交声称为其原有内容。
@@ -269,6 +269,8 @@ for a in atts:
 | Client ModuleLoader | `lib/client.js` 入口是 `window.__ModuleLoader__.load({...})`，不是普通 ESM。VM/浏览器桩必须调用 factory、提供 `require('react')` 并捕获 exports；`__AGY_PURE_START__/END__` 与 avatar 标记区不能破坏。 |
 | 离线预览过绿 | preview 使用 fake Remote，只证明真实 Client 在测试桩下的行为；Host 鉴权、Provider、Session 重开、profile 写回仍须真机验收。 |
 | manifest 覆盖 | 只替换 profile `node_modules` 不够；重启会按 manifest 重装。安装与回滚都必须处理 `file:` spec。 |
+| profile 里的 `file:` 路径会失效 | 0.8.6 安装时发现 desktop profile 的 `@xmanrui/dsh-im` 仍指向 `D:/pi/xmanrui-dsh-im-5.10.0-ecpan.1.tgz`，该文件已不存在（真身在 `D:/pi/dsh-im/dist/`），导致该 profile **任何** `pnpm install` 都 ENOENT，连别的插件升级也一起失败。安装前先 `node -e` 遍历 manifest 里所有 `file:` 依赖确认目标文件存在，失效就把 spec 指到真实路径（同版本同内容，不改语义），再跑安装。 |
+| 直连 github.com 被阻断 | 本机 `github.com:443` 会 TLS 反复重协商后重置，`api.github.com` 与 `ssh.github.com:443` 正常，SSH 密钥未登记。此时用 REST API 逐对象推送：上传 blob → 以父提交树为基线建 tree → 建 commit → 比对三个 SHA 与本地完全一致后再快进 ref，最后建 annotated tag 对象。不要在没有 SHA 比对的情况下改 ref。 |
 | 重试发布 | push、gh 或附件上传超时后先读取远端状态，避免重复 tag、Release 或附件版本。 |
 | 模式开着却不建队 | 自动建队/`open()` 只能按「这一轮是否真的在跑」判断，不能只看 `phase === 'active'`：一轮没收尾就会永久拦截。判据是 `boardIsLive()`（非协调者 working、投递/激活在途，或最近 `max(2min, quietMs)` 内有帖子）。排查时先看 board 的 `posts.at(-1).at`、成员 state 与 runtime inflight。 |
 | 监控者刷屏 | 空 board（无 worker）不能发「All members are quiet」提醒：它没有任何可跟进的报告/评审，只会变成会话里的一条 user 消息。`monitor()` 先判 `members.some(role==='worker' && state!=='killed')`，再做原有的「实质变化」去重。 |

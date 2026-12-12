@@ -6,6 +6,7 @@ import test from 'node:test'
 import vm from 'node:vm'
 import { normalizeConfig as hostNormalizeConfig } from '../src/config.js'
 import { configurationOptions } from '../src/options.js'
+import { openBoard } from '../src/board.js'
 
 const clientUrl = new URL('../lib/client.js', import.meta.url)
 // Locale namespace and RPC identity both follow SERVICE, never the scoped package name.
@@ -22,15 +23,15 @@ vm.runInContext(`${source.slice(start + startMarker.length, end)}\nglobalThis.pu
   unwrapRemoteResult, descriptorsFor, argsCodec, isRoundWrite, createComposerDraftBook, briefVersion, createWorker, createRule, isPlainObject, stableJson,
   normalizeConfig, cleanConfig, validateConfig, parseKeywords, utf8Length, moveItem,
   prepareOptions, buildRule, addTeamRule, findMatchingTeam, teamSelectionKey, commonWorkerRoute, updateRuleTaskTypes, withWorkerRole, uniqueAlias, withConfigurationMetadata,
-  commandBoardId, boardStats, filterPosts, buildGraph,
+  commandBoardId, boardStats, filterPosts, buildGraph, recordedVerdict,
   browserStorage, normalizeWhaleTab, whaleTabStorageKey, readWhaleTab, writeWhaleTab,
   WHALE_SIDE_TAB,
   writeConversationViewPreference,
   scrollTimelineToLatest, timelineFollowsLatest, timelineOuterScroller, timelineScroller, timelineScrollTarget,
   hexRadii, buildHoneycomb, buildMentionEdges, hexAvatarLayout,
   memberLabel, memberIdentity, memberTitle, collectDisplayNames, fillDisplayNames, withWorkerRole, objectiveTailOf,
-  worklineFor, boardStats,
-  pendingForMember, memberBlockInfo, recoveryRequestId, recoveryDraft, deliveryChain, deliverySummary, handoffItems,
+  worklineFor, worklineTitleLines, boardStats,
+  pendingForMember, memberBlockInfo, recoveryRequestId, recoveryDraft, deliveryFacts, deliveryChain, deliverySummary, handoffItems,
 }`, context, { filename: 'client-pure.js' })
 const pure = context.pureApi
 
@@ -71,6 +72,23 @@ function boardFixture() {
 test('shipped client parses as JavaScript', () => {
   const result = spawnSync(process.execPath, ['--check', clientPath], { encoding: 'utf8' })
   assert.equal(result.status, 0, result.stderr || result.stdout)
+})
+
+test('filter CSS shares one control height and removes legacy baseline compensation', () => {
+  assert.doesNotMatch(source, /padding-bottom:9px/)
+  assert.match(source, /\.agy-filterbar\{--agy-control-h:40px;align-items:center\}/)
+  assert.match(source, /\.agy-filterbar \.agy-search>input,\.agy-filterbar \.agy-member-filter select,\.agy-filterbar \.agy-filter-icon\{box-sizing:border-box;height:var\(--agy-control-h\);min-height:var\(--agy-control-h\)\}/)
+  assert.match(source, /\.agy-filterbar \.agy-filter-count\{display:inline-flex;align-items:center;height:var\(--agy-control-h\);min-height:var\(--agy-control-h\);margin-left:auto;padding:0\}/)
+})
+
+test('graph review legend is bilingual, business-colored and leaves waiting and graph hint unchanged', () => {
+  assert.ok(source.includes("'graph.legend.review': `验收关系`"))
+  assert.ok(source.includes("'graph.legend.review': `Review relationship`"))
+  assert.ok(source.includes('.agy-graph-legend .review{color:var(--dsw-alias-state-business-primary)}'))
+  assert.ok(source.includes("h(`span`, { className: `review` }, `---→ ${t(`graph.legend.review`)}`)"))
+  assert.ok(source.includes("h(`span`, { className: `waiting` }, `---→ ${t(`graph.legend.waiting`)}`)"))
+  assert.ok(source.includes('.agy-legend-line.is-waiting{border-top-style:dashed}'))
+  assert.ok(source.includes("'graph.hint': `连线表示通信和验收关系；选择成员节点可筛选其通信。`"))
 })
 
 test('Remote descriptors match the twelve Host endpoints and avoid Cordis lifecycle names', () => {
@@ -426,6 +444,58 @@ test('all graph views use circular nodes', () => {
   assert.deepEqual(Object.keys(pure.hexRadii(93)).sort(), ['rx', 'ry'])
   assert.equal(pure.hexRadii(93).rx, 93)
   assert.equal(pure.hexRadii(93).ry, 93)
+})
+
+test('live verifiers get deterministic separate nodes, deduplicated review edges and mention routes', () => {
+  const board = boardFixture()
+  board.members.push(
+    { id: 'v2', name: 'verifier-docs', displayName: '文档验收', role: 'verifier', state: 'waiting', brief: 'Verify docs', report: 0, verdict: null },
+    { id: 'v3', name: 'verifier-gone', role: 'verifier', state: 'killed', brief: 'Retired', report: 0, verdict: null },
+  )
+  board.posts.push(
+    { no: 5, at: '2026-12-08T00:00:04Z', from: 'coordinator', to: ['verifier-docs'], kind: 'brief', text: 'Verify docs' },
+    { no: 6, at: '2026-12-08T00:00:05Z', from: 'verifier-docs', to: ['coordinator'], kind: 'review', text: 'Docs checked' },
+    { no: 7, at: '2026-12-08T00:00:06Z', from: 'verifier-gone', to: ['frontend'], kind: 'review', text: 'Retired reviewers do not route' },
+  )
+  const layouts = [
+    ['standard', {}],
+    ['compact', { compact: true }],
+    ['fullscreen', { box: { width: 1100, height: 720 } }],
+  ]
+  for (const [name, options] of layouts) {
+    const model = pure.buildHoneycomb(board, board.posts.length, options)
+    const nodes = [model.coordinator, ...model.tasks]
+    const verifierNodes = model.tasks.filter(node => node.kind === 'verifier')
+    assert.deepEqual(Array.from(verifierNodes, node => node.id), ['verifier-frontend', 'verifier-docs'], `${name}: every live verifier and no killed verifier`)
+    assert.ok(verifierNodes.every(node => node.members.length === 1 && node.members[0].role === 'verifier'))
+    for (const verifier of verifierNodes) {
+      const structural = model.edges.filter(edge => edge.source === 'coordinator' && edge.target === verifier.id)
+      assert.equal(structural.length, 1, `${name}: exactly one coordinator review edge for ${verifier.id}`)
+      assert.equal(structural[0].kind, 'review')
+    }
+    const workerReview = model.edges.filter(edge => edge.source === 'frontend' && edge.target === 'verifier-frontend')
+    assert.equal(workerReview.length, 1, `${name}: the reviewed worker connects to its own verifier once`)
+    assert.equal(workerReview[0].kind, 'review')
+    assert.equal(model.edges.some(edge => edge.source === 'frontend' && edge.target === 'verifier-docs'), false)
+    for (const node of nodes) {
+      assert.ok(node.x - node.rx >= 0 && node.x + node.rx <= model.width, `${name}: ${node.id} horizontal bounds`)
+      assert.ok(node.y - node.ry >= 0 && node.y + node.ry + node.labelHeight <= model.height, `${name}: ${node.id} circle and label fit the canvas`)
+    }
+    for (let a = 0; a < nodes.length; a += 1) for (let b = a + 1; b < nodes.length; b += 1) {
+      const first = nodes[a], second = nodes[b]
+      const distance = Math.hypot(first.x - second.x, first.y - second.y)
+      assert.ok(distance >= first.rx + second.rx - 1e-9, `${name}: circles ${first.id} and ${second.id} intersect (${distance} < ${first.rx + second.rx})`)
+    }
+    const positions = Array.from(nodes, node => [node.id, node.x, node.y, node.rx, node.ry])
+    const rebuilt = pure.buildHoneycomb(board, board.posts.length, options)
+    assert.deepEqual(Array.from([rebuilt.coordinator, ...rebuilt.tasks], node => [node.id, node.x, node.y, node.rx, node.ry]), positions, `${name}: layout is deterministic`)
+  }
+  const model = pure.buildHoneycomb(board, board.posts.length, {})
+  const mentions = pure.buildMentionEdges(board, model, board.posts.length)
+  assert.ok(mentions.some(edge => edge.id === 'verifier-frontend\0frontend'), 'a verifier can be the mention source')
+  assert.ok(mentions.some(edge => edge.id === 'coordinator\0verifier-docs'), 'a verifier can be the mention target')
+  assert.ok(mentions.some(edge => edge.id === 'verifier-docs\0coordinator'), 'the second verifier also sends from its own node')
+  assert.ok(mentions.every(edge => !edge.id.startsWith('verifier-gone\0')), 'killed verifiers never enter the mention map')
 })
 
 // 圆形节点内的头像排版：单人 70%、双人并排、三人以上网格，且都严格在圆内并留 3px 边距。
@@ -919,13 +989,13 @@ test('zh/en dictionaries have parity and cover literal and dynamic UI keys', () 
   }
 })
 
-function createSessionHarness(remote = async () => { throw new Error('unused') }, eventTarget = null, timers = { setTimeout, clearTimeout }) {
+function createSessionHarness(remote = async () => { throw new Error('unused') }, eventTarget = null, timers = { setTimeout, clearTimeout }, openSession = () => {}) {
   const componentStart = source.indexOf('function createComponents(')
   const componentEnd = source.indexOf('\nfunction apply(', componentStart)
   assert.ok(componentStart >= 0 && componentEnd > componentStart)
   const snippet = source.slice(componentStart, componentEnd).replace(
     'return { SettingsPage, SessionPage, LivePanel, CommandView, ModeRow, SidebarAction, SidebarMenuAction }',
-    'return { SettingsPage, SessionPage, LivePanel, CommandView, ModeRow, StartBoard, Composer, MemberCard, Tabs, SidebarAction, SidebarMenuAction }',
+    'return { SettingsPage, SessionPage, LivePanel, CommandView, ModeRow, StartBoard, Composer, MemberCard, LegacyBoard, HoneycombNode, DiscussionAvatar, Tabs, SidebarAction, SidebarMenuAction }',
   )
   let hooks = [], cursor = 0, pendingEffects = []
   const depsChanged = (a, b) => !a || !b || a.length !== b.length || a.some((value, index) => !Object.is(value, b[index]))
@@ -956,7 +1026,7 @@ function createSessionHarness(remote = async () => { throw new Error('unused') }
     ...(eventTarget && { addEventListener: eventTarget.addEventListener.bind(eventTarget),
       removeEventListener: eventTarget.removeEventListener.bind(eventTarget) }),
     dispatchEvent: event => { events.push(event); return eventTarget?.dispatchEvent(event) } })
-  const components = factory(React, key => key, remote)
+  const components = factory(React, key => key, remote, openSession)
   const render = (component, props, reset = false) => {
     if (reset) { for (const hook of hooks) hook?.cleanup?.(); hooks = [] }
     cursor = 0; pendingEffects = []
@@ -1158,6 +1228,99 @@ test('a member editor submits the brief version it opened and keeps its changes 
   await ui.findAll(show(), n => n.props?.children?.includes('member.revise.save'))[0].props.onClick()
   assert.deepEqual(calls, [[member.name, 'my unsaved change', 2]])
   assert.equal(ui.textarea(show()).props.value, 'my unsaved change')
+})
+
+test('member directory and legacy grid share child-session opening and unavailable-state guards', () => {
+  const opened = []
+  const openSession = target => opened.push(target)
+  // 使用真正的生产 openBoard：没有 sessionId，board.id 是随机 UUID，root ID 只在协调者 member.id。
+  const board = openBoard({ id: 'root-session-id', model: { current: () => null } }, 'Verify production member navigation')
+  assert.equal(Object.hasOwn(board, 'sessionId'), false)
+  assert.notEqual(board.id, 'root-session-id')
+  const child = (id, name, role, fields = {}) => ({ id, name, role, brief: `${name} brief`, started: true,
+    state: 'waiting', cursor: 0, report: 0, verdict: 'pending', ...fields })
+  board.members.push(
+    child('worker-session-id', 'frontend', 'worker', { reviewer: 'verifier-frontend' }),
+    child('verifier-session-id', 'verifier-frontend', 'verifier'),
+    child('pending-id', 'pending-worker', 'worker', { started: false }),
+    child('removed-id', 'removed', 'worker', { state: 'killed' }),
+  )
+  const session = createSessionHarness(async () => ({ config: {} }), null, { setTimeout, clearTimeout }, openSession)
+  let tree = session.render(session.components.SessionPage, { sessionId: 'session-A', useProjection: () => board }, true)
+  session.findAll(tree, node => Array.isArray(node.props?.items) && node.props.items.length === 4)[0].props.onChange('members')
+  tree = session.render(session.components.SessionPage, { sessionId: 'session-A', useProjection: () => board })
+  const directoryCards = session.findAll(tree, node => node.type === session.components.MemberCard)
+  const directoryWorker = directoryCards.find(node => node.props.member.name === 'frontend')
+  assert.equal(typeof directoryWorker.props.onOpenSession, 'function')
+  const cardUi = createSessionHarness(async () => ({ config: {} }), null, { setTimeout, clearTimeout }, openSession)
+  const avatarButton = (card, directory = card.props.directory) => {
+    const rendered = cardUi.render(cardUi.components.MemberCard, { ...card.props, directory }, true)
+    const avatar = cardUi.findAll(rendered, node => node.type === cardUi.components.DiscussionAvatar)[0]
+    const expanded = avatar?.type(avatar.props)
+    return expanded?.type === 'button' ? expanded : undefined
+  }
+  const workerButton = avatarButton(directoryWorker)
+  assert.equal(workerButton.props['data-member-session'], 'frontend')
+  assert.equal(workerButton.props['aria-disabled'], false)
+  workerButton.props.onClick()
+  assert.equal(opened.length, 1)
+  assert.deepEqual({ ...opened[0] }, { parentSessionId: 'session-A', childSessionId: 'worker-session-id', mode: 'continuable' })
+
+  const legacy = createSessionHarness(async () => ({ config: {} }), null, { setTimeout, clearTimeout }, openSession)
+  let legacyTree = legacy.render(legacy.components.LegacyBoard, { board, names: {} }, true)
+  legacy.findAll(legacyTree, node => Array.isArray(node.props?.items) && node.props.items.length === 3)[0].props.onChange('members')
+  legacyTree = legacy.render(legacy.components.LegacyBoard, { board, names: {} })
+  const legacyCards = legacy.findAll(legacyTree, node => node.type === legacy.components.MemberCard)
+  for (const [name, childSessionId] of [
+    ['frontend', 'worker-session-id'],
+    ['verifier-frontend', 'verifier-session-id'],
+  ]) {
+    const expectedLength = opened.length + 1
+    const card = legacyCards.find(node => node.props.member.name === name)
+    assert.equal(card.props.directory, undefined)
+    assert.equal(typeof card.props.onOpenSession, 'function')
+    const button = avatarButton(card, false)
+    assert.equal(button.props['data-member-session'], name)
+    button.props.onClick()
+    assert.equal(opened.length, expectedLength, 'one click opens exactly one child session')
+    assert.deepEqual({ ...opened[expectedLength - 1] }, { parentSessionId: 'root-session-id', childSessionId, mode: 'continuable' })
+    assert.notEqual(opened[expectedLength - 1].parentSessionId, board.id, 'the random board UUID is never a parent session fallback')
+  }
+
+  for (const name of ['coordinator', 'monitor']) {
+    const card = directoryCards.find(node => node.props.member.name === name)
+    assert.equal(avatarButton(card), undefined, `${name} keeps a static avatar`)
+  }
+  for (const name of ['pending-worker', 'removed']) {
+    const card = directoryCards.find(node => node.props.member.name === name)
+    const button = avatarButton(card)
+    assert.equal(button.props['aria-disabled'], true)
+    assert.equal(button.props['data-member-session'], undefined)
+    button.props.onClick()
+  }
+  assert.equal(opened.length, 3, 'not-started and killed members never emit an open call')
+})
+
+test('verifier graph node shows its display name and state without a worker progress bar', () => {
+  const board = boardFixture()
+  const member = board.members.find(item => item.role === 'verifier')
+  member.displayName = '独立验收'
+  const model = pure.buildHoneycomb(board, board.posts.length, {})
+  const node = model.tasks.find(item => item.kind === 'verifier')
+  const selected = []
+  const ui = createSessionHarness()
+  const tree = ui.render(ui.components.HoneycombNode, { node, names: {}, onSelect: name => selected.push(name) }, true)
+  const alias = ui.findAll(tree, item => item.props?.className === 'agy-hex-alias')[0]
+  assert.equal(alias.props.children[0], '独立验收')
+  const status = ui.findAll(tree, item => item.props?.className === 'agy-hex-progress-text')[0]
+  assert.equal(status.props.children[0], 'member.working')
+  assert.equal(ui.findAll(tree, item => item.props?.className === 'agy-hex-progress').length, 0)
+  assert.equal(ui.findAll(tree, item => item.props?.className === 'agy-hex-reviewer').length, 0, 'a verifier does not review itself')
+  const root = ui.findAll(tree, item => item.type === 'g')[0]
+  root.props.onClick()
+  root.props.onKeyDown({ key: 'Enter', preventDefault() {} })
+  root.props.onKeyDown({ key: ' ', preventDefault() {} })
+  assert.deepEqual(selected, ['verifier-frontend', 'verifier-frontend', 'verifier-frontend'])
 })
 
 test('an open confirmation belongs to its round, and the first round after an empty projection sends its ID', async () => {

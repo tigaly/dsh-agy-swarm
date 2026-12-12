@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { createPreviewData } from '../../tools/preview/fixtures.mjs';
+import { openBoard } from '../../src/board.js';
 import { buildPreviewHtml, instrumentClient, resolveScrollerSource } from '../../tools/preview/html.mjs';
 import { parseArgs } from '../../tools/preview/render.mjs';
 import { capturePreview, findEdge, findReactUmd } from '../../tools/preview/edge.mjs';
@@ -20,6 +21,68 @@ const scrollToTopOf = (top) => `(() => {
   element.scrollTo({ top: ${top}, behavior: 'instant' });
   return true;
 })()`;
+
+const filterGeometrySource = String.raw`(() => {
+  const bar = document.querySelector('.agy-filterbar');
+  const search = bar.querySelector('.agy-search input');
+  const select = bar.querySelector('.agy-member-filter select');
+  const icon = bar.querySelector('.agy-filter-icon');
+  const count = bar.querySelector('.agy-filter-count');
+  const rect = element => { const value = element.getBoundingClientRect(); return { x: value.x, y: value.y, width: value.width, height: value.height, right: value.right, bottom: value.bottom, cy: value.y + value.height / 2 }; };
+  const range = document.createRange();
+  range.selectNodeContents(count);
+  const text = range.getBoundingClientRect();
+  const barBox = rect(bar), searchBox = rect(search), selectBox = rect(select), iconBox = rect(icon), countBox = rect(count);
+  const barStyle = getComputedStyle(bar);
+  const contentRight = barBox.right - parseFloat(barStyle.paddingRight) - parseFloat(barStyle.borderRightWidth);
+  return window.__previewProbe = {
+    bar: barBox, search: searchBox, select: selectBox, icon: iconBox, count: countBox,
+    countTextCy: text.y + text.height / 2,
+    contentRight,
+    countPaddingBottom: getComputedStyle(count).paddingBottom,
+    controlBoxSizing: [search, select, icon].map(element => getComputedStyle(element).boxSizing),
+    barOverflow: bar.scrollWidth > bar.clientWidth + 1,
+  };
+})()`;
+
+const graphGeometrySource = String.raw`(() => {
+  const svg = document.querySelector('.agy-honeycomb');
+  const nodes = [...document.querySelectorAll('.agy-graph-node')].map(element => {
+    const circle = element.querySelector('.agy-hex-shape');
+    const label = element.querySelector('.agy-hex-foreign');
+    return {
+      id: element.dataset.nodeId, kind: element.dataset.role, state: element.dataset.state,
+      x: Number(circle.getAttribute('cx')), y: Number(circle.getAttribute('cy')), r: Number(circle.getAttribute('r')),
+      bottom: Number(label.getAttribute('y')) + Number(label.getAttribute('height')),
+    };
+  });
+  const edges = [...document.querySelectorAll('.agy-graph-edge')].map(edge => ({
+    from: edge.dataset.edgeFrom, to: edge.dataset.edgeTo, kind: edge.classList.contains('kind-review') ? 'review' : 'other',
+    dashed: getComputedStyle(edge).strokeDasharray !== 'none', title: edge.querySelector('title')?.textContent || '',
+  }));
+  return window.__previewProbe = {
+    width: svg.viewBox.baseVal.width, height: svg.viewBox.baseVal.height, nodes, edges,
+    horizontalOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+  };
+})()`;
+
+function addGraphVerifiers(data) {
+  const verifier = (name, displayName, state = 'working') => ({
+    id: `agent-${name}`, name, displayName, role: 'verifier', state,
+    started: `2026-12-08T08:05:00.000Z`, brief: `${displayName}：独立验收并给出结论。`, report: 0, verdict: null,
+    route: { provider: 'moma', model: 'moma/kimi-k3.1-pro', reasoningEffort: 'max' },
+  });
+  const insertAt = data.board.members.findIndex(member => member.state === 'killed');
+  data.board.members.splice(insertAt, 0,
+    verifier('ux-verifier', '体验验收'), verifier('docs-verifier', '文档验收', 'waiting'), verifier('old-verifier', '已退出验收', 'killed'));
+  data.board.members.find(member => member.name === 'ui-designer').reviewer = 'ux-verifier';
+  data.board.members.find(member => member.name === 'ui-implementer').reviewer = 'docs-verifier';
+  data.board.posts.push(
+    { no: 16, from: 'ux-verifier', to: ['ui-designer'], kind: 'review', text: '@ui-designer [changes] 请修正对齐。', at: '2026-12-08T08:25:00.000Z' },
+    { no: 17, from: 'docs-verifier', to: ['coordinator'], kind: 'review', text: '@ui-implementer [pass] 文档检查完成。', at: '2026-12-08T08:26:00.000Z' },
+    { no: 18, from: 'coordinator', to: ['ux-verifier'], kind: 'post', text: '@ux-verifier 请复核最新截图。', at: '2026-12-08T08:27:00.000Z' },
+  );
+}
 
 test('fixtures satisfy the real component config, catalog and board contracts', () => {
   const { config, options, board } = createPreviewData();
@@ -77,7 +140,7 @@ test('CLI validates dimensions, graph alias and failure-mode scope', () => {
   assert.equal(parseArgs(['--help']).help, true);
 });
 
-async function browserHtml(mode = 'normal', timeoutMs = 15000, page = 'settings', constrainSession = true, sidePanel = false, mutate = null) {
+async function browserHtml(mode = 'normal', timeoutMs = 15000, page = 'settings', constrainSession = true, sidePanel = false, mutate = null, exposeLegacy = false) {
   const client = await readFile(new URL('../../lib/client.js', import.meta.url), 'utf8');
   const deps = findReactUmd();
   const [reactSource, reactDomSource] = await Promise.all([
@@ -85,10 +148,34 @@ async function browserHtml(mode = 'normal', timeoutMs = 15000, page = 'settings'
   ]);
   const data = createPreviewData();
   mutate?.(data);
+  const instrumented = instrumentClient(client).source;
+  const clientSource = exposeLegacy ? instrumented.replace(
+    'return { SettingsPage, SessionPage, LivePanel, CommandView, ModeRow, SidebarAction, SidebarMenuAction }',
+    'return { SettingsPage, SessionPage, LivePanel, CommandView, ModeRow, SidebarAction, SidebarMenuAction, LegacyBoard }',
+  ) : instrumented;
+  if (exposeLegacy) assert.match(clientSource, /CommandView, ModeRow, SidebarAction, SidebarMenuAction, LegacyBoard/);
   return buildPreviewHtml({
-    clientSource: instrumentClient(client).source, reactSource, reactDomSource,
+    clientSource, reactSource, reactDomSource,
     data, page, locale: 'zh', mode, timeoutMs, constrainSession, sidePanel,
   });
+}
+
+async function browserLegacyHtml() {
+  const html = await browserHtml('normal', 15000, 'session', true, false, data => {
+    const board = openBoard({ id: 'root-session-id', model: { current: () => null } }, 'Verify legacy production member navigation');
+    const child = (id, name, role) => ({ id, name, role, brief: `${name} assignment`, started: true,
+      state: 'waiting', cursor: 0, report: 0, verdict: 'pending' });
+    board.members.push(child('worker-session-id', 'frontend', 'worker'), child('verifier-session-id', 'verifier-frontend', 'verifier'));
+    data.board = board;
+  }, true);
+  const appMarker = "const App = page === 'settings' ? components.SettingsPage : components.SessionPage;";
+  const propsMarker = "const props = page === 'settings' ? {} : { sessionId: slots.current.sessionId, useProjection, sidePanel: false };";
+  const transformed = html.replace(appMarker, "const App = page === 'settings' ? components.SettingsPage : components.LegacyBoard;")
+    .replace(propsMarker, "const props = page === 'settings' ? {} : { board: copy(data.board), names: {} }; window.__previewLegacyBoard = { id: data.board.id, hasSessionId: Object.hasOwn(data.board, 'sessionId'), rootSessionId: data.board.members.find(member => member.role === 'coordinator')?.id };");
+  assert.notEqual(transformed, html, 'the preview must mount LegacyBoard, not SessionPage');
+  assert.match(transformed, /components\.LegacyBoard/);
+  assert.match(transformed, /board: copy\(data\.board\)/);
+  return transformed;
 }
 
 test('real Edge renders populated settings without document overflow', {
@@ -286,6 +373,133 @@ test('real Edge right sidebar scrolls its own pane and avatar keyboard opens the
   assert.equal(result.metrics.previewError, '');
 });
 
+test('real Edge filter controls share height, center the count and stay right-aligned at four widths', {
+  skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
+  timeout: 90000,
+}, async () => {
+  const [mainHtml, sideHtml] = await Promise.all([
+    browserHtml('normal', 15000, 'session'),
+    browserHtml('normal', 15000, 'session', true, true),
+  ]);
+  for (const item of [
+    { width: 380, height: 760, sidePanel: true },
+    { width: 560, height: 720, sidePanel: false },
+    { width: 700, height: 720, sidePanel: false },
+    { width: 1100, height: 720, sidePanel: false },
+  ]) {
+    let geometry;
+    const result = await capturePreview({
+      html: item.sidePanel ? sideHtml : mainHtml,
+      viewport: { width: item.width, height: item.height }, page: 'session', tab: 'messages', scroll: 'top', edgePath: findEdge(),
+      probe: async ({ evaluate }) => { geometry = await evaluate(filterGeometrySource); },
+    });
+    const label = `${item.sidePanel ? 'side' : 'main'}-${item.width}`;
+    assert.ok(Math.abs(geometry.countTextCy - geometry.select.cy) <= 1, `${label}: count text is centered on select`);
+    assert.ok(Math.abs(geometry.select.height - geometry.search.height) <= 0.5, `${label}: select/search heights match`);
+    assert.ok(Math.abs(geometry.icon.height - geometry.search.height) <= 0.5, `${label}: icon/search heights match`);
+    assert.ok(Math.abs(geometry.contentRight - geometry.count.right) <= 1, `${label}: count touches the content-right edge`);
+    assert.deepEqual(geometry.controlBoxSizing, ['border-box', 'border-box', 'border-box']);
+    assert.equal(geometry.countPaddingBottom, '0px');
+    assert.equal(geometry.barOverflow, false, `${label}: filter bar has no horizontal overflow`);
+    assert.equal(result.metrics.document.horizontalOverflow, false, `${label}: document has no horizontal overflow`);
+    if (item.width <= 700) {
+      assert.ok(geometry.search.bottom <= geometry.select.y + 0.5, `${label}: search occupies its own first row`);
+      const expectedSelectWidth = geometry.bar.width - geometry.icon.width - geometry.count.width - 16;
+      assert.ok(Math.abs(geometry.select.width - expectedSelectWidth) <= 1, `${label}: select consumes the rest of the second row`);
+    }
+    assert.equal(result.metrics.previewError, '');
+  }
+});
+
+test('real Edge member cards open child sessions by mouse and Enter without changing member actions', {
+  skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
+  timeout: 60000,
+}, async () => {
+  const result = await capturePreview({
+    html: await browserHtml('normal', 15000, 'session', true, false, data => {
+      addGraphVerifiers(data);
+      data.board.members.find(member => member.name === 'ui-designer').started = false;
+      data.board.members.find(member => member.name === 'quality-reviewer').state = 'killed';
+    }),
+    viewport: { width: 900, height: 800 }, page: 'session', tab: 'members', edgePath: findEdge(),
+    probe: async ({ evaluate, waitUntil, input }) => {
+      await evaluate(`window.__previewCard = name => [...document.querySelectorAll('.agy-member-card')].find(card => card.querySelector('.agy-member-name')?.getAttribute('title') === '@' + name)`);
+      for (const name of ['coordinator', 'monitor']) {
+        assert.deepEqual(await evaluate(`(() => { const card = window.__previewCard('${name}'); return { session: Boolean(card.querySelector('[data-member-session]')), button: Boolean(card.querySelector('.agy-post-avatar-button')) }; })()`), { session: false, button: false });
+      }
+      const worker = `.agy-member-card [data-member-session="ui-implementer"]`;
+      assert.equal(await evaluate(`document.querySelectorAll('${worker}').length`), 1);
+      await evaluate(`document.querySelector('${worker}').click()`);
+      await waitUntil(`window.__previewSessionOpens.length === 1`);
+      assert.deepEqual(await evaluate(`window.__previewSessionOpens[0]`), { parentSessionId: 'session-preview', childSessionId: 'agent-ui-implementer', mode: 'continuable' });
+      await evaluate(`window.__previewSessionOpens.length = 0; document.querySelector('${worker}').focus()`);
+      await input('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r' });
+      await input('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+      await waitUntil(`window.__previewSessionOpens.length === 1`);
+      assert.deepEqual(await evaluate(`window.__previewSessionOpens[0]`), { parentSessionId: 'session-preview', childSessionId: 'agent-ui-implementer', mode: 'continuable' });
+      await evaluate(`document.querySelector('.agy-member-card [data-member-session="ux-verifier"]').click()`);
+      await waitUntil(`window.__previewSessionOpens.length === 2`);
+      assert.deepEqual(await evaluate(`window.__previewSessionOpens[1]`), { parentSessionId: 'session-preview', childSessionId: 'agent-ux-verifier', mode: 'continuable' });
+      for (const name of ['ui-designer', 'quality-reviewer']) {
+        assert.deepEqual(await evaluate(`(() => { const button = window.__previewCard('${name}').querySelector('.agy-post-avatar-button'); return { disabled: button.getAttribute('aria-disabled'), session: button.getAttribute('data-member-session') }; })()`), { disabled: 'true', session: null });
+        await evaluate(`window.__previewCard('${name}').querySelector('.agy-post-avatar-button').click()`);
+      }
+      assert.equal(await evaluate(`window.__previewSessionOpens.length`), 2, 'not-started and killed cards emit no open call');
+      await evaluate(`window.__previewCard('ui-implementer').querySelector('.agy-member-expand').click()`);
+      await waitUntil(`[...window.__previewCard('ui-implementer').querySelectorAll('button')].some(button => button.textContent === '查看通信')`);
+      await evaluate(`[...window.__previewCard('ui-implementer').querySelectorAll('button')].find(button => button.textContent === '查看通信').click()`);
+      await waitUntil(`document.querySelector('.agy-session').dataset.tab === 'messages'`);
+      assert.equal(await evaluate(`document.querySelector('.agy-member-filter select').value`), 'ui-implementer');
+      await evaluate(`document.querySelectorAll('.agy-session-toolbar [role="tab"]')[2].click()`);
+      await waitUntil(`Boolean(window.__previewCard('ui-implementer')?.querySelector('.agy-member-expand'))`);
+      await evaluate(`window.__previewCard('ui-implementer').querySelector('.agy-member-expand').click()`);
+      await waitUntil(`[...window.__previewCard('ui-implementer').querySelectorAll('button')].some(button => button.textContent === '定向消息')`);
+      await evaluate(`[...window.__previewCard('ui-implementer').querySelectorAll('button')].find(button => button.textContent === '定向消息').click()`);
+      await waitUntil(`document.querySelector('.agy-session').dataset.tab === 'messages'`);
+      assert.equal(await evaluate(`document.querySelector('.agy-target select').value`), 'agent-ui-implementer');
+      assert.equal(await evaluate(`document.querySelector('.agy-composer .agy-segment[aria-pressed="true"]').textContent`), '定向消息');
+      assert.equal(await evaluate(`window.__previewSessionOpens.length`), 2, 'existing member actions do not open child sessions');
+    },
+  });
+  assert.equal(result.metrics.previewError, '');
+  assert.equal(result.metrics.document.horizontalOverflow, false);
+});
+
+test('real Edge legacy grid uses the production coordinator root for worker and verifier mouse and Enter', {
+  skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
+  timeout: 60000,
+}, async () => {
+  const result = await capturePreview({
+    html: await browserLegacyHtml(), viewport: { width: 900, height: 800 }, page: 'session', tab: 'overview', edgePath: findEdge(),
+    probe: async ({ evaluate, waitUntil, input }) => {
+      const board = await evaluate(`window.__previewLegacyBoard`);
+      assert.equal(board.hasSessionId, false, 'production openBoard has no sessionId field');
+      assert.equal(board.rootSessionId, 'root-session-id');
+      assert.notEqual(board.id, board.rootSessionId, 'board UUID and root session ID are distinct');
+      await evaluate(`document.querySelectorAll('.agy-compact .agy-tabs [role="tab"]')[1].click()`);
+      await waitUntil(`document.querySelector('.agy-compact .agy-member-card [data-member-session="frontend"]')`);
+      for (const [name, childSessionId] of [['frontend', 'worker-session-id'], ['verifier-frontend', 'verifier-session-id']]) {
+        const selector = `.agy-member-card [data-member-session="${name}"]`;
+        for (const method of ['mouse', 'Enter']) {
+          await evaluate(`window.__previewSessionOpens.length = 0`);
+          if (method === 'mouse') await evaluate(`document.querySelector('${selector}').click()`);
+          else {
+            await evaluate(`document.querySelector('${selector}').focus()`);
+            await input('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r' });
+            await input('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+          }
+          await waitUntil(`window.__previewSessionOpens.length === 1`);
+          assert.deepEqual(await evaluate(`window.__previewSessionOpens`), [{ parentSessionId: 'root-session-id', childSessionId, mode: 'continuable' }], `${name} ${method} must use the root session, not the board UUID`);
+        }
+      }
+      assert.equal(await evaluate(`Boolean(document.querySelector('.agy-member-card[data-role="coordinator"] [data-member-session]'))`), false);
+      assert.equal(await evaluate(`Boolean(document.querySelector('.agy-member-card[data-role="monitor"] [data-member-session]'))`), false);
+    },
+  });
+  assert.equal(result.metrics.previewError, '');
+  assert.equal(result.metrics.document.horizontalOverflow, false);
+});
+
 test('real Edge recovery exposes queued and accepted states and submits only once', {
   skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
   timeout: 40000,
@@ -388,6 +602,81 @@ test('real Edge replay controls, live cursor, mentions, zoom and fullscreen work
   assert.match(result.metrics.session.replayStatus, /^5 of 16/);
   assert.equal(result.metrics.document.horizontalOverflow, false);
 });
+test('real Edge verifier nodes fit four viewports, mention routes, review edges and fullscreen geometry', {
+  skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
+  timeout: 120000,
+}, async () => {
+  const htmlFor = sidePanel => browserHtml('normal', 15000, 'session', true, sidePanel, addGraphVerifiers);
+  const [mainHtml, sideHtml] = await Promise.all([htmlFor(false), htmlFor(true)]);
+  const assertGeometry = (geometry, label) => {
+    const ids = geometry.nodes.map(node => node.id);
+    assert.ok(ids.includes('ux-verifier') && ids.includes('docs-verifier'), `${label}: every live verifier has a node`);
+    assert.equal(ids.includes('old-verifier'), false, `${label}: killed verifier is absent`);
+    assert.equal(geometry.nodes.find(node => node.id === 'ux-verifier')?.kind, 'verifier');
+    assert.equal(geometry.nodes.find(node => node.id === 'docs-verifier')?.state, 'waiting');
+    for (const node of geometry.nodes) assert.ok(node.bottom <= geometry.height + 0.01, `${label}: ${node.id} label fits the SVG canvas`);
+    for (let a = 0; a < geometry.nodes.length; a += 1) for (let b = a + 1; b < geometry.nodes.length; b += 1) {
+      const first = geometry.nodes[a], second = geometry.nodes[b];
+      const distance = Math.hypot(first.x - second.x, first.y - second.y);
+      assert.ok(distance >= first.r + second.r - 0.01, `${label}: ${first.id} intersects ${second.id}: ${distance} < ${first.r + second.r}`);
+    }
+    for (const [from, to] of [['coordinator', 'ux-verifier'], ['coordinator', 'docs-verifier'], ['ui-designer', 'ux-verifier'], ['ui-implementer', 'docs-verifier']]) {
+      const matches = geometry.edges.filter(edge => edge.from === from && edge.to === to && edge.kind === 'review');
+      assert.equal(matches.length, 1, `${label}: one review edge ${from} -> ${to}`);
+      assert.equal(matches[0].dashed, true, `${label}: review edge uses the dashed style`);
+    }
+    assert.equal(geometry.horizontalOverflow, false, `${label}: no document overflow`);
+  };
+  for (const item of [
+    { width: 380, height: 760, sidePanel: true },
+    { width: 560, height: 720, sidePanel: false },
+    { width: 700, height: 720, sidePanel: false },
+    { width: 1100, height: 720, sidePanel: false },
+  ]) {
+    const result = await capturePreview({
+      html: item.sidePanel ? sideHtml : mainHtml,
+      viewport: { width: item.width, height: item.height }, page: 'session', tab: 'graph', edgePath: findEdge(),
+      probe: async ({ evaluate, waitUntil }) => {
+        await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`, true);
+        assertGeometry(await evaluate(graphGeometrySource), `${item.sidePanel ? 'side' : 'main'}-${item.width}`);
+        if (item.width !== 1100) return;
+        const legend = await evaluate(`(() => {
+          const review = document.querySelector('.agy-graph-legend .review');
+          const waiting = document.querySelector('.agy-graph-legend .waiting');
+          const reviewEdge = document.querySelector('.agy-hex-edge.kind-review');
+          return {
+            reviewText: review?.textContent,
+            reviewColor: getComputedStyle(review).color,
+            reviewEdgeColor: getComputedStyle(reviewEdge).stroke,
+            waitingText: waiting?.textContent,
+            waitingColor: getComputedStyle(waiting).color,
+          };
+        })()`);
+        assert.equal(legend.reviewText, '---→ 验收关系');
+        assert.equal(legend.reviewColor, legend.reviewEdgeColor, 'review legend and review edge use the same computed business color');
+        assert.equal(legend.waitingText, '---→ 等待对象');
+        assert.notEqual(legend.waitingColor, legend.reviewColor, 'waiting remains gray rather than borrowing the review blue');
+        await evaluate(`[...document.querySelectorAll('.agy-graph-modes button')].find(button => button.textContent === '提及图').click()`);
+        await waitUntil(`[...document.querySelectorAll('.agy-graph-modes button')].at(-1).getAttribute('aria-pressed') === 'true'`);
+        const mentions = await evaluate(graphGeometrySource);
+        assert.ok(mentions.edges.some(edge => edge.from === 'ux-verifier' && edge.to === 'ui-designer'), 'mention source maps to the verifier node');
+        assert.ok(mentions.edges.some(edge => edge.from === 'coordinator' && edge.to === 'ux-verifier'), 'mention target maps to the verifier node');
+        assert.ok(mentions.edges.some(edge => edge.from === 'docs-verifier' && edge.to === 'coordinator'), 'second verifier can send mentions');
+        await evaluate(`[...document.querySelectorAll('.agy-graph-modes button')].find(button => button.textContent === '协作图').click()`);
+        await waitUntil(`[...document.querySelectorAll('.agy-graph-modes button')][0].getAttribute('aria-pressed') === 'true'`);
+        await evaluate(`document.querySelector('[aria-label="全屏"]').click()`);
+        await waitUntil(`document.querySelector('[aria-label="退出全屏"]')?.getClientRects().length > 0`);
+        await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 120))))`, true);
+        assertGeometry(await evaluate(graphGeometrySource), 'fullscreen-box');
+        await evaluate(`document.querySelector('[aria-label="退出全屏"]').click()`);
+        await waitUntil(`!document.fullscreenElement && !document.querySelector('.agy-graph-card.is-fullscreen')`);
+      },
+    });
+    assert.equal(result.metrics.previewError, '');
+    assert.equal(result.metrics.document.horizontalOverflow, false);
+  }
+});
+
 test('real Edge compact graph has finite replay time and non-overlapping nodes', {
   skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
   timeout: 30000,

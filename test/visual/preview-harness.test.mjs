@@ -648,6 +648,65 @@ test('real Edge delivery details navigate to evidence and copy matches the expor
   assert.equal(result.metrics.document.horizontalOverflow, false);
 });
 
+test('real Edge reverse mention badges never collide on a minimal board, fullscreen included', {
+  skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
+  timeout: 90000,
+}, async () => {
+  // 最小反向板：coordinator + alpha/beta，只有 #4 alpha→beta 与 #5 beta→alpha 两条消息边。
+  // reviewer-2 与 verifier 都在这个形状上测到过 34x6px 的徽标重叠。
+  const stamp = hour => `2026-12-08T00:00:${String(hour).padStart(2, '0')}Z`
+  const board = {
+    id: 'reverse-board', title: 'Reverse board', objective: 'Two workers talk both ways', phase: 'active',
+    // 必须严格是 #25 的三人群（coordinator + alpha + beta）：多加一个 verifier 节点会改变
+    // 全屏网格，未修复版本在那张板上恰好不重叠，用例就守不住缺陷（@verifier 实测确认）。
+    members: [
+      { id: 'c1', name: 'coordinator', role: 'coordinator', state: 'working', brief: 'Lead', started: true, cursor: 1, report: 0, verdict: 'pending' },
+      { id: 'a1', name: 'alpha', role: 'worker', state: 'waiting', brief: 'Alpha task', started: true, cursor: 0, report: 0, verdict: 'pending', reviewer: '' },
+      { id: 'b1', name: 'beta', role: 'worker', state: 'waiting', brief: 'Beta task', started: true, cursor: 0, report: 0, verdict: 'pending', reviewer: '' },
+    ],
+    posts: [
+      { no: 1, at: stamp(1), from: 'user', to: ['coordinator'], kind: 'goal', text: 'Goal' },
+      { no: 2, at: stamp(2), from: 'coordinator', to: ['alpha'], kind: 'brief', text: 'Alpha brief' },
+      { no: 3, at: stamp(3), from: 'coordinator', to: ['beta'], kind: 'brief', text: 'Beta brief' },
+      { no: 4, at: stamp(4), from: 'alpha', to: ['beta'], kind: 'post', text: 'Alpha to beta' },
+      { no: 5, at: stamp(5), from: 'beta', to: ['alpha'], kind: 'post', text: 'Beta to alpha' },
+    ],
+  }
+  const probe = `(() => {
+    const rect = element => { const box = element.getBoundingClientRect(); return { left: box.left, right: box.right, top: box.top, bottom: box.bottom }; };
+    const badges = [...document.querySelectorAll('.agy-graph-post-badge')].map(badge => ({ no: badge.dataset.postNo, text: badge.querySelector('.agy-graph-post-badge-number').textContent, box: rect(badge.querySelector('rect')) }));
+    const overlaps = [];
+    for (let first = 0; first < badges.length; first += 1) for (let second = first + 1; second < badges.length; second += 1) {
+      const a = badges[first].box, b = badges[second].box;
+      if (a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5) overlaps.push([badges[first].text, badges[second].text]);
+    }
+    return { nos: badges.map(badge => Number(badge.no)), texts: badges.map(badge => badge.text), overlaps,
+      horizontalOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1 };
+  })()`
+  const assertClean = (state, label) => {
+    assert.deepEqual(state.nos.slice().sort((a, b) => a - b), [2, 3, 4, 5], `${label}: every directed pair keeps its own absolute post number`);
+    assert.deepEqual(state.overlaps, [], `${label}: reverse badges overlap: ${JSON.stringify(state.overlaps)}`);
+    assert.equal(state.horizontalOverflow, false, `${label}: no document overflow`);
+  }
+  await capturePreview({
+    html: await browserHtml('normal', 15000, 'session', true, false, data => { data.board = board }),
+    viewport: { width: 1100, height: 850 }, page: 'session', tab: 'graph', edgePath: findEdge(),
+    probe: async ({ evaluate, waitUntil }) => {
+      await waitUntil(`document.querySelectorAll('.agy-graph-modes button').length === 2`);
+      await evaluate(`[...document.querySelectorAll('.agy-graph-modes button')].find(button => button.textContent === '提及图').click()`);
+      await waitUntil(`[...document.querySelectorAll('.agy-graph-modes button')].at(-1).getAttribute('aria-pressed') === 'true'`);
+      await waitUntil(`document.querySelectorAll('.agy-graph-post-badge').length === 4`);
+      assertClean(await evaluate(probe), 'mentions-1100')
+      await evaluate(`document.querySelector('[aria-label="全屏"]').click()`);
+      await waitUntil(`document.querySelector('.agy-graph-card.is-fullscreen') || document.fullscreenElement`);
+      await waitUntil(`document.querySelectorAll('.agy-graph-post-badge').length === 4`);
+      assertClean(await evaluate(probe), 'mentions-1100-fullscreen')
+      await evaluate(`document.querySelector('[aria-label="退出全屏"]').click()`);
+      await waitUntil(`!document.querySelector('.agy-graph-card.is-fullscreen') && !document.fullscreenElement`);
+    },
+  })
+})
+
 test('real Edge replay controls, live cursor, mentions, zoom and fullscreen work', {
   skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
   timeout: 35000,
@@ -688,6 +747,121 @@ test('real Edge replay controls, live cursor, mentions, zoom and fullscreen work
   assert.match(result.metrics.session.replayStatus, /^5 of 16/);
   assert.equal(result.metrics.document.horizontalOverflow, false);
 });
+test('real Edge absolute post badges follow replay, avoid nodes and open the focused source post', {
+  skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
+  timeout: 90000,
+}, async () => {
+  const geometrySource = `(() => {
+    const rect = element => { const box = element.getBoundingClientRect(); return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width, height: box.height }; };
+    const badges = [...document.querySelectorAll('.agy-graph-post-badge')].map(badge => ({ badge, box: rect(badge.querySelector('rect')), text: badge.querySelector('.agy-graph-post-badge-number').textContent }));
+    const nodes = [...document.querySelectorAll('.agy-graph-node')].flatMap(node => {
+      const circle = node.querySelector('.agy-hex-shape');
+      const label = node.querySelector('.agy-hex-label');
+      return [{ id: node.dataset.nodeId + ':circle', box: rect(circle) }, ...(label ? [{ id: node.dataset.nodeId + ':label', box: rect(label) }] : [])];
+    });
+    const collisions = [];
+    for (const item of badges) for (const node of nodes) {
+      if (item.box.left < node.box.right - 0.5 && item.box.right > node.box.left + 0.5
+        && item.box.top < node.box.bottom - 0.5 && item.box.bottom > node.box.top + 0.5) collisions.push([item.text, node.id]);
+    }
+    // 徽标彼此也不能重叠：旧套件只查「徽标 vs 节点」，反向边在全屏下会叠成 34x6px。
+    const badgeCollisions = [];
+    for (let first = 0; first < badges.length; first += 1) for (let second = first + 1; second < badges.length; second += 1) {
+      const a = badges[first].box, b = badges[second].box;
+      if (a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5) badgeCollisions.push([badges[first].text, badges[second].text]);
+    }
+    // 徽标被隐藏时，连线本身仍必须带着帖序信息（title 里出现 #N）。
+    const hiddenWithoutPostInfo = [...document.querySelectorAll('.agy-graph-edge')]
+      .filter(path => path.dataset.postNos && !(path.querySelector('title')?.textContent || '').includes('#'))
+      .map(path => path.dataset.edgeFrom + '->' + path.dataset.edgeTo);
+    const svgBox = rect(document.querySelector('.agy-honeycomb'));
+    const clippedItems = badges.filter(item => item.box.left < svgBox.left - 1 || item.box.right > svgBox.right + 1
+      || item.box.top < svgBox.top - 1 || item.box.bottom > svgBox.bottom + 1);
+    const clipped = clippedItems.map(item => item.text);
+    const clippedDetails = clippedItems.map(item => ({ text: item.text, box: item.box, svgBox }));
+    return {
+      nos: badges.map(item => Number(item.badge.dataset.postNo)),
+      texts: badges.map(item => item.text),
+      keyboard: badges.every(item => item.badge.getAttribute('role') === 'button' && item.badge.tabIndex === 0),
+      graphRole: document.querySelector('.agy-honeycomb')?.getAttribute('role'),
+      collisions, badgeCollisions, hiddenWithoutPostInfo, clipped, clippedDetails,
+      horizontalOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+    };
+  })()`;
+  const assertGeometry = (geometry, label) => {
+    assert.equal(geometry.texts.every(text => /^#\d+$/.test(text)), true, `${label}: every badge is an absolute #post`);
+    assert.equal(geometry.keyboard, true, `${label}: every badge is an independent keyboard button`);
+    assert.equal(geometry.graphRole, 'group', `${label}: interactive SVG children stay exposed to assistive technology`);
+    assert.deepEqual(geometry.collisions, [], `${label}: badges avoid every node circle and label box`);
+    assert.deepEqual(geometry.badgeCollisions, [], `${label}: badges avoid each other`);
+    assert.deepEqual(geometry.hiddenWithoutPostInfo, [], `${label}: hidden badges keep their post order in the edge tooltip`);
+    assert.deepEqual(geometry.clipped, [], `${label}: badges stay inside the SVG: ${JSON.stringify(geometry.clippedDetails)}`);
+    assert.equal(geometry.horizontalOverflow, false, `${label}: no document overflow`);
+  };
+  for (const item of [{ width: 380, sidePanel: true }, { width: 1100, sidePanel: false }]) {
+    const result = await capturePreview({
+      html: await browserHtml('normal', 15000, 'session', true, item.sidePanel), viewport: { width: item.width, height: 850 },
+      page: 'session', tab: 'graph', edgePath: findEdge(),
+      probe: async ({ evaluate, waitUntil }) => {
+        const label = `${item.width}${item.sidePanel ? '-sidebar' : '-main'}`;
+        await waitUntil(`document.querySelectorAll('.agy-graph-post-badge').length === 5`);
+        const initial = await evaluate(geometrySource);
+        assert.deepEqual(initial.nos.slice().sort((a, b) => a - b), [2, 3, 4, 5, 15], `${label}: collaboration facts are brief and monitor posts`);
+        assertGeometry(initial, `${label}-collaboration`);
+        const zoomTo = async target => {
+          for (let guard = 0; guard < 20; guard += 1) {
+            const current = await evaluate(`Number(document.querySelector('.agy-honeycomb').style.width.replace('%', '')) / 100`);
+            if (Math.abs(current - target) < 0.01) return;
+            const next = Math.round((current + (current > target ? -0.1 : 0.1)) * 10) / 10;
+            const action = current > target ? '缩小' : '放大';
+            await evaluate(`document.querySelector('[aria-label="${action}"]').click()`);
+            await waitUntil(`document.querySelector('.agy-honeycomb').style.width === '${Math.round(next * 100)}%'`);
+          }
+          throw new Error(`${label}: zoom did not reach ${target}`);
+        };
+        await zoomTo(0.7); assertGeometry(await evaluate(geometrySource), `${label}-zoom-0.7`);
+        await zoomTo(1.8); assertGeometry(await evaluate(geometrySource), `${label}-zoom-1.8`);
+        await zoomTo(1);
+        if (!item.sidePanel) {
+          await evaluate(`document.querySelector('[aria-label="全屏"]').click()`);
+          await waitUntil(`document.querySelector('[aria-label="退出全屏"]')?.getClientRects().length > 0`);
+          await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 120))))`, true);
+          assertGeometry(await evaluate(geometrySource), `${label}-fullscreen`);
+          await evaluate(`document.querySelector('[aria-label="退出全屏"]').click()`);
+          await waitUntil(`!document.fullscreenElement && !document.querySelector('.agy-graph-card.is-fullscreen')`);
+        }
+        await evaluate(`window.__badgeNodeClicks = 0; document.querySelectorAll('.agy-graph-node').forEach(node => node.addEventListener('click', () => { window.__badgeNodeClicks += 1; }));`);
+        if (item.sidePanel) await evaluate(`(() => { const badge = document.querySelector('.agy-graph-post-badge[data-post-no="2"]'); badge.focus(); badge.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })); })()`);
+        else await evaluate(`document.querySelector('.agy-graph-post-badge[data-post-no="2"]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))`);
+        await waitUntil(`document.querySelector('.agy-post[data-post-no="2"]')?.dataset.highlight === 'true'`);
+        assert.equal(await evaluate(`document.querySelector('.agy-post[data-post-no="2"]') === document.activeElement`), true, `${label}: click/Space focuses the original post`);
+        assert.equal(await evaluate(`window.__badgeNodeClicks`), 0, `${label}: badge activation never selects a member node`);
+        assert.equal(await evaluate(`document.querySelector('.agy-member-filter select').value`), '', `${label}: opening a post does not add a member filter`);
+        await evaluate(`[...document.querySelectorAll('.agy-session-toolbar .agy-tab')].find(button => button.textContent.includes('关系图')).click()`);
+        await waitUntil(`document.querySelectorAll('.agy-graph-modes button').length === 2`);
+        await evaluate(`[...document.querySelectorAll('.agy-graph-modes button')].find(button => button.textContent === '提及图').click()`);
+        await waitUntil(`document.querySelectorAll('.agy-graph-post-badge').length === 9`);
+        const mentions = await evaluate(geometrySource);
+        assert.deepEqual(mentions.nos.slice().sort((a, b) => a - b), [2, 3, 4, 5, 7, 8, 9, 13, 15], `${label}: one first-post badge per directed member pair`);
+        assertGeometry(mentions, `${label}-mentions`);
+        const fullTitle = await evaluate(`document.querySelector('.agy-graph-post-badge[data-post-no="2"][data-edge-to="ui-designer"] title').textContent`);
+        assert.match(fullTitle, /#2 → #10/); assert.match(fullTitle, /2 次/);
+        await evaluate(`(() => { const input = document.querySelector('.agy-replay-range'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(input, '5'); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+        await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('5 of 15')`);
+        const replay = await evaluate(geometrySource);
+        assert.deepEqual(replay.nos.slice().sort((a, b) => a - b), [2, 3, 4, 5], `${label}: replay retains absolute post numbers and drops future edges`);
+        await evaluate(`window.__badgeNodeClicks = 0; document.querySelectorAll('.agy-graph-node').forEach(node => node.addEventListener('click', () => { window.__badgeNodeClicks += 1; }));`);
+        await evaluate(`(() => { const badge = document.querySelector('.agy-graph-post-badge[data-post-no="2"]'); badge.focus(); badge.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })()`);
+        await waitUntil(`document.querySelector('.agy-post[data-post-no="2"]')?.dataset.highlight === 'true'`);
+        assert.equal(await evaluate(`document.querySelector('.agy-post[data-post-no="2"]') === document.activeElement`), true, `${label}: Enter focuses the original post`);
+        assert.equal(await evaluate(`window.__badgeNodeClicks`), 0, `${label}: Enter does not bubble into node selection`);
+      },
+    });
+    assert.equal(result.metrics.previewError, '');
+    assert.equal(result.metrics.document.horizontalOverflow, false);
+  }
+});
+
 test('real Edge verifier nodes fit four viewports, mention routes, review edges and fullscreen geometry', {
   skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
   timeout: 120000,

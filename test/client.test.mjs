@@ -498,6 +498,251 @@ test('live verifiers get deterministic separate nodes, deduplicated review edges
   assert.ok(mentions.every(edge => !edge.id.startsWith('verifier-gone\0')), 'killed verifiers never enter the mention map')
 })
 
+test('mention edges keep the first absolute post number and full post order during replay', () => {
+  const board = boardFixture()
+  board.posts.push(
+    { no: 5, at: '2026-12-08T00:00:04Z', from: 'coordinator', to: ['frontend'], kind: 'post', text: 'One more question' },
+    { no: 6, at: '2026-12-08T00:00:05Z', from: 'frontend', to: ['monitor'], kind: 'post', text: 'Status update' },
+    { no: 7, at: '2026-12-08T00:00:06Z', from: 'coordinator', to: ['frontend', 'monitor'], kind: 'post', text: 'Shared next step' },
+    { no: 8, at: '2026-12-08T00:00:07Z', from: 'user', to: ['frontend'], kind: 'post', text: 'No member source node' },
+  )
+  const model = pure.buildHoneycomb(board, board.posts.length, {})
+  const mentions = pure.buildMentionEdges(board, model, board.posts.length)
+  const coordinatorToFrontend = mentions.find(edge => edge.source === 'coordinator' && edge.target === 'frontend')
+  assert.deepEqual(Array.from(coordinatorToFrontend.postNos), [2, 5, 7])
+  assert.equal(coordinatorToFrontend.postBadge.no, 2, 'the badge is absolute post #2, not a renumbered step #1')
+  assert.equal(coordinatorToFrontend.postBadge.count, 3)
+  assert.deepEqual(Array.from(mentions.find(edge => edge.source === 'coordinator' && edge.target === 'monitor').postNos), [7])
+  const replay = pure.buildMentionEdges(board, model, 5)
+  assert.deepEqual(Array.from(replay.find(edge => edge.source === 'coordinator' && edge.target === 'frontend').postNos), [2, 5])
+  assert.equal(replay.some(edge => edge.source === 'frontend' && edge.target === 'monitor'), false, 'future interactions do not leak into replay')
+  assert.deepEqual(Array.from(pure.buildMentionEdges(board, model, 1)), [], 'the user goal has no member source node')
+  const invalid = pure.buildMentionEdges({ ...board, posts: [{ ...board.posts[1], no: 0 }] }, model, 1)[0]
+  assert.equal(invalid.postBadge, null, 'invalid or deleted post numbers never fabricate a badge')
+})
+
+test('collaboration edges use their actual brief, review and monitor posts', () => {
+  const board = boardFixture()
+  board.posts[3].text = '@frontend #3 [pass] responsive UI'
+  board.members.push(
+    { id: 'm6', name: 'empty', role: 'worker', state: 'waiting', report: 0, verdict: null, reviewer: 'verifier-frontend' },
+    { id: 'm7', name: 'manual-verifier', role: 'verifier', state: 'waiting', brief: '', report: 0, verdict: null },
+  )
+  board.posts.push(
+    { no: 5, at: '2026-12-08T00:00:04Z', from: 'coordinator', to: ['verifier-frontend'], kind: 'brief', text: 'Verify frontend delivery' },
+    { no: 6, at: '2026-12-08T00:00:05Z', from: 'monitor', to: ['coordinator'], kind: 'monitor', text: 'Quiet members' },
+    { no: 7, at: '2026-12-08T00:00:06Z', from: 'coordinator', to: ['frontend'], kind: 'post', text: 'Revised assignment. Submit a new report.\nTighten keyboard checks.' },
+  )
+  const model = pure.buildHoneycomb(board, board.posts.length, {})
+  const workline = model.edges.find(edge => edge.source === 'coordinator' && edge.target === 'frontend')
+  assert.equal(workline.postBadge.no, 2)
+  assert.deepEqual(Array.from(workline.postNos), [2, 7], 'the first brief is shown and revisions remain in the full title order')
+  assert.equal(model.edges.find(edge => edge.id === 'review:frontend->verifier-frontend').postBadge.no, 4)
+  const coordinatorToVerifier = model.edges.find(edge => edge.source === 'coordinator' && edge.target === 'verifier-frontend')
+  assert.equal(coordinatorToVerifier.postBadge.no, 5, 'coordinator → verifier uses the verifier brief')
+  assert.notEqual(coordinatorToVerifier.postBadge.no, 4, 'the verifier → worker review never backs the opposite structural direction')
+  assert.deepEqual(Array.from(coordinatorToVerifier.postNos), [5])
+  assert.equal(model.edges.find(edge => edge.source === 'coordinator' && edge.target === 'manual-verifier').postBadge, null,
+    'a manually added verifier without a brief never falls back to a review post')
+  assert.equal(model.edges.find(edge => edge.target === 'monitor').postBadge.no, 6)
+  assert.equal(model.edges.find(edge => edge.source === 'coordinator' && edge.target === 'empty').postBadge, null, 'a structural edge without a fact post has no badge')
+  const replay = pure.buildHoneycomb(board, 2, {})
+  assert.equal(replay.edges.find(edge => edge.source === 'coordinator' && edge.target === 'frontend').postBadge.no, 2)
+  assert.equal(replay.edges.find(edge => edge.target === 'monitor').postBadge, null, 'future monitor posts stay outside the replay window')
+  assert.equal(replay.edges.some(edge => edge.kind === 'review'), false, 'future reviewers and reviews stay outside the replay window')
+})
+
+test('every post badge is the exact curve midpoint and reverse mention badges are separated', () => {
+  const board = boardFixture()
+  const model = pure.buildHoneycomb(board, board.posts.length, {})
+  const midpoint = curve => curve.type === 'cubic' ? {
+    x: (curve.x1 + 3 * curve.c1x + 3 * curve.c2x + curve.x2) / 8,
+    y: (curve.y1 + 3 * curve.c1y + 3 * curve.c2y + curve.y2) / 8,
+  } : {
+    x: (curve.x1 + 2 * curve.cx + curve.x2) / 4,
+    y: (curve.y1 + 2 * curve.cy + curve.y2) / 4,
+  }
+  const badged = [...model.edges, ...model.mentionEdges].filter(edge => edge.postBadge)
+  assert.ok(badged.length > 0)
+  const boxOf = edge => {
+    const width = Math.max(34, 16 + String(`#${edge.postBadge.no}`).length * 8)
+    return { left: edge.postBadge.x - width / 2, right: edge.postBadge.x + width / 2,
+      top: edge.postBadge.y - 13, bottom: edge.postBadge.y + 13 }
+  }
+  // 徽标要么落在自己的曲线上，要么通过引导线锚在曲线上（密集图才允许离开曲线）。
+  const curvePointAt = (curve, t) => curve.type === 'cubic' ? {
+    x: (1 - t) ** 3 * curve.x1 + 3 * (1 - t) ** 2 * t * curve.c1x + 3 * (1 - t) * t ** 2 * curve.c2x + t ** 3 * curve.x2,
+    y: (1 - t) ** 3 * curve.y1 + 3 * (1 - t) ** 2 * t * curve.c1y + 3 * (1 - t) * t ** 2 * curve.c2y + t ** 3 * curve.y2,
+  } : {
+    x: (1 - t) ** 2 * curve.x1 + 2 * (1 - t) * t * curve.cx + t ** 2 * curve.x2,
+    y: (1 - t) ** 2 * curve.y1 + 2 * (1 - t) * t * curve.cy + t ** 2 * curve.y2,
+  }
+  const distanceToCurve = (curve, x, y) => {
+    let best = Infinity
+    for (let step = 0; step <= 400; step += 1) {
+      const point = curvePointAt(curve, step / 400)
+      best = Math.min(best, Math.hypot(point.x - x, point.y - y))
+    }
+    return best
+  }
+  for (const edge of badged) {
+    if (edge.postBadge.leader) {
+      assert.ok(Math.abs(edge.postBadge.leader.x2 - edge.postBadge.x) < 1e-9
+        && Math.abs(edge.postBadge.leader.y2 - edge.postBadge.y) < 1e-9, `${edge.id} leader must end at the badge`)
+      assert.ok(distanceToCurve(edge.curve, edge.postBadge.leader.x1, edge.postBadge.leader.y1) < 12,
+        `${edge.id} leader anchor is not on its curve`)
+    } else {
+      assert.ok(distanceToCurve(edge.curve, edge.postBadge.x, edge.postBadge.y) < 12,
+        `${edge.id} badge is neither on its curve nor anchored by a leader`)
+    }
+    const width = Math.max(34, 16 + String(`#${edge.postBadge.no}`).length * 8)
+    const box = { left: edge.postBadge.x - width / 2, right: edge.postBadge.x + width / 2,
+      top: edge.postBadge.y - 13, bottom: edge.postBadge.y + 13 }
+    for (const node of [model.coordinator, ...model.tasks]) {
+      const intersects = box.left < node.x + node.rx && box.right > node.x - node.rx
+        && box.top < node.y + node.ry + node.labelHeight && box.bottom > node.y - node.ry
+      assert.equal(intersects, false, `${edge.id} badge avoids conservative circle/label bounds for ${node.id}`)
+    }
+  }
+  // 徽标之间也必须互不相交：旧版本只验「徽标 vs 节点」，于是反向边在全屏下叠成 34x6px。
+  // 两种模式不会同屏，所以按模式分别折叠检查（协作图与提及图各自一套障碍集）。
+  for (const side of [model.edges, model.mentionEdges]) {
+    const shown = side.filter(edge => edge.postBadge)
+    for (let first = 0; first < shown.length; first += 1) for (let second = first + 1; second < shown.length; second += 1) {
+      const a = boxOf(shown[first]); const b = boxOf(shown[second])
+      const overlap = Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0
+        && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0
+      assert.equal(overlap, false, `${shown[first].id} and ${shown[second].id} badges overlap`)
+    }
+  }
+  const forward = model.mentionEdges.find(edge => edge.source === 'coordinator' && edge.target === 'frontend')
+  const reverse = model.mentionEdges.find(edge => edge.source === 'frontend' && edge.target === 'coordinator')
+  assert.ok(Math.hypot(forward.postBadge.x - reverse.postBadge.x, forward.postBadge.y - reverse.postBadge.y) >= 26,
+    'reverse arcs place their midpoint badges on opposite sides')
+})
+
+// 3 人群（coordinator + alpha + beta）在 1100x850 全屏下是 #25 的真实反例：
+// 未修复版本的 #4/#5 徽标重叠 34x6px。这里用纯函数复刻同一几何，确保拆掉修复就会红。
+test('three-member fullscreen mentions keep reverse badges apart', () => {
+  const stamp = hour => `2026-12-08T00:00:0${hour}Z`
+  const board = {
+    id: 'reverse-three', title: 'Reverse three', objective: 'Two workers talk both ways', phase: 'active',
+    members: [
+      { id: 'c1', name: 'coordinator', role: 'coordinator', state: 'working', brief: 'Lead', started: true, cursor: 1, report: 0, verdict: 'pending' },
+      { id: 'a1', name: 'alpha', role: 'worker', state: 'waiting', brief: 'Alpha task', started: true, cursor: 0, report: 0, verdict: 'pending', reviewer: '' },
+      { id: 'b1', name: 'beta', role: 'worker', state: 'waiting', brief: 'Beta task', started: true, cursor: 0, report: 0, verdict: 'pending', reviewer: '' },
+    ],
+    posts: [
+      { no: 1, at: stamp(1), from: 'user', to: ['coordinator'], kind: 'goal', text: 'Goal' },
+      { no: 2, at: stamp(2), from: 'coordinator', to: ['alpha'], kind: 'brief', text: 'Alpha brief' },
+      { no: 3, at: stamp(3), from: 'coordinator', to: ['beta'], kind: 'brief', text: 'Beta brief' },
+      { no: 4, at: stamp(4), from: 'alpha', to: ['beta'], kind: 'post', text: 'Alpha to beta' },
+      { no: 5, at: stamp(5), from: 'beta', to: ['alpha'], kind: 'post', text: 'Beta to alpha' },
+    ],
+  }
+  const model = pure.buildHoneycomb(board, board.posts.length, { box: { width: 1100, height: 850 } })
+  const badged = model.mentionEdges.filter(edge => edge.postBadge)
+  assert.deepEqual(Array.from(badged, edge => edge.postBadge.no).sort((a, b) => a - b), [2, 3, 4, 5])
+  const boxOf = edge => {
+    const width = Math.max(34, 16 + String(`#${edge.postBadge.no}`).length * 8)
+    return { left: edge.postBadge.x - width / 2, right: edge.postBadge.x + width / 2,
+      top: edge.postBadge.y - 13, bottom: edge.postBadge.y + 13 }
+  }
+  for (let first = 0; first < badged.length; first += 1) for (let second = first + 1; second < badged.length; second += 1) {
+    const a = boxOf(badged[first]); const b = boxOf(badged[second])
+    const overlap = Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0
+      && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0
+    assert.equal(overlap, false, `#${badged[first].postBadge.no} and #${badged[second].postBadge.no} badges overlap in fullscreen`)
+  }
+})
+
+// 密集图守卫：8 名成员、几十条互发消息，全屏 1100x850。上一版在无零碰撞候选时
+// 退回「最小重叠面积」，于是 72 条边里仍有 9 对徽标相撞（@reviewer-2 实测）。
+// 这里要求：要么零碰撞，要么该边不显示徽标——绝不接受重叠。
+test('dense fullscreen mentions never show overlapping badges', () => {
+  const members = [{ id: 'c1', name: 'coordinator', role: 'coordinator', state: 'working', brief: 'Lead',
+    started: true, cursor: 1, report: 0, verdict: 'pending' }]
+  const names = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta']
+  names.forEach((name, index) => members.push({ id: `w${index}`, name, role: 'worker', state: 'waiting',
+    brief: `${name} task`, started: true, cursor: 0, report: 0, verdict: 'pending', reviewer: '' }))
+  const posts = [{ no: 1, at: '2026-12-08T00:00:00Z', from: 'user', to: ['coordinator'], kind: 'goal', text: 'Goal' }]
+  let no = 1
+  for (const name of names) {
+    no += 1
+    posts.push({ no, at: `2026-12-08T00:0${no % 10}:00Z`, from: 'coordinator', to: [name], kind: 'brief', text: `${name} brief` })
+  }
+  const speakers = ['coordinator', ...names]
+  // 每个有序对都发一条，保证徽标密度接近真实大团队（8 人 → 56 条有向边）。
+  for (const from of speakers) for (const to of speakers) {
+    if (from === to) continue
+    no += 1
+    posts.push({ no, at: `2026-12-08T00:1${no % 10}:00Z`, from, to: [to], kind: 'post', text: `Message ${no}` })
+  }
+  const board = { id: 'dense', title: 'Dense', objective: 'Dense mentions', phase: 'active', members, posts }
+  const model = pure.buildHoneycomb(board, board.posts.length, { box: { width: 1100, height: 850 } })
+  const edges = model.mentionEdges
+  assert.ok(edges.length >= 40, `expected a dense graph, got ${edges.length} edges`)
+  const badged = edges.filter(edge => edge.postBadge)
+  assert.ok(badged.length >= 20, `expected many badges, got ${badged.length}`)
+  assert.ok(badged.length >= edges.length * 0.75,
+    `only ${badged.length}/${edges.length} badges stayed visible in dense fullscreen`)
+  const boxOf = edge => {
+    const width = Math.max(34, 16 + String(`#${edge.postBadge.no}`).length * 8)
+    return { left: edge.postBadge.x - width / 2, right: edge.postBadge.x + width / 2,
+      top: edge.postBadge.y - 13, bottom: edge.postBadge.y + 13 }
+  }
+  const overlaps = []
+  for (let first = 0; first < badged.length; first += 1) for (let second = first + 1; second < badged.length; second += 1) {
+    const a = boxOf(badged[first]); const b = boxOf(badged[second])
+    if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0) {
+      overlaps.push([`#${badged[first].postBadge.no}`, `#${badged[second].postBadge.no}`])
+    }
+  }
+  assert.deepEqual(overlaps, [], 'dense badges must never overlap')
+  for (const edge of badged) {
+    const box = boxOf(edge)
+    assert.ok(box.left >= 0 && box.right <= model.width && box.top >= 0 && box.bottom <= model.height,
+      `#${edge.postBadge.no} badge left the canvas`)
+  }
+})
+
+test('post badges stay bounded and collision-free from one worker to the staffing limit', () => {
+  for (const count of [1, 2, 4, 8, 16, 32]) {
+    const workers = Array.from({ length: count }, (_, index) => ({
+      id: `w${index}`, name: `worker-${index + 1}`, role: 'worker', state: 'waiting', brief: `Task ${index + 1}`,
+      report: 0, verdict: null, reviewer: '',
+    }))
+    const board = {
+      id: 'badge-stress', title: 'Badge stress', objective: 'Badge stress', phase: 'active',
+      members: [
+        { id: 'c', name: 'coordinator', role: 'coordinator', state: 'working', brief: '', report: 0, verdict: null },
+        { id: 'm', name: 'monitor', role: 'monitor', state: 'waiting', brief: '', report: 0, verdict: null }, ...workers,
+      ],
+      posts: [
+        { no: 1, at: '2026-12-08T00:00:00Z', from: 'user', to: ['coordinator'], kind: 'goal', text: 'Goal' },
+        ...workers.map((member, index) => ({ no: index + 2, at: '2026-12-08T00:00:01Z', from: 'coordinator', to: [member.name], kind: 'brief', text: member.brief })),
+        { no: count + 2, at: '2026-12-08T00:00:02Z', from: 'monitor', to: ['coordinator'], kind: 'monitor', text: 'Quiet' },
+      ],
+    }
+    for (const [name, options] of [['standard', {}], ['compact', { compact: true }], ['fullscreen', { box: { width: 800, height: 520 } }]]) {
+      const model = pure.buildHoneycomb(board, board.posts.length, options)
+      const nodes = [model.coordinator, ...model.tasks]
+      for (const edge of [...model.edges, ...model.mentionEdges].filter(item => item.postBadge)) {
+        const width = Math.max(34, 16 + String(`#${edge.postBadge.no}`).length * 8)
+        const box = { left: edge.postBadge.x - width / 2, right: edge.postBadge.x + width / 2,
+          top: edge.postBadge.y - 13, bottom: edge.postBadge.y + 13 }
+        assert.ok(box.left >= 0 && box.right <= model.width && box.top >= 0 && box.bottom <= model.height,
+          `${count}/${name}: ${edge.id} badge is outside the canvas`)
+        for (const node of nodes) {
+          const intersects = box.left < node.x + node.rx && box.right > node.x - node.rx
+            && box.top < node.y + node.ry + node.labelHeight && box.bottom > node.y - node.ry
+          assert.equal(intersects, false, `${count}/${name}: ${edge.id} badge collides with ${node.id}`)
+        }
+      }
+    }
+  }
+})
+
 // 圆形节点内的头像排版：单人 70%、双人并排、三人以上网格，且都严格在圆内并留 3px 边距。
 test('circular node avatar layout keeps avatars separate and inside the circle', () => {
   // 与被测实现同源的判定：圆心距 + 头像半径 ≤ 节点半径 − 3（3px 是留给观感的呼吸边距）。

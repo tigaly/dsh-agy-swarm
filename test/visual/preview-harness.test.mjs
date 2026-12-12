@@ -582,7 +582,9 @@ test('real Edge restores an old evidence post outside the latest page after filt
   })
 })
 
-test('real Edge recovery exposes in-flight and accepted states and submits only once', {
+// 客户端证据，不是 Host 语义证据：这里的假 Remote 自己写 cursor/status，所以即使回退
+// src/runtime.js 的恢复实现，本用例仍会绿。Host 侧由 test/remote.test.js 的收件游标断言覆盖。
+test('real Edge client shows in-flight and accepted recovery states and submits only once', {
   skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
   timeout: 40000,
 }, async () => {
@@ -1093,7 +1095,7 @@ test('real Edge large fullscreen board has a scrollable last row and no overlapp
   })
 })
 
-test('real Edge replaces a queued recovery receipt when the Host advances its cursor', {
+test('real Edge client replaces a queued recovery receipt when the projection cursor advances', {
   skip: process.env.SWARM_PREVIEW_BROWSER_TEST === '1' ? false : 'Set SWARM_PREVIEW_BROWSER_TEST=1 to run real Edge checks.',
   timeout: 40000,
 }, async () => {

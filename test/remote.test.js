@@ -5,6 +5,7 @@ import { normalizeConfig } from '../src/config.js'
 import { SwarmRemote } from '../src/remote.js'
 import { SwarmRuntime } from '../src/runtime.js'
 import { pendingForMember, recoveryTicket } from '../src/delivery.js'
+import { ENDPOINTS } from '../src/rpc-contract.js'
 import { plan } from '../src/board.js'
 import { createSwarmService } from '../src/service.js'
 
@@ -98,7 +99,7 @@ test('recovery retries only the original target and reports a queued receipt unt
   assert.equal(targets.length, 2)
 })
 
-test('paused recovery without an outbox adds only one directed wake and never changes a different round', async t => {
+test('paused recovery without an outbox adds only one directed wake and rejects a wrong board or member id', async t => {
   const f = fixture(t, { config: autoConfig() })
   await f.remote.start({ sessionId: 'root', objective: 'Fix API' })
   const board = f.rt.board(f.root)
@@ -113,6 +114,28 @@ test('paused recovery without an outbox adds only one directed wake and never ch
   const current = f.rt.board(f.root)
   assert.equal(current.posts.length, board.posts.length + 1)
   assert.deepEqual(current.posts.at(-1).to, ['alpha'])
+})
+
+test('a recovery that loses its member mid-delivery rejects instead of writing the retired member', async t => {
+  const f = fixture(t, { config: autoConfig() })
+  await f.remote.start({ sessionId: 'root', objective: 'Fix API' })
+  const board = f.rt.board(f.root)
+  const args = recoveryArgs(f)
+  f.rt.change(f.root, board.id, { update: [{ id: args.memberId, state: 'paused', fault: 'model paused' }] })
+  const send = f.rt.ctx.subagents.sendMessage
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  f.rt.ctx.subagents.sendMessage = async (...rest) => { entered.resolve(); await release.promise; return send(...rest) }
+  const pending = f.remote.recoverMember(args)
+  await entered.promise
+  // Retire the member while the recovery is still awaiting its delivery. The post-delivery
+  // re-check must reject; dropping it would report a status for a member that no longer exists.
+  const removing = f.rt.remove(f.root, board, 'alpha')
+  release.resolve()
+  await removing
+  await assert.rejects(pending, /changed/)
+  const current = f.rt.board(f.root)
+  assert.equal(current.members.find(item => item.name === 'alpha').state, 'killed')
+  assert.equal(current.posts.some(post => post.text.includes('Resume your existing assignment')), true, 'the retried wake stays on the durable board')
 })
 
 test('a stale recovery cannot wake a newly revised task, and policy refusal preserves a paused outbox', async t => {
@@ -135,7 +158,8 @@ test('a stale recovery cannot wake a newly revised task, and policy refusal pres
 test('Service wrapper binds the frozen typertRemote in its constructor and delegates every endpoint', async () => {
   const calls = []
   class BaseService { constructor(ctx, key) { this.ctx = ctx; this.key = key } }
-  const remote = Object.fromEntries(['config', 'saveConfig', 'options', 'models', 'modelInfo', 'start', 'post', 'tell', 'revise', 'removeMember', 'stop'].map(method =>
+  // Drive the mock from the real endpoint table: adding a Remote without delegating it fails here.
+  const remote = Object.fromEntries(ENDPOINTS.map(method =>
     [method, async args => { calls.push([method, args]); return { method } }]))
   const ServiceClass = createSwarmService(BaseService, remote)
   const service = new ServiceClass({ plugin: true })

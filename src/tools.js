@@ -169,13 +169,24 @@ export async function switchModel(rt, root, board, name, route, signal, human) {
   if (!route?.provider || !route.model) throw new Error('Supply the DSH provider and model ids.')
   const target = byName(board, name)
   const lifetime = AbortSignal.any([signal, rt.lifetime.signal])
-  await rt.scheduler.select(root, board.id, target.id, async cancelled => {
-    const selection = AbortSignal.any([lifetime, cancelled])
-    await rt.validateRoute(root, route, selection, human)
-    selection.throwIfAborted()
-    await selectMemberRoute(rt, root, board, target, route, selection, human)
-  })
-  await rt.deliver(root, board.id)
+  let failure = null
+  try {
+    await rt.scheduler.select(root, board.id, target.id, async cancelled => {
+      const selection = AbortSignal.any([lifetime, cancelled])
+      await rt.validateRoute(root, route, selection, human)
+      selection.throwIfAborted()
+      await selectMemberRoute(rt, root, board, target, route, selection, human)
+    })
+  } catch (error) {
+    failure = error
+  }
+  // A rejected or cancelled model change must still release the durable outbox. A capacity or
+  // closing hold leaves those posts pending with no active job, so without this pass they wait
+  // for an unrelated end edge or a manual recovery. Releasing is safe when nothing is pending.
+  if (!rt.closed) {
+    try { await rt.deliver(root, board.id) } catch (error) { rt.ctx.logger.warn('Swarm: ' + (error?.message ?? error)) }
+  }
+  if (failure) throw failure
 }
 
 async function selectMemberRoute(rt, root, board, target, route, signal, human) {

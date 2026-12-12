@@ -809,6 +809,33 @@ test('a rejected native model change releases public posts queued during the att
   assert.equal(f.rt.busy(f.root), false)
 })
 
+test('a failed model change still releases an outbox already held by capacity', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two))
+  const left = byName(f.read(), 'left')
+  let full = true
+  const send = f.ctx.subagents.sendMessage
+  f.ctx.subagents.sendMessage = async (...args) => {
+    if (full) throw Object.assign(new Error('full'), { code: 'ACTIVATION_LIMIT_REACHED' })
+    return send(...args)
+  }
+  await f.publish(message(f.read(), 'user', '@left queued while capacity is full'))
+  assert.equal(f.sent.length, 0, 'the held post stays in the durable outbox')
+  assert.equal(byName(f.read(), 'left').deliveryHold, 'capacity')
+
+  // Capacity recovers, but nothing else will trigger a delivery: the change must release it.
+  full = false
+  f.ctx.subagents.selectModel = async () => { throw new Error('native refusal') }
+  await assert.rejects(switchModel(f.rt, f.root, f.read(), 'left', { provider: 'test', model: 'fast' },
+    new AbortController().signal, false), /native refusal/)
+  assert.equal(f.sent.length, 1, 'a failed selection still releases the queued post')
+  assert.match(f.sent[0].text, /queued while capacity is full/)
+  const current = byName(f.read(), 'left')
+  assert.equal(current.deliveryHold ?? null, null)
+  assert.ok(current.cursor > 0)
+  assert.equal(f.rt.busy(f.root), false)
+})
+
 test('retirement aborts native selection and its late result cannot revive the member', async t => {
   const f = fixture(t)
   await f.publish(plan(f.read(), two))

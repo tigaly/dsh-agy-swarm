@@ -405,6 +405,7 @@ export const metricsExpression = String.raw`(() => {
       posts: document.querySelectorAll('.agy-post').length,
       graphNodes: document.querySelectorAll('.agy-graph-node').length,
       avatars: document.querySelectorAll('.agy-avatar-svg').length,
+      userAvatars: document.querySelectorAll('.agy-avatar-user').length,
       latestButton: Boolean(latestButton),
       latestSeen: Boolean(window.__previewLatestSeen),
       unread: latestButton?.querySelector('.agy-unread-badge')?.textContent || '0',

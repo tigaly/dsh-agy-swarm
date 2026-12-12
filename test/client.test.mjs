@@ -1587,6 +1587,17 @@ test('a verifier node without a display name falls back to the role label, never
 })
 
 
+// 人类用户不是模型角色：宿主没有暴露登录用户头像，插件也不该借用某个模型立绘。
+// 这里用源码契约锁定分支（Avatar 依赖嵌入的头像区块，测试 VM 不加载它，故不做直接渲染）。
+test('the human user renders a neutral avatar and settings previews follow the chosen model', () => {
+  assert.ok(source.includes("if (name === \`user\`)"), 'the user avatar branch must exist')
+  assert.ok(source.includes("'avatar.user': \`我（当前用户）\`") && source.includes("'avatar.user': \`You (current user)\`"),
+    'both dictionaries must describe the neutral user avatar')
+  assert.ok(source.includes('agy-avatar-user'), 'the neutral avatar has its own class')
+  assert.ok(source.includes('h(Avatar, { name: role?.label || worker.name, role: \`worker\`, small: true, model: worker.model })'),
+    'settings worker rows preview the avatar of the selected model')
+})
+
 test('an open confirmation belongs to its round, and the first round after an empty projection sends its ID', async () => {
   const calls = []
   const { render, components, findAll } = createSessionHarness(async (method, args) => {

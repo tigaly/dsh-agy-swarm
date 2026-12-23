@@ -117,7 +117,7 @@ dsh --profile <profile> --dump-config   # 应只有一条：id: agy-swarm / name
 - **装本地 tgz**：在源码检出里 `npm pack --ignore-scripts`，再 `dsh plugin --profile <profile> add ./tigaly-dsh-whale-pod-<版本>.tgz`。
 - **卸载**：`dsh plugin --profile <profile> remove @tigaly/dsh-whale-pod`。
 - **别装错**：npm 上的 `dsh-agy-swarm`（0.4.0）和 `dsh-whalepod`（0.6.1）都是无关项目。本插件唯一正确的包名是 `@tigaly/dsh-whale-pod`。
-- **从 0.7.13 及更早升级**：Loader `id: agy-swarm`、Session 记录键、投影键、`/swarm`、7 个 `swarm_*` 工具都没变，旧讨论板与配置直接可用。若 profile 的 `cordis.patch.yml` 里有 `- id: agy-swarm` 覆盖行，它同级的顶层 `name` 要一起改成 `name: '@tigaly/dsh-whale-pod'`（单引号保留），否则该行会被跳过、配置悄悄回默认。
+- **升级已有安装**：Loader `id: agy-swarm`、Session 记录键、投影键、`/swarm` 与全部 `swarm_*` 工具名都保持稳定，旧讨论板与配置可直接继续用。若 profile 的 `cordis.patch.yml` 里有 `- id: agy-swarm` 覆盖行，其同级顶层 `name` 必须是 `name: '@tigaly/dsh-whale-pod'`（保留单引号），否则该行会被跳过、配置悄悄回默认。
 
 恢复投递等工作需要宿主插件与 Web 资产**同时**更新；真机验收与回退检查见 [异机验收](TESTING.md)。
 
@@ -130,17 +130,9 @@ dsh --profile <profile> --dump-config   # 应只有一条：id: agy-swarm / name
 | 0.3.x（自 `0.3.0-rc.1`） | 0.9.x | `@latest` | `^0.3.0-rc.1` |
 | `0.3.0-alpha.1` | 无 | — | 先升级到 `0.3.0-rc.1`，再装 `@latest` |
 | `0.2.2-rc.2` ~ `rc.5`、`0.2.3-alpha.4` | **0.8.15** | `@legacy` | `^0.2.2-rc.2 \|\| ^0.2.3-alpha.4` |
-| `0.2.2-rc.1` 及更早 | 无 | — | 见下 |
+| `0.2.2-rc.1` 及更早 | 无 | — | 依赖的宿主 API 尚不存在，请先升级宿主 |
 
-`legacy` 线冻结在 0.8.15：只修 isolated worker 的工具名，运行时其余部分与 0.8.14 一致，不再跟进新功能。新功能只进 `latest`。源码在分支 `legacy/0.2`（自 `v0.8.14` 起），GitHub 上的 `v0.8.15` Release 不是 Latest。
-
-### 为什么 `0.2.2-rc.1` 没有可装版本
-
-不是门禁写保守了，是插件在它上面真的起不来。worker 启动路径要调 `ctx.subagents.rootOf()` 与 `ctx.subagents.resolveName()`，这两个方法在 `@deepseek-ai/dsh-subagent@0.2.2-rc.1` 里不存在，`0.2.2-rc.2` 才出现。逐个下发比对过同一批包：`dsh-session-projection` 的 `sessionProjections` 在 rc.1 已经有了，`dsh-tools` 的 `defineTool`、`dsh-session` 的 `appendPluginRecord` 也没有变，所以拦路的只有 subagent 这一处。因此下界定在 `0.2.2-rc.2`。
-
-### 0.8.15 修了什么
-
-`isolated: true` 的 worker 之前固定指向 `create_worktree`；该工具在 DSH `0.2.2-rc.4` 并入了 `enter_worktree`，于是 0.8.14 在它自己声明的 `0.2.2-rc.5` / `0.2.3-alpha.4` 上直接报「Enable DSH's worktree bundle」而不肯开工。0.8.15 改成按宿主实际存在的名字探测（`enter_worktree` 优先，退回 `create_worktree`），工具描述、成员初始提示、`beforeCheckout` 白名单与 guard 文案都跟着解析结果走。
+`legacy` 线冻结在 0.8.15，不再跟进新功能；新功能只进 `latest`。两条线的完整改动记录见 [变更记录](CHANGELOG.md)，代码以本仓库 `master` 为准。
 
 ## 已知边界
 
@@ -164,6 +156,10 @@ dsh --profile <profile> --dump-config   # 应只有一条：id: agy-swarm / name
 - 插件详情页（8 语种）：`docs/DETAIL.md`、`docs/DETAIL.zh.md`、`docs/DETAIL.ja.md`、`docs/DETAIL.es.md`、`docs/DETAIL.fr.md`、`docs/DETAIL.de.md`、`docs/DETAIL.ru.md`、`docs/DETAIL.pt.md`
 
 ## 致谢
+
+**图标设计**
+
+- **@弥莫薇** —— 插件图标：一只戴女仆头带、系琥珀色蝴蝶结的小鲸鱼，和插件里那套角色立绘同一个血脉，用户看到头像再看图标能对上。为兼顾深浅两种主题，鲸身最后用了提亮的 `#7285C6`（白底 3.57:1、深底 4.62:1，两侧都高于图标可辨的 3:1 底线）。
 
 **演示视频**
 

@@ -1,5 +1,7 @@
 ![Role-specific subagents with character avatars, per-role models and reasoning effort, and a visual task and discussion board.](preview.svg)
 
+> 📺 Demo video: [Whale Pod · a playful walkthrough](https://www.bilibili.com/video/BV1qkCRz5E4Z) on Bilibili — Chinese narration, by @纽扣戒指.
+
 ### 1. Two ways to start
 
 - **On-demand `/swarm` command**: Send `/swarm <task>` in chat (use `/swarm start <task>` if your task begins with a subcommand keyword like `board`, `status`, or `stop`; attach files or images directly to that message), or launch from the empty **Whale Pod** session tab. When your task matches an enabled team preset with automatic staffing turned on, Whale Pod staffs and dispatches that lineup immediately; otherwise, the coordinator breaks down the goal and plans the team.

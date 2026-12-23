@@ -1,5 +1,7 @@
 ![Subagenten mit Charakter-Avataren, rollenspezifischen Modellen und Denkaufwand sowie visueller Aufgabenverwaltung und Diskussionsboard.](preview.svg)
 
+> 📺 Demo-Video: [Whale Pod · ein kurzweiliger Durchlauf](https://www.bilibili.com/video/BV1qkCRz5E4Z) auf Bilibili — chinesische Tonspur, von @纽扣戒指.
+
 ### 1. Zwei Startmöglichkeiten
 
 - **Direkt per `/swarm`-Befehl**: Senden Sie `/swarm <Aufgabe>` im Chat (nutzen Sie `/swarm start <Aufgabe>`, falls der Text mit einem Unterbefehl wie `board`, `status` oder `stop` beginnt; Dateien oder Bilder können direkt mitgesendet werden) oder starten Sie über den leeren Sitzungs-Tab **Whale Pod**. Trifft die Aufgabe auf ein aktives Team-Preset mit automatischer Besetzung, wird das Team sofort eingesetzt; andernfalls zerlegt der Koordinator das Ziel und stellt das Team zusammen.

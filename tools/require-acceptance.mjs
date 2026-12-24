@@ -42,11 +42,18 @@ function shortSha(sha) {
 }
 
 function exists(sha) {
+  return canonical(sha) !== undefined
+}
+
+/**
+ * 把任意提交引用（短 sha、分支、tag、annotated tag 对象）解析成它指向的完整 commit sha。
+ * pre-push 为 annotated tag 传的是 tag 对象 sha，记录却按 commit 存；不解析就永远对不上。
+ */
+function canonical(sha) {
   try {
-    git(['cat-file', '-e', `${sha}^{commit}`])
-    return true
+    return git(['rev-parse', '--verify', `${sha}^{commit}`])
   } catch {
-    return false
+    return undefined
   }
 }
 
@@ -79,9 +86,10 @@ function blocked(sha, reason) {
 }
 
 function assertAccepted(list) {
-  for (const sha of [...new Set(list)]) {
-    if (!exists(sha)) {
-      blocked(sha, `被推送的提交在本地不存在，无法核对验收记录`)
+  for (const input of [...new Set(list)]) {
+    const sha = canonical(input)
+    if (sha === undefined) {
+      blocked(input, `被推送的提交在本地不存在，无法核对验收记录`)
       return false
     }
     const record = readRecord(sha)
@@ -105,7 +113,8 @@ function skipNotice(what) {
 }
 
 function record(sha, by, note) {
-  if (!sha || !exists(sha)) {
+  const commit = sha ? canonical(sha) : undefined
+  if (!commit) {
     process.stderr.write(`✗ 提交不存在：${sha}\n`)
     process.exitCode = 1
     return
@@ -122,13 +131,15 @@ function record(sha, by, note) {
   const dir = acceptDir()
   mkdirSync(dir, { recursive: true })
   const payload = {
-    commit: sha,
+    commit,
     verifiedAt: new Date().toISOString(),
     by,
     note: note ?? '',
   }
-  writeFileSync(recordPath(sha), `${JSON.stringify(payload, null, 2)}\n`)
-  process.stdout.write(`✓ 已记录 ${shortSha(sha)} 的验收（${payload.by}）\n`)
+  // 记录永远按完整 commit sha 存：短 sha / tag 名都先解析，避免写出一条永远对不上的记录。
+  writeFileSync(recordPath(commit), `${JSON.stringify(payload, null, 2)}\n`)
+  process.stdout.write(`✓ 已记录 ${shortSha(commit)} 的验收（${payload.by}）\n`)
+  if (commit !== sha) process.stdout.write(`  （${sha} 已解析为 ${commit}）\n`)
 }
 
 function list() {

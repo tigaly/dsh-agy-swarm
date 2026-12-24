@@ -100,3 +100,17 @@ test('a dirty worktree blocks the release gate even with a record', t => {
   assert.equal(blocked.status, 1)
   assert.match(blocked.stderr, /未提交改动/)
 })
+
+test('a short sha or a tag is resolved to the commit it names', t => {
+  const r = repo(t)
+  // 记录用短 sha 写入，校验用完整 sha 查找——两者必须对得上。
+  r.record(r.head.slice(0, 7))
+  assert.equal(r.gate([]).status, 0, 'a record written from a short sha must satisfy the full-sha lookup')
+
+  // annotated tag 在 pre-push 里送的是 tag 对象 sha，不是 commit sha。
+  r.git(['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'tag', '-a', 'v1', '-m', 'release'])
+  const tagObject = r.git(['rev-parse', 'v1']).stdout.trim()
+  assert.notEqual(tagObject, r.head, 'the tag object is a different object than the commit')
+  const line = `refs/tags/v1 ${tagObject} refs/tags/v1 ${ZERO}`
+  assert.equal(r.gate(['--pre-push'], { input: line }).status, 0, 'the tag object resolves to its commit')
+})

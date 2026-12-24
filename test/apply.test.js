@@ -76,3 +76,18 @@ test('a committed user message only reaches the automatic start when the Session
   assert.match(f.warnings[0], /agy-swarm auto start: /)
   assert.equal(f.inbox.length, 0, 'a failed automatic start never sends guidance')
 })
+
+test('only a turn the user cancelled is recorded as one', async t => {
+  const f = harness(t)
+  const { runtime } = await apply(f.ctx, {})
+  const end = (session, reason) => f.emit(session, { type: 'turn/end', data: { turn: 1, reason } })
+
+  end(f.child.session, { kind: 'aborted', reason: { kind: 'user' } })
+  assert.equal(runtime.cancelledByUser(f.root, f.child.id), true, 'a stopped member Session is recorded')
+
+  end(f.root.session, { kind: 'aborted', reason: { kind: 'parent' } })
+  end(f.root.session, { kind: 'error', error: { code: 'TIMEOUT' } })
+  end(f.root.session, { kind: 'completed' })
+  assert.equal(runtime.cancelledByUser(f.root, 'someone-else'), false,
+    'a parent cancel, an error or a normal end is not a user cancel')
+})

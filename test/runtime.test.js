@@ -206,6 +206,28 @@ test('a user cancel outside the window does not park a Host interruption', async
   f.rt.onEnd({ parentSessionId: f.root.id, id: left.id, runId: 'r1', stopReason: 'aborted' })
 
   assert.equal(byName(f.read(), 'left').state, 'waiting', 'a stale user cancel must not block the retry')
+  const wake = f.read().posts.filter(post => post.kind === 'post' && post.to?.includes('left'))
+  assert.equal(wake.length, 1, 'a Host interruption still re-arms the member')
+  const before = f.sent.length
+  await f.rt.deliver(f.root, f.read().id)
+  assert.ok(f.sent.length > before, 'and the delivery really re-sends it')
+})
+
+test('stopping a single member is recognised from that member own session', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two))
+  const left = byName(f.read(), 'left')
+  const before = f.sent.length
+
+  // The Host marks the stopped Session itself; the root never sees this cause.
+  f.rt.noteUserCancel(left.id)
+  f.rt.onEnd({ parentSessionId: f.root.id, id: left.id, runId: 'r1', stopReason: 'aborted' })
+
+  const parked = f.read().members.find(member => member.id === left.id)
+  assert.equal(parked.state, 'paused', 'a member the user stopped must not be resumed')
+  assert.equal(parked.fault, 'user-cancelled')
+  await f.rt.deliver(f.root, f.read().id)
+  assert.equal(f.sent.length, before, 'nothing is re-sent to it')
 })
 
 test('switchModel rejects a blocked identical route before the fast path or host selection', async t => {

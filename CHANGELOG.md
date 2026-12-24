@@ -4,27 +4,29 @@
 
 ## 0.9.58 · 2026-12-24 · 正式版
 
-**能分清「用户主动停止」和「宿主取消」了**：用户按原生停止时，成员会被暂停而不是自动续跑。
+**用户直接停止某个成员时，那个成员会被暂停而不是自动续跑。**
 
 **怎么做到的**（0.9.57 里这是已知限制）
 
-- 宿主的 `subagent/end` 只给一个 `stopReason: 'aborted'`，把三种情况压成同一个值，插件分不开。
-- 但宿主在 `turn/end` 里是分开的：`AgentCancelCause = user | parent | hook | disposed`。用户停止 → 协调者那一轮记 `aborted + reason.kind === 'user'`；父级取消/流超时 → 子会话记 `parent`。
-- 插件本来就订阅了 `session/event`，现在多一个分支：看到 `turn/end` 且取消原因是 `user`，就把这个 Session 记进一个 15 秒窗口（`USER_CANCEL_WINDOW_MS`）。窗口内的中断按用户意图处理——**暂停成员（fault: `user-cancelled`）、不补唤醒 post、不消耗重试预算**；窗口外照旧按宿主中断续跑。
-- 15 秒窗口是必要的：子会话的取消原因永远是 `parent`，用户意图只在协调者那条 `turn/end` 上，两条事件到达顺序不保证。
+- 宿主的 `subagent/end` 只给一个 `stopReason: 'aborted'`，把多种情况压成同一个值，插件分不开。
+- 但宿主在 `turn/end` 里分得开：`AgentCancelCause = user | parent | hook | disposed`。被用户停止的那个 Session，它自己的 `turn/end` 就是 `aborted + reason.kind === 'user'`。
+- 插件本来就订阅 `session/event`，现在多一个分支：看到 `turn/end` 且取消原因是 `user`，把**那个 Session** 记进 15 秒窗口（`USER_CANCEL_WINDOW_MS`）。`onEnd` 命中窗口（成员自己的会话 id 或 root 的会话 id）就**暂停该成员（fault: `user-cancelled`）、不补唤醒 post、不消耗重试预算**；窗口外照旧按宿主中断续跑。
+- 这个分支**不提前 return**：原有的通用 `turn/end` 分支仍要把该会话对应的成员暂停掉（0.9.58 的初版在这里写错，会把暂停路径短路掉）。
 
-**真机数据**（1309 个会话、5974 条 `turn/end`）：
+**范围要说清楚**：在真机上，**停协调者不会连带取消子代理**——宿主只对 root 执行 `cancel({kind:'user'})`。所以这条修复真正生效的是「用户直接停某个成员」；root 会话 id 的检查只是留给宿主将来改变行为时的安全网，今天它不会命中。
+
+**真机数据**（1310 个会话文件、5975 条 `turn/end`）
 
 ```
-外层 kind    completed 5270 · aborted 398 · error 156 · interrupted 133 · max-tokens 17
-取消原因     parent 298 · error 156 · user 56 · disposed 44
+外层 kind   completed 5271 · aborted 398 · error 156 · interrupted 133 · max-tokens 17
+aborted 的取消原因   parent 298 · user 56 · disposed 44 · hook 0
 ```
 
-`user` 真实存在，说明这条信号可用，不是照文档猜的。另外查了「被 abort 的子会话能不能被再次唤醒」：1186 个子会话里 300 个出现过 aborted，其中 **65 个在 aborted 之后又起了新 turn**——0.9.57 的续跑路径在真机上成立。
+`user` 真实存在（56 条，分布在 26 个会话），全部出现在 root 会话；`parent` 出现在子会话。另外查了「被 abort 的子会话能否再被唤醒」：298 个有 `parent` 取消的子会话中，**54 个在此之后又起了新 turn**（`disposed` 另有 13 个）——0.9.57 的续跑路径在真机上成立。
 
 **顺手清掉** 0.9.57 遗留的死代码 `exists()`（`tools/require-acceptance.mjs`，`canonical()` 重构后已无调用点）。
 
-测试 457 → **460**（新增：用户取消后暂停且不重投、窗口外的旧取消不影响续跑）。
+测试 457 → **462**（新增：用户取消后暂停且不重投、窗口外的旧取消仍会续跑并真的重投、直接停成员也能识别、接线只对 `user` 取消生效）。
 
 ## 0.9.57 · 2026-12-24 · 正式版
 

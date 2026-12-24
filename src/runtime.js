@@ -707,10 +707,20 @@ export class SwarmRuntime {
     this.userCancels.set(sessionId, at)
   }
 
-  /** Whether this root's turn was cancelled by the user within {@link USER_CANCEL_WINDOW_MS}. */
-  cancelledByUser(root, at = Date.now()) {
-    const cancelledAt = this.userCancels.get(root?.session?.header?.id)
-    return cancelledAt !== undefined && at - cancelledAt <= USER_CANCEL_WINDOW_MS
+  /**
+   * Whether this member's run was cancelled by the user within {@link USER_CANCEL_WINDOW_MS}.
+   *
+   * A member stopped on its own Session reports the cause on that Session's `turn/end`, while a
+   * coordinated stop would report it on the root's. Accept both ids: the member id is the path the
+   * Host actually takes today, and the root id keeps a coordinated stop working if the Host ever
+   * starts cancelling children with it.
+   */
+  cancelledByUser(root, memberId, at = Date.now()) {
+    for (const id of [memberId, root?.session?.header?.id]) {
+      const cancelledAt = this.userCancels.get(id)
+      if (cancelledAt !== undefined && at - cancelledAt <= USER_CANCEL_WINDOW_MS) return true
+    }
+    return false
   }
 
   background(promise) {
@@ -754,7 +764,7 @@ export class SwarmRuntime {
         // The Host cancelled the run: keep the member deliverable and let the retry tail below
         // re-drive it. Announce the first attempt and the final give-up, stay quiet in between.
         this.settledRuns.set(info.id, info.runId)
-        if (this.cancelledByUser(root)) {
+        if (this.cancelledByUser(root, m.id)) {
           // The user stopped this turn on purpose. Resuming would fight them: park the member and
           // let a fresh instruction wake it.
           this.interrupts.delete(m.id)

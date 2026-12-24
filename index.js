@@ -171,10 +171,10 @@ export async function apply(ctx, config) {
     }
     // 用户按下原生停止时，宿主把协调者那一轮的 turn/end 标成 aborted + reason.kind === 'user'。
     // 这与「父级取消 / 流空闲超时」不同：后者不是用户意图，不该让成员被暂停，前者必须尊重。
+    // 注意这里**不 return**：下面通用的 turn/end 分支仍要把该会话对应的成员暂停掉。
     if (event.type === 'turn/end' && event.data?.reason?.kind === 'aborted'
       && event.data.reason.reason?.kind === 'user') {
       rt.noteUserCancel(session.id)
-      return
     }
     if (event.type === MODE_EVENT && event.data?.enabled === false) {
       const agent = ctx.agents.get(session.id)
@@ -214,4 +214,6 @@ export async function apply(ctx, config) {
     rt.later(() => rt.pause(owner.root, owner.board.id, owner.member, detail))
   }, global)
   for (const agent of ctx.agents.list()) rt.restore(agent)
+  // 接线（谁在什么时候记下用户取消）没有别的观察面，交给测试用。
+  return { runtime: rt }
 }

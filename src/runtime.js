@@ -135,6 +135,15 @@ const HOST_INTERRUPTED = new Set(['aborted', 'cancelled', 'canceled', 'interrupt
 /** Consecutive Host interruptions tolerated before the member is parked for a human to resume. */
 const HOST_INTERRUPT_RETRIES = 10
 
+/**
+ * How long a user-stopped turn keeps overriding the interruption retry.
+ *
+ * The Host cancels a stopped turn's children with cause `parent`, so the child's own end event never
+ * says "the user did this". Only the coordinator's `turn/end` carries `reason.kind === 'user'`. The
+ * child edges arrive around the same moment, so a short window records that cause for them.
+ */
+const USER_CANCEL_WINDOW_MS = 15_000
+
 export class SwarmRuntime {
   constructor(ctx, projection, quietMs, appendRecord, getConfig = () => ({})) {
     this.ctx = ctx
@@ -153,6 +162,8 @@ export class SwarmRuntime {
     this.interrupts = new Map()
     // The last settled run per member id, so a duplicated end event is not counted twice.
     this.settledRuns = new Map()
+    // Root session id → when the user cancelled its turn (see USER_CANCEL_WINDOW_MS).
+    this.userCancels = new Map()
     this.lifetime = new AbortController()
     // 自动建队那一轮的说明：不再发一条 user 消息插队，而是作为系统提示的一部分交给协调者。
     this.roundNotes = new Map()
@@ -686,6 +697,22 @@ export class SwarmRuntime {
     if (member.role !== 'coordinator') this.later(() => this.deliver(root, id))
   }
 
+  /**
+   * Record that the user cancelled a Session's turn. The Host reports this only on the coordinator's
+   * `turn/end` (reason.kind === 'user'); the children it takes down report a bare `aborted`, so this
+   * timestamp is what lets `onEnd` avoid resuming work the user just stopped.
+   */
+  noteUserCancel(sessionId, at = Date.now()) {
+    if (this.closed) return
+    this.userCancels.set(sessionId, at)
+  }
+
+  /** Whether this root's turn was cancelled by the user within {@link USER_CANCEL_WINDOW_MS}. */
+  cancelledByUser(root, at = Date.now()) {
+    const cancelledAt = this.userCancels.get(root?.session?.header?.id)
+    return cancelledAt !== undefined && at - cancelledAt <= USER_CANCEL_WINDOW_MS
+  }
+
   background(promise) {
     promise.catch(e => { if (!this.closed) this.ctx.logger.warn('Swarm: ' + faultText(e)) })
   }
@@ -726,9 +753,16 @@ export class SwarmRuntime {
       } else if (HOST_INTERRUPTED.has(info.stopReason)) {
         // The Host cancelled the run: keep the member deliverable and let the retry tail below
         // re-drive it. Announce the first attempt and the final give-up, stay quiet in between.
+        this.settledRuns.set(info.id, info.runId)
+        if (this.cancelledByUser(root)) {
+          // The user stopped this turn on purpose. Resuming would fight them: park the member and
+          // let a fresh instruction wake it.
+          this.interrupts.delete(m.id)
+          this.pause(root, board.id, m, 'user-cancelled')
+          return
+        }
         const attempts = (this.interrupts.get(m.id) ?? 0) + 1
         this.interrupts.set(m.id, attempts)
-        this.settledRuns.set(info.id, info.runId)
         if (attempts > HOST_INTERRUPT_RETRIES) {
           this.interrupts.delete(m.id)
           this.pause(root, board.id, m, `host-cancelled ×${attempts}`)

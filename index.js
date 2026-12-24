@@ -169,6 +169,13 @@ export async function apply(ctx, config) {
       if (agent?.session === session) auto.maybeStart(agent, event.data)
       return
     }
+    // 用户按下原生停止时，宿主把协调者那一轮的 turn/end 标成 aborted + reason.kind === 'user'。
+    // 这与「父级取消 / 流空闲超时」不同：后者不是用户意图，不该让成员被暂停，前者必须尊重。
+    if (event.type === 'turn/end' && event.data?.reason?.kind === 'aborted'
+      && event.data.reason.reason?.kind === 'user') {
+      rt.noteUserCancel(session.id)
+      return
+    }
     if (event.type === MODE_EVENT && event.data?.enabled === false) {
       const agent = ctx.agents.get(session.id)
       if (agent?.session === session) auto.cancel(agent)

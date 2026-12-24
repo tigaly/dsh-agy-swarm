@@ -41,10 +41,6 @@ function shortSha(sha) {
   return String(sha).slice(0, 7)
 }
 
-function exists(sha) {
-  return canonical(sha) !== undefined
-}
-
 /**
  * 把任意提交引用（短 sha、分支、tag、annotated tag 对象）解析成它指向的完整 commit sha。
  * pre-push 为 annotated tag 传的是 tag 对象 sha，记录却按 commit 存；不解析就永远对不上。

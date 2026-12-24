@@ -178,6 +178,36 @@ test('a duplicated end edge does not spend two retries', async t => {
   assert.equal(byName(f.read(), 'left').state, 'waiting')
 })
 
+test('a turn the user cancelled parks the member instead of resuming it', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two))
+  const left = byName(f.read(), 'left')
+  const before = f.sent.length
+
+  // The Host only marks the user's intent on the coordinator's turn/end; children just see aborted.
+  f.rt.noteUserCancel(f.root.session.header.id)
+  f.rt.onEnd({ parentSessionId: f.root.id, id: left.id, runId: 'r1', stopReason: 'aborted' })
+
+  const parked = f.read().members.find(member => member.id === left.id)
+  assert.equal(parked.state, 'paused', 'the user stopped this turn on purpose')
+  assert.equal(parked.fault, 'user-cancelled')
+  assert.equal(f.read().posts.filter(post => post.kind === 'post' && post.to?.includes('left')).length, 0,
+    'no wake-up post may be addressed to a member the user just stopped')
+  await f.rt.deliver(f.root, f.read().id)
+  assert.equal(f.sent.length, before, 'nothing is re-sent to a stopped member')
+})
+
+test('a user cancel outside the window does not park a Host interruption', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two))
+  const left = byName(f.read(), 'left')
+
+  f.rt.noteUserCancel(f.root.session.header.id, Date.now() - 60_000)
+  f.rt.onEnd({ parentSessionId: f.root.id, id: left.id, runId: 'r1', stopReason: 'aborted' })
+
+  assert.equal(byName(f.read(), 'left').state, 'waiting', 'a stale user cancel must not block the retry')
+})
+
 test('switchModel rejects a blocked identical route before the fast path or host selection', async t => {
   const f = fixture(t)
   await f.publish(plan(f.read(), two))

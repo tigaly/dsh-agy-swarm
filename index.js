@@ -211,7 +211,11 @@ export async function apply(ctx, config) {
     const reason = event.data.reason
     const detail = reason.kind === 'error' && reason.error?.message
       ? [reason.error.code, reason.error.message].filter(Boolean).join(' ').slice(0, 400) : reason.kind
-    rt.later(() => rt.pause(owner.root, owner.board.id, owner.member, detail))
+    // This branch usually runs first (the Session commits turn/end before the run settles), and
+    // pause() is idempotent, so the reason has to be right HERE — otherwise a user stop is
+    // announced as a plain abort and the later user-cancelled pause is swallowed.
+    rt.later(() => rt.pause(owner.root, owner.board.id, owner.member,
+      rt.cancelledByUser(owner.root, owner.member.id) ? 'user-cancelled' : detail))
   }, global)
   for (const agent of ctx.agents.list()) rt.restore(agent)
   // 接线（谁在什么时候记下用户取消）没有别的观察面，交给测试用。

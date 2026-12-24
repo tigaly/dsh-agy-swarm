@@ -698,9 +698,9 @@ export class SwarmRuntime {
   }
 
   /**
-   * Record that the user cancelled a Session's turn. The Host reports this only on the coordinator's
-   * `turn/end` (reason.kind === 'user'); the children it takes down report a bare `aborted`, so this
-   * timestamp is what lets `onEnd` avoid resuming work the user just stopped.
+   * Record that the user cancelled a Session's turn. The Host marks `reason.kind === 'user'` on the
+   * stopped Session's own `turn/end`, while the settlement that follows (`subagent/end`) only carries
+   * a bare `aborted`; this timestamp is what lets the plugin tell the two apart afterwards.
    */
   noteUserCancel(sessionId, at = Date.now()) {
     if (this.closed) return

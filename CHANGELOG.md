@@ -12,6 +12,7 @@
 - 但宿主在 `turn/end` 里分得开：`AgentCancelCause = user | parent | hook | disposed`。被用户停止的那个 Session，它自己的 `turn/end` 就是 `aborted + reason.kind === 'user'`。
 - 插件本来就订阅 `session/event`，现在多一个分支：看到 `turn/end` 且取消原因是 `user`，把**那个 Session** 记进 15 秒窗口（`USER_CANCEL_WINDOW_MS`）。`onEnd` 命中窗口（成员自己的会话 id 或 root 的会话 id）就**暂停该成员（fault: `user-cancelled`）、不补唤醒 post、不消耗重试预算**；窗口外照旧按宿主中断续跑。
 - 这个分支**不提前 return**：原有的通用 `turn/end` 分支仍要把该会话对应的成员暂停掉（0.9.58 的初版在这里写错，会把暂停路径短路掉）。
+- **暂停原因由先到的那个分支写对**：真实顺序是先提交 `turn/end`（通用分支暂停成员）、后到 `subagent/end`（`onEnd`）。`pause()` 对已暂停成员是幂等的，所以通用分支自己也查一次 `cancelledByUser`，命中就写 `user-cancelled`——否则公告会写成 `paused: aborted`。
 
 **范围要说清楚**：在真机上，**停协调者不会连带取消子代理**——宿主只对 root 执行 `cancel({kind:'user'})`。所以这条修复真正生效的是「用户直接停某个成员」；root 会话 id 的检查只是留给宿主将来改变行为时的安全网，今天它不会命中。
 
@@ -22,11 +23,11 @@
 aborted 的取消原因   parent 298 · user 56 · disposed 44 · hook 0
 ```
 
-`user` 真实存在（56 条，分布在 26 个会话），全部出现在 root 会话；`parent` 出现在子会话。另外查了「被 abort 的子会话能否再被唤醒」：298 个有 `parent` 取消的子会话中，**54 个在此之后又起了新 turn**（`disposed` 另有 13 个）——0.9.57 的续跑路径在真机上成立。
+`user` 真实存在（56 条，分布在 26 个会话），全部出现在 root 会话；`parent` 出现在子会话。另外查了「被 abort 的子会话能否再被唤醒」：298 条 `parent` 取消的 turn 分布在 **283 个子会话**，其中 **54 条 turn（50 个会话）在此之后又起了新 turn**（`disposed` 20 条里 13 条）——0.9.57 的续跑路径在真机上成立。
 
 **顺手清掉** 0.9.57 遗留的死代码 `exists()`（`tools/require-acceptance.mjs`，`canonical()` 重构后已无调用点）。
 
-测试 457 → **462**（新增：用户取消后暂停且不重投、窗口外的旧取消仍会续跑并真的重投、直接停成员也能识别、接线只对 `user` 取消生效）。
+测试 457 → **463**（新增：用户取消后暂停且不重投、窗口外的旧取消仍会续跑并真的重投、直接停成员也能识别、接线只对 `user` 取消生效、以及 `turn/end` 单独到达时就已经把成员按 `user-cancelled` 暂停）。
 
 ## 0.9.57 · 2026-12-24 · 正式版
 

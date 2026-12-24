@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { apply } from '../index.js'
+import { byName, plan, projection } from '../src/board.js'
 import { MODE_EVENT, MODE_KEY, modeProjection } from '../src/mode.js'
 
 /**
@@ -25,7 +26,10 @@ function harness(t) {
     logger: { warn: message => warnings.push(message) },
     llm: { listModels: async () => [{ id: 'base' }], resolveCallConfig: async route => route },
     subagents: { rootOf: agent => agent.session.header.origin === 'subagent' ? root : agent, getProvider: () => ({}),
-      resolveMaxDepth: () => 1, async sendMessage() { return 'accepted' }, interrupt() {} },
+      resolveMaxDepth: () => 1, async sendMessage() { return 'accepted' }, interrupt() {},
+      async startActivation(spec) {
+        return { childId: spec.childId, result: Promise.resolve({ stopReason: 'completed' }), dispose: async () => {} }
+      } },
     sessionProjections: {
       async register(definition) {
         registrations.push(definition.key)
@@ -45,7 +49,7 @@ function harness(t) {
       { seq: 1, type: MODE_EVENT, data: { enabled } }))
   }
   t.after(() => {})
-  return { ctx, root, child, inbox, warnings, registrations, commands, tools, listeners, emit, mode }
+  return { ctx, root, child, inbox, warnings, registrations, commands, tools, listeners, emit, mode, states }
 }
 
 test('the plugin entry registers both projections, the command, the tools and the Session observers', async t => {
@@ -90,4 +94,33 @@ test('only a turn the user cancelled is recorded as one', async t => {
   end(f.root.session, { kind: 'completed' })
   assert.equal(runtime.cancelledByUser(f.root, 'someone-else'), false,
     'a parent cancel, an error or a normal end is not a user cancel')
+})
+
+test('the Session turn/end alone already parks a user-stopped member as such', async t => {
+  const f = harness(t)
+  const { runtime } = await apply(f.ctx, {})
+  // The harness writes no plugin records, so stand in for the Host store and let a real board exist.
+  let seq = 1000
+  runtime.appendRecord = (session, type, data) => {
+    f.states.set('agySwarm', projection.apply(f.states.get('agySwarm'),
+      { seq: seq++, type, ignorable: true, data: structuredClone(data) }))
+  }
+  runtime.start(f.root, 'Verify the parser', [])
+  const boardId = runtime.board(f.root).id
+  await runtime.publish(f.root, boardId,
+    plan(runtime.board(f.root), { workers: [{ name: 'left', brief: 'Read left.md' }] }))
+  const left = byName(runtime.board(f.root), 'left')
+  const childSession = { id: left.id, header: { id: left.id, origin: 'subagent', parentSession: 'root' } }
+  const child = { id: left.id, session: childSession }
+  f.ctx.agents.get = id => id === 'root' ? f.root : id === left.id ? child : undefined
+
+  // The Host commits turn/end before the run settles: this is the event that has to name it.
+  f.emit(childSession, { type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } } })
+  for (let tick = 0; tick < 3; tick++) await new Promise(resolve => setImmediate(resolve))
+
+  const parked = runtime.board(f.root).members.find(member => member.id === left.id)
+  assert.equal(parked.state, 'paused',
+    'the generic turn/end branch must still run: an early return would leave the member running')
+  assert.equal(parked.fault, 'user-cancelled',
+    'the first pause has to carry the user reason, because pause() never overwrites one')
 })

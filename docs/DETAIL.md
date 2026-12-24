@@ -4,7 +4,7 @@
 
 ### 1. Two ways to start
 
-- **On-demand `/swarm` command**: Send `/swarm <task>` in chat (use `/swarm start <task>` if your task begins with a subcommand keyword like `board`, `status`, or `stop`; attach files or images directly to that message), or launch from the empty **Whale Pod** session tab. When your task matches an enabled team preset with automatic staffing turned on, Whale Pod staffs and dispatches that lineup immediately; otherwise, the coordinator breaks down the goal and plans the team.
+- **On-demand `/swarm` command**: Send `/swarm <task>` in chat (use `/swarm start <task>` if your task begins with a subcommand keyword like `board`, `status`, or `stop`; attach files or images directly to that message), or launch from the empty **Whale Pod** panel in the right sidebar. When your task matches an enabled team preset with automatic staffing turned on, Whale Pod staffs and dispatches that lineup immediately; otherwise, the coordinator breaks down the goal and plans the team.
 - **Persistent toggle in the model selector**: Open the **model selector** below the composer and turn on **Enable Whale Pod cooperation**. New tasks open a board automatically—matching presets recommend a candidate team lineup to the coordinator so it can staff on demand, while everyday questions or short follow-ups like “continue” on an active board will not open redundant rounds. Turning the toggle off does not interrupt a running round.
 
 ### 2. Distinct roles and verification loop
@@ -23,7 +23,7 @@ Open **Settings → Whale Pod** to tailor your multi-agent workflow:
 
 ### 4. Visual task management and discussion board
 
-Open the **Whale Pod** tab in the session header or right sidebar to monitor progress and step in across four views:
+Open the **Whale Pod** tab in the right sidebar to monitor progress and step in across four views:
 
 - **Overview**: See the round objective, overall completion progress, next action needed, and each member’s **Task · Report · Review** delivery chain, with one-click summary copy and verification export (plus live task-tree progress when DSH’s **Timeline** plugin is active).
 - **Board**: Every assignment, report, and review is recorded as a numbered `#post` and can be filtered by member or keyword. Use the bottom composer in two modes:

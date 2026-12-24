@@ -4,7 +4,7 @@
 
 ### 1. Duas formas de iniciar
 
-- **Comando `/swarm` sob demanda**: envie `/swarm <tarefa>` no chat (use `/swarm start <tarefa>` se o texto começar com uma palavra de subcomando como `board`, `status` ou `stop`; anexe arquivos ou imagens diretamente na mesma mensagem) ou inicie pela aba vazia **Whale Pod** da sessão. Se a tarefa corresponder a uma predefinição ativa com alocação automática ligada, a equipe é escalada imediatamente; caso contrário, o coordenador divide o objetivo e monta a equipe.
+- **Comando `/swarm` sob demanda**: envie `/swarm <tarefa>` no chat (use `/swarm start <tarefa>` se o texto começar com uma palavra de subcomando como `board`, `status` ou `stop`; anexe arquivos ou imagens diretamente na mesma mensagem) ou inicie pelo painel vazio **Whale Pod** da barra lateral direita. Se a tarefa corresponder a uma predefinição ativa com alocação automática ligada, a equipe é escalada imediatamente; caso contrário, o coordenador divide o objetivo e monta a equipe.
 - **Chave permanente no seletor de modelos**: abra o **seletor de modelos** abaixo da caixa de entrada e ative **Enable Whale Pod cooperation**. Novas tarefas abrem um mural automaticamente — predefinições compatíveis sugerem a equipe candidata ao coordenador sob demanda, enquanto perguntas comuns ou respostas curtas como “continue” não abrem rodadas extras. Desativar a chave não interrompe uma rodada em andamento.
 
 ### 2. Papéis distintos e ciclo de verificação
@@ -23,7 +23,7 @@ Em **Configurações → Whale Pod**, personalize o fluxo multiagente para cada 
 
 ### 4. Gestão visual de tarefas e mural de discussão
 
-Abra a aba **Whale Pod** no cabeçalho ou na barra lateral direita da sessão para acompanhar e intervir por meio de quatro visões:
+Abra a aba **Whale Pod** na barra lateral direita da sessão para acompanhar e intervir por meio de quatro visões:
 
 - **Overview**: exibe o objetivo da rodada, o progresso geral, a próxima ação pendente e a cadeia **Tarefa · Relatório · Revisão** de cada membro, com cópia rápida de resumo e exportação de comprovante (além da árvore de tarefas quando o plugin **Linha do tempo** está ativo).
 - **Board**: todas as atribuições, relatórios e revisões ficam registrados publicamente por `#número`, com filtro por membro ou palavra-chave. O campo inferior oferece dois modos:

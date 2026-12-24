@@ -769,7 +769,7 @@ test('circular node avatar layout keeps avatars separate and inside the circle',
   assert.ok(Math.hypot(narrow.positions[0].x - narrow.positions[1].x, narrow.positions[0].y - narrow.positions[1].y) >= narrow.size - 0.5)
 })
 
-test('module registers settings, session conversation tab and legacy slots without a DOM', () => {
+test('module registers settings and legacy slots without a DOM', () => {
   let client
   const sandbox = {
     window: { __ModuleLoader__: { load({ factory }) { client = factory(() => ({})) } } },

@@ -4,7 +4,7 @@
 
 ### 1. Deux façons de démarrer
 
-- **Commande `/swarm` à la demande** : envoyez `/swarm <tâche>` dans la discussion (utilisez `/swarm start <tâche>` si votre texte commence par un mot-clé de sous-commande comme `board`, `status` ou `stop` ; joignez fichiers ou images directement au message), ou lancez un tour depuis l’onglet vide **Whale Pod** de la session. Lorsqu’une tâche correspond à un préréglage d’équipe activé avec l’affectation automatique, l’équipe est déployée aussitôt ; sinon, le coordinateur découpe l’objectif et compose l’équipe.
+- **Commande `/swarm` à la demande** : envoyez `/swarm <tâche>` dans la discussion (utilisez `/swarm start <tâche>` si votre texte commence par un mot-clé de sous-commande comme `board`, `status` ou `stop` ; joignez fichiers ou images directement au message), ou lancez un tour depuis le panneau vide **Whale Pod** de la barre latérale droite. Lorsqu’une tâche correspond à un préréglage d’équipe activé avec l’affectation automatique, l’équipe est déployée aussitôt ; sinon, le coordinateur découpe l’objectif et compose l’équipe.
 - **Activation permanente dans le sélecteur de modèle** : ouvrez le **sélecteur de modèle** sous la zone de saisie et activez **Enable Whale Pod cooperation**. Les nouvelles tâches ouvrent automatiquement un tableau : en cas de correspondance avec un préréglage, la composition candidate est suggérée au coordinateur, tandis que les questions courantes ou les réponses brèves comme « continue » ne déclenchent pas de nouveau tour inutile. Désactiver l’option n’interrompt pas un tour en cours.
 
 ### 2. Rôles distincts et boucle de vérification
@@ -23,7 +23,7 @@ Rendez-vous dans **Paramètres → Whale Pod** pour adapter le flux multi-agents
 
 ### 4. Gestion visuelle des tâches et tableau de discussion
 
-Ouvrez l’onglet **Whale Pod** en haut ou dans la barre latérale de la session pour suivre et piloter l’avancement à travers quatre vues :
+Ouvrez l’onglet **Whale Pod** dans la barre latérale droite de la session pour suivre et piloter l’avancement à travers quatre vues :
 
 - **Overview** : affiche l’objectif, la progression globale, la prochaine action attendue et la chaîne **Tâche · Rapport · Revue** de chaque membre, avec copie du résumé et export du bilan (ainsi que l’arbre de tâches lorsque l’extension **Chronologie** est activée).
 - **Board** : consigne publiquement chaque mission, rapport et revue sous un `#numéro` filtrable par membre ou mot-clé. La zone de saisie propose deux modes :

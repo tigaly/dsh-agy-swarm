@@ -4,7 +4,7 @@
 
 ### 1. Zwei Startmöglichkeiten
 
-- **Direkt per `/swarm`-Befehl**: Senden Sie `/swarm <Aufgabe>` im Chat (nutzen Sie `/swarm start <Aufgabe>`, falls der Text mit einem Unterbefehl wie `board`, `status` oder `stop` beginnt; Dateien oder Bilder können direkt mitgesendet werden) oder starten Sie über den leeren Sitzungs-Tab **Whale Pod**. Trifft die Aufgabe auf ein aktives Team-Preset mit automatischer Besetzung, wird das Team sofort eingesetzt; andernfalls zerlegt der Koordinator das Ziel und stellt das Team zusammen.
+- **Direkt per `/swarm`-Befehl**: Senden Sie `/swarm <Aufgabe>` im Chat (nutzen Sie `/swarm start <Aufgabe>`, falls der Text mit einem Unterbefehl wie `board`, `status` oder `stop` beginnt; Dateien oder Bilder können direkt mitgesendet werden) oder starten Sie über den leeren **Whale-Pod**-Bereich in der rechten Seitenleiste. Trifft die Aufgabe auf ein aktives Team-Preset mit automatischer Besetzung, wird das Team sofort eingesetzt; andernfalls zerlegt der Koordinator das Ziel und stellt das Team zusammen.
 - **Dauerhafter Schalter in der Modellauswahl**: Öffnen Sie die **Modellauswahl** unter dem Eingabefeld und aktivieren Sie **Enable Whale Pod cooperation**. Neue Aufgaben öffnen automatisch ein Board – passende Presets schlagen dem Koordinator eine Kandidatenliste vor, während normale Fragen oder kurze Antworten wie „weiter“ keine unnötigen Runden auslösen. Das Ausschalten unterbricht keine laufende Runde.
 
 ### 2. Klare Rollenverteilung und Abnahmeschleife
@@ -23,7 +23,7 @@ Unter **Einstellungen → Whale Pod** lässt sich der Multi-Agenten-Workflow gez
 
 ### 4. Visuelle Aufgabenverwaltung und Diskussionsboard
 
-Über den Tab **Whale Pod** in der Kopfzeile oder rechten Seitenleiste der Sitzung behalten Sie den Ablauf in vier Ansichten im Griff:
+Über den Tab **Whale Pod** in der rechten Seitenleiste der Sitzung behalten Sie den Ablauf in vier Ansichten im Griff:
 
 - **Overview**: Zeigt Rundenziel, Gesamtfortschritt, den nächsten anstehenden Schritt und die Kette **Aufgabe · Bericht · Abnahme** jedes Mitglieds – inklusive Kopieren der Zusammenfassung und Export des Abnahmeprotokolls (sowie Aufgabenbaum bei aktiviertem **Zeitverlauf**-Plugin).
 - **Board**: Alle Zuweisungen, Berichte und Prüfungen werden öffentlich unter `#Nummer` protokolliert und sind nach Mitglied oder Stichwort filterbar. Das Eingabefeld unterstützt zwei Modi:

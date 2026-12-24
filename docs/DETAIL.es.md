@@ -4,7 +4,7 @@
 
 ### 1. Dos formas de empezar
 
-- **Comando `/swarm` bajo demanda**: Envía `/swarm <tarea>` en el chat (usa `/swarm start <tarea>` si el texto empieza con palabras de subcomando como `board`, `status` o `stop`; puedes adjuntar archivos o imágenes en el mismo envío), o inicia desde la pestaña vacía **Whale Pod** de la sesión. Si la tarea coincide con un preajuste activo y la asignación automática está habilitada, el equipo se despliega al instante; de lo contrario, el coordinador divide el objetivo y arma el equipo.
+- **Comando `/swarm` bajo demanda**: Envía `/swarm <tarea>` en el chat (usa `/swarm start <tarea>` si el texto empieza con palabras de subcomando como `board`, `status` o `stop`; puedes adjuntar archivos o imágenes en el mismo envío), o inicia desde el panel vacío **Whale Pod** de la barra lateral derecha. Si la tarea coincide con un preajuste activo y la asignación automática está habilitada, el equipo se despliega al instante; de lo contrario, el coordinador divide el objetivo y arma el equipo.
 - **Interruptor permanente en el selector de modelos**: Abre el **selector de modelos** debajo del cuadro de texto y activa **Enable Whale Pod cooperation**. Las nuevas tareas abrirán automáticamente un tablón: si coincide un preajuste, recomendará la alineación candidata al coordinador para que asigne según convenga, sin abrir rondas innecesarias ante preguntas cotidianas o respuestas breves como «continúa». Desactivarlo no interrumpe una ronda en curso.
 
 ### 2. Roles diferenciados y ciclo de verificación
@@ -23,7 +23,7 @@ En **Configuración → Whale Pod** puedes adaptar el flujo multiagente a cada t
 
 ### 4. Gestión visual de tareas y tablón de debate
 
-Abre la pestaña **Whale Pod** en la cabecera o barra lateral de la sesión para seguir e intervenir en cuatro vistas:
+Abre la pestaña **Whale Pod** en la barra lateral derecha de la sesión para seguir e intervenir en cuatro vistas:
 
 - **Overview**: Muestra el objetivo, el progreso total, el siguiente paso pendiente y la cadena **Tarea · Informe · Revisión** de cada miembro, con copia rápida de resumen y exportación de acta (además del árbol de tareas si el complemento **Cronología** está activo).
 - **Board**: Todas las asignaciones, informes y revisiones quedan registradas públicamente por `#número` con filtro por miembro o texto. El cuadro inferior ofrece dos modos:

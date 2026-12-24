@@ -9,6 +9,7 @@
 - 删除 `slots.inject('conversation.view', …)` 注册；`SessionPage` 仍供右侧栏正文使用（`sidePanel` 形态）。
 - 顺带删除 `writeConversationViewPreference()` —— 右栏打开失败时原先把会话的 View 偏好写向 `agy-swarm`，没有那个页签后这个偏好会把下次进入会话带到空视图。现在失败只广播 `agy-swarm:fallback` + 行内提示，不改 View 偏好。
 - 测试随行为更新：注册数 8→7 / 13→12、删掉偏好写入用例、新增"移除"断言（无 `conversation.view` 注册、无偏好写入）；`docs/ARCHITECTURE.zh.md` 同步。
+- 文案清理（验收 D1/D2/D3）：右侧栏打开失败的提示不再叫用户去点已删除的「鲸群」页签（中英文都改）；README 与 8 篇 DETAIL 不再说「会话顶部/会话页签」；代码注释与一个测试名里的旧说法一并改掉，并加断言锁住这两句提示文案。
 
 测试 472（删 1 条旧偏好用例、加 1 条移除断言用例）。
 

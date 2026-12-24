@@ -163,6 +163,9 @@ test('右侧栏标签复用 SessionPage 窄栏形态并保持四页签与页签�
   assert.match(source, /const reportOpenFailure = \(sessionId, tab, reason\) => \{/);
   assert.doesNotMatch(source, /writeConversationViewPreference/, 'no view tab left to prefer');
   assert.doesNotMatch(source, /name: `conversation\.view`/, 'the conversation view tab is gone');
+  // 提示文案不能把用户指回已删除的会话顶部页签。
+  assert.doesNotMatch(source, /请点击会话顶部的「鲸群」页签/, 'the zh hint must not point at the removed tab');
+  assert.doesNotMatch(source, /tab in the session header/, 'the en hint must not point at the removed tab');
   assert.match(source, /dispatchWhaleEvent\(`agy-swarm:fallback`, \{ sessionId, tab, reason/);
   assert.match(source, /className: `agy-sidebar-hint`, role: `status`/);
   assert.match(source, /className: `agy-sidebar-menu-hint`, role: `status`/);

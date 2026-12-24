@@ -1493,3 +1493,24 @@ test('a user-cancelled or genuinely failed member stays parked across a restore'
   assert.equal(byName(f.read(), 'left').state, 'paused', 'the user stopped this one on purpose')
   assert.equal(byName(f.read(), 'right').state, 'paused', 'a real failure is not a restart casualty')
 })
+
+test('the restart retry budget is counted from the board, not from process memory', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two))
+  const left = byName(f.read(), 'left')
+
+  // Each restore stands for a fresh process (interrupts is in-memory); the tally must still grow.
+  for (let round = 1; round <= 10; round++) {
+    f.rt.interrupts.clear()
+    f.rt.change(f.root, f.read().id, { update: [{ id: left.id, state: 'working', fault: '' }] })
+    f.rt.restore(f.root)
+    assert.equal(byName(f.read(), 'left').state, 'waiting', `restart ${round} is still within the budget`)
+  }
+  f.rt.interrupts.clear()
+  f.rt.change(f.root, f.read().id, { update: [{ id: left.id, state: 'working', fault: '' }] })
+  f.rt.restore(f.root)
+
+  const parked = byName(f.read(), 'left')
+  assert.equal(parked.state, 'paused', 'an eleventh restart parks the member instead of looping for ever')
+  assert.equal(parked.fault, 'host-cancelled ×11')
+})

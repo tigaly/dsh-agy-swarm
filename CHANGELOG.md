@@ -7,11 +7,12 @@
 **重启之后，被中断的 worker 会自动接上**。
 
 - **重启留下的两种残局**：宿主关机时在跑的成员要么还停在 `working`（结束边没来得及来），要么被记成 `paused`、`fault: 'aborted'`（关机 `turn/end` 的 `disposed` 被通用分支记成了 `aborted`）。此前 `restore()` 只把 `working` 翻成 `waiting` 再 `deliver()`——但它们的 outbox 早就消费完（cursor 到位），没有待投递 → 永远静默等待；`paused` 的更不会动（`pending()` 对 paused 返回 `[]`，除非有人点名）。
-- **现在 `restore()` 调 `resumeAfterRestart()`**：对 `working`（agent 已不在 running）或 `paused + fault:'aborted'` 的 worker/verifier，置回 `waiting` 并补一条定向唤醒 post（复用 `interrupts` 的 10 次预算；首次发「interrupted by the Host (restart); retrying up to 10×」公告）。
+- **现在 `restore()` 调 `resumeAfterRestart()`**：对 `working`（agent 已不在 running）或 `paused + fault:'aborted'` 的 worker/verifier，置回 `waiting` 并补一条定向唤醒 post。
+- **预算跨重启有效**：计数不放在进程内存（重启即清零、崩溃循环会无限重试），而是数看板上已为该成员记过的 `interrupted by the Host` 公告；每次重启重试记一条带 `(n/10)` 的公告，第 11 次直接 `host-cancelled ×11` 停住。
 - **不碰** `user-cancelled` 与真实错误（`RATE_LIMIT…` / `TIMEOUT…` / `AUTH…`）的 paused —— 那些是刻意的停止或真实失败。
 - 协调者自己不受影响：下一次 `running` 时 `agentStatus` 会把 lead 从 paused 恢复成 working。
 
-测试 468 → **471**（新增：restart 留下的 working 被重新武装、paused+aborted 被重新武装、user-cancelled 与真实失败不被重新武装）。
+测试 468 → **472**（新增：restart 留下的 working 被重新武装、paused+aborted 被重新武装、user-cancelled 与真实失败不被重新武装、预算记在看板上跨重启有效）。
 
 ## 0.9.60 · 2026-12-24 · 正式版
 

@@ -883,18 +883,19 @@ export class SwarmRuntime {
       if (this.ctx.agents.get(m.id)?.status === 'running') continue
       const restartAborted = m.state === 'paused' && m.fault === 'aborted'
       if (m.state !== 'working' && !restartAborted) continue
-      const attempts = (this.interrupts.get(m.id) ?? 0) + 1
+      // The budget lives on the board, not in this process: `interrupts` is in-memory and a restart
+      // wipes it, so a crash loop would otherwise retry for ever. Count the notices the board
+      // already carries for this member — the same family `onEnd` announces on interruptions.
+      const attempts = board.posts.filter(p => p.kind === 'notice' && typeof p.text === 'string'
+        && p.text.startsWith(`@${m.name} interrupted by the Host`)).length + 1
       this.interrupts.set(m.id, attempts)
       if (attempts > HOST_INTERRUPT_RETRIES) {
         this.interrupts.delete(m.id)
         this.pause(root, board.id, m, `host-cancelled ×${attempts}`)
         continue
       }
-      const posts = []
-      if (attempts === 1) {
-        posts.push(note('system', [LEAD], 'notice',
-          `@${m.name} interrupted by the Host (restart); retrying up to ${HOST_INTERRUPT_RETRIES}×`))
-      }
+      const posts = [note('system', [LEAD], 'notice',
+        `@${m.name} interrupted by the Host (restart); retrying up to ${HOST_INTERRUPT_RETRIES}× (${attempts}/${HOST_INTERRUPT_RETRIES})`)]
       if (this.pending(board, m).length === 0) {
         posts.push(note('user', [m.name], 'post',
           `@${m.name} The Host restarted and dropped your run. Resume your existing assignment; do not redo work you already finished.`))

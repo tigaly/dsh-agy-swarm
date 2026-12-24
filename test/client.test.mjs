@@ -27,7 +27,6 @@ vm.runInContext(`${source.slice(start + startMarker.length, end)}\nglobalThis.pu
   commandBoardId, boardStats, filterPosts, buildGraph, recordedVerdict, nextRoundAction,
   browserStorage, normalizeWhaleTab, whaleTabStorageKey, readWhaleTab, writeWhaleTab,
   WHALE_SIDE_TAB,
-  writeConversationViewPreference,
   scrollTimelineToLatest, timelineFollowsLatest, timelineOuterScroller, timelineScroller, timelineScrollTarget,
   hexRadii, buildHoneycomb, buildMentionEdges, hexAvatarLayout,
   memberLabel, memberIdentity, memberTitle, collectDisplayNames, fillDisplayNames, withWorkerRole, objectiveTailOf,
@@ -199,18 +198,6 @@ test('per-session tab memory validates values without any URL or deep-link layer
 test('the right-sidebar tab identity is fixed and shared by the type and its body', () => {
   assert.deepEqual({ ...pure.WHALE_SIDE_TAB }, { id: 'dsh-agy-swarm', kind: 'agy-swarm', priority: 'extension' })
   assert.equal(Object.isFrozen(pure.WHALE_SIDE_TAB), true)
-})
-
-// 回退时唯一真正有效的持久化动作：写宿主自己的 View 偏好键，且不破坏已有的草稿字段。
-test('the Host conversation View preference is seeded without dropping the saved draft', () => {
-  const values = new Map([['dsh.conversation.session-A', JSON.stringify({ draft: 'keep me', view: 'chat' })]])
-  const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) }
-  assert.equal(pure.writeConversationViewPreference(storage, 'session-A'), true)
-  const saved = JSON.parse(values.get('dsh.conversation.session-A'))
-  assert.equal(saved.draft, 'keep me')
-  assert.equal(saved.view, 'agy-swarm')
-  assert.equal(pure.writeConversationViewPreference(null, 'session-A'), false)
-  assert.equal(pure.writeConversationViewPreference(storage, ''), false)
 })
 
 test('clean client payloads are accepted by the actual Host config normalizer', () => {
@@ -805,7 +792,7 @@ test('module registers settings, session conversation tab and legacy slots witho
   assert.equal(dictionaries.length, 1)
   assert.equal(dictionaries[0][0], NS)
   // 这个 ctx 没有右侧栏服务：按产品决定，整组「类型 + 正文 + 行/菜单入口」都不装。
-  assert.equal(registrations.length, 8)
+  assert.equal(registrations.length, 7)
   const bySlot = new Map()
   for (const item of registrations) {
     const entries = bySlot.get(item.injected) ?? []
@@ -822,11 +809,9 @@ test('module registers settings, session conversation tab and legacy slots witho
   assert.equal(only('settings.section').locale, NS)
   assert.equal(only('settings.section.icon').id, 'agy-swarm')
   assert.equal(bySlot.has('settings.plugins.tab'), false)
-  assert.equal(only('conversation.view').id, 'agy-swarm')
-  assert.equal(only('conversation.view').order, 20)
-  assert.equal(only('conversation.view').label(), 'tab')
-  // 主区视图保留，右侧栏是新增的第二入口，不是替换。
-  assert.equal(bySlot.get('conversation.view').length, 1)
+  // 主区不再有「鲸群」页签：入口只留右栏标签与会话行/菜单入口。
+  assert.equal(bySlot.has('conversation.view'), false)
+  assert.equal(bySlot.get('conversation.view'), undefined, 'no main view tab entry')
   assert.equal(only('conversation.chat.commandview').key, 'swarm')
   assert.equal(only('conversation.session.header.actions.subagent.footer').id, 'agy-swarm-live')
   assert.equal(only('conversation.session.panel.section').id, 'agy-swarm-panel')
@@ -1031,8 +1016,8 @@ test('session-row entries work with the real Host owner props and never rely on 
   assert.equal(dismissed, 1)
   assert.equal(harness.values.get('agy-swarm:tab:session-A'), 'messages')
   assert.deepEqual(harness.calls.at(-1), ['openTab', 'agy-swarm'])
-  // 服务齐备时入口按原样注册：id/order/locale 不变，加上 conversation.input.dock 共 13 条。
-  assert.equal(harness.registrations.length, 13)
+  // 服务齐备时入口按原样注册：id/order/locale 不变，加上 conversation.input.dock 共 12 条。
+  assert.equal(harness.registrations.length, 12)
   for (const name of ['sidebar.workspaces.session.row.action', 'sidebar.workspaces.session.menu.item']) {
     const entries = harness.registrations.filter(item => item.name === name)
     assert.deepEqual(entries.map(item => item.descriptor.id), ['agy-swarm-overview', 'agy-swarm-messages'])
@@ -1070,12 +1055,12 @@ test('a cold session waits for the right-sidebar store to be adopted before open
 })
 
 test('a failed right-sidebar open reports and hints but never navigates back to an old session', () => {
-  // 1) 服务在、openTab 持久失败：有界重试后放弃，只写偏好 + 广播失败 + 行内提示；一次导航都不发。
+  // 1) 服务在、openTab 持久失败：有界重试后放弃，只广播失败 + 行内提示；一次导航都不发。
   const broken = createSidebarHarness({ onScreen: 'warm-session', openTabFailures: Number.MAX_SAFE_INTEGER })
   broken.click(broken.entry('sidebar.workspaces.session.row.action', 'agy-swarm-overview'), { sessionId: 'warm-session' })
   assert.ok(broken.attempts.length > 1, 'bounded retry before giving up')
   assert.deepEqual(broken.calls, [], 'no openTab success and, crucially, no extra openSession')
-  assert.equal(JSON.parse(broken.values.get('dsh.conversation.warm-session')).view, 'agy-swarm', 'the next visit still gets the swarm view')
+  assert.equal(broken.values.has('dsh.conversation.warm-session'), false, 'no view tab is left to steer the next visit to')
   const fallback = broken.events.find(event => event.type === 'agy-swarm:fallback')
   assert.ok(fallback, 'the failure is surfaced instead of being silent')
   assert.match(fallback.detail.reason, /no session surface is mounted/)
@@ -1145,11 +1130,22 @@ test('without the right-sidebar services the whole right-sidebar group stays unr
     assert.equal(harness.registrations.some(item => item.name === 'sidebar.workspaces.session.menu.item'), false, `no menu entry: ${label}`)
     assert.equal(harness.registrations.some(item => item.name === 'sidebar.right.pane.tab'), false, `no pane body: ${label}`)
     assert.equal(harness.tabTypes.length, 0, `no tab type: ${label}`)
-    // 主区视图与设置页照常注册：只有右侧栏那一组缺席。
-    assert.ok(harness.registrations.some(item => item.name === 'conversation.view'), `main view stays: ${label}`)
+    // 设置页照常注册；主区「鲸群」页签本来就不再注册。
+    assert.ok(!harness.registrations.some(item => item.name === 'conversation.view'), `no main view tab: ${label}`)
+    assert.ok(harness.registrations.some(item => item.name === 'settings.section'), `settings stays: ${label}`)
+    assert.equal(harness.registrations.filter(item => item.name === 'conversation.view').length, 0, `no tab: ${label}`)
   }
-  // 两个服务都缺时：只剩 8 条与右侧栏无关的注册（含 conversation.input.dock）。
-  assert.equal(createSidebarHarness({ sidebarRight: false, tabsAvailable: false }).registrations.length, 8)
+  // 两个服务都缺时：只剩 7 条与右侧栏无关的注册（含 conversation.input.dock）。
+  assert.equal(createSidebarHarness({ sidebarRight: false, tabsAvailable: false }).registrations.length, 7)
+})
+
+test('the conversation view tab is gone and nobody steers the View preference to it', () => {
+  assert.equal(typeof pure.writeConversationViewPreference, 'undefined', 'the preference writer went with the tab')
+  assert.doesNotMatch(source, /writeConversationViewPreference\(/, 'nothing writes the removed tab as a View preference')
+  assert.doesNotMatch(source, /name: `conversation\.view`/, 'no conversation.view slot registration')
+  assert.doesNotMatch(source, /slots\.inject\(`conversation\.view`/, 'no conversation.view injection')
+  assert.doesNotMatch(source, /dsh\.conversation\.\$\{sessionId\}/, 'no per-session View preference seeding')
+  assert.doesNotMatch(source, /label: \(\) => t\(`tab`\), locale: NS \}, SessionPage\)/, 'SessionPage is no longer a conversation view')
 })
 
 test('services appearing after apply still install the type, the pane body and both entries exactly once', () => {

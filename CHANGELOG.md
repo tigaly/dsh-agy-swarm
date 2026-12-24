@@ -2,6 +2,16 @@
 
 > 关系图节点自 0.5.2 起为圆形；本文件 0.5.2 之前的条目只记录当时的实现，不代表现状。
 
+## 0.9.62 · 2026-12-24 · 正式版
+
+**去掉会话顶部的「鲸群」页签**（`conversation.view` / id `agy-swarm`）：右侧栏的「鲸群」标签已经够用，主区那一页是重复入口。入口只保留右侧栏标签与会话行/菜单入口。
+
+- 删除 `slots.inject('conversation.view', …)` 注册；`SessionPage` 仍供右侧栏正文使用（`sidePanel` 形态）。
+- 顺带删除 `writeConversationViewPreference()` —— 右栏打开失败时原先把会话的 View 偏好写向 `agy-swarm`，没有那个页签后这个偏好会把下次进入会话带到空视图。现在失败只广播 `agy-swarm:fallback` + 行内提示，不改 View 偏好。
+- 测试随行为更新：注册数 8→7 / 13→12、删掉偏好写入用例、新增"移除"断言（无 `conversation.view` 注册、无偏好写入）；`docs/ARCHITECTURE.zh.md` 同步。
+
+测试 472（删 1 条旧偏好用例、加 1 条移除断言用例）。
+
 ## 0.9.61 · 2026-12-24 · 正式版
 
 **重启之后，被中断的 worker 会自动接上**。

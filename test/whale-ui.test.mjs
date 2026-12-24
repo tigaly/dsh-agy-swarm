@@ -161,7 +161,8 @@ test('右侧栏标签复用 SessionPage 窄栏形态并保持四页签与页签�
   assert.doesNotMatch(source, /window\.location/, 'the client no longer reads the URL at all');
   // 回退：失败只上报 + 留偏好 + 行内提示，**不再导航**（用户刚点的会话必须留在原地）。
   assert.match(source, /const reportOpenFailure = \(sessionId, tab, reason\) => \{/);
-  assert.match(source, /writeConversationViewPreference\(browserStorage\(\), sessionId\)/);
+  assert.doesNotMatch(source, /writeConversationViewPreference/, 'no view tab left to prefer');
+  assert.doesNotMatch(source, /name: `conversation\.view`/, 'the conversation view tab is gone');
   assert.match(source, /dispatchWhaleEvent\(`agy-swarm:fallback`, \{ sessionId, tab, reason/);
   assert.match(source, /className: `agy-sidebar-hint`, role: `status`/);
   assert.match(source, /className: `agy-sidebar-menu-hint`, role: `status`/);

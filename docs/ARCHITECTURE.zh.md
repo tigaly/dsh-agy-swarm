@@ -89,7 +89,7 @@ flowchart LR
 Client 在 `apply()` 中注册以下 slot：
 
 - `settings.section` 与 `settings.section.icon`：独立「鲸群」设置页；
-- `conversation.view`：「概览 / 讨论板 / 成员 / 关系图」主视图；
+- 不再注册 `conversation.view`：会话顶部不再有「鲸群」页签，入口只留右侧栏标签与会话行/菜单入口；
 - RC 的 `conversation.session.header.actions.subagent.footer` 与 Alpha 的 `conversation.session.panel.section`：紧凑 LivePanel；
 - `conversation.chat.commandview`：`/swarm` 命令结果视图；
 - `conversation.input.model.options`：每会话「启用鲸群协作」开关。

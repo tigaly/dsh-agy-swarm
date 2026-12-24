@@ -152,7 +152,7 @@ test('右侧栏标签复用 SessionPage 窄栏形态并保持四页签与页签�
   assert.match(source, /className: `agy-swarm agy-session\$\{sidePanel \? ` is-side-panel` : ``\}`/);
   assert.match(source, /'data-shape': sidePanel \? `side-panel` : `main`/);
   assert.match(source, /function SessionPage\(\{ sessionId, useProjection, sidePanel = false, useTabInfo \}\)/);
-  // 主区与右栏都只读本地页签记忆；桌面版没有地址栏，URL/hash 深链层已删除。
+  // 侧栏只读本地页签记忆；桌面版没有地址栏，URL/hash 深链层已删除。
   assert.match(source, /const \[tab, setTab\] = useState\(\(\) => readWhaleTab\(browserStorage\(\), sessionId\)\)/);
   assert.match(source, /setTab\(readWhaleTab\(browserStorage\(\), sessionId\)\)/);
   assert.doesNotMatch(source, /replaceState/, 'no history rewriting: the desktop shell has no address bar');

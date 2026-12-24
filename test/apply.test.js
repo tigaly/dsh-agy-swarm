@@ -54,7 +54,9 @@ function harness(t) {
 
 test('the plugin entry registers both projections, the command, the tools and the Session observers', async t => {
   const f = harness(t)
-  await apply(f.ctx, {})
+  const returned = await apply(f.ctx, {})
+  assert.equal(returned, undefined,
+    'Cordis validates the apply return value as an effect: a value here fails the whole plugin with "Invalid effect"')
   assert.deepEqual(f.registrations, ['agySwarm', MODE_KEY])
   assert.deepEqual(f.commands.map(command => command.name), ['swarm'])
   assert.equal(f.tools.length, 7)
@@ -83,7 +85,8 @@ test('a committed user message only reaches the automatic start when the Session
 
 test('only a turn the user cancelled is recorded as one', async t => {
   const f = harness(t)
-  const { runtime } = await apply(f.ctx, {})
+  await apply(f.ctx, {})
+  const runtime = f.ctx.__agySwarmRuntime
   const end = (session, reason) => f.emit(session, { type: 'turn/end', data: { turn: 1, reason } })
 
   end(f.child.session, { kind: 'aborted', reason: { kind: 'user' } })
@@ -98,7 +101,8 @@ test('only a turn the user cancelled is recorded as one', async t => {
 
 test('the Session turn/end alone already parks a user-stopped member as such', async t => {
   const f = harness(t)
-  const { runtime } = await apply(f.ctx, {})
+  await apply(f.ctx, {})
+  const runtime = f.ctx.__agySwarmRuntime
   // The harness writes no plugin records, so stand in for the Host store and let a real board exist.
   let seq = 1000
   runtime.appendRecord = (session, type, data) => {

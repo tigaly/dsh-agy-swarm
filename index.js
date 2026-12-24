@@ -218,6 +218,7 @@ export async function apply(ctx, config) {
       rt.cancelledByUser(owner.root, owner.member.id) ? 'user-cancelled' : detail))
   }, global)
   for (const agent of ctx.agents.list()) rt.restore(agent)
-  // 接线（谁在什么时候记下用户取消）没有别的观察面，交给测试用。
-  return { runtime: rt }
+  // Cordis 会把 apply 的返回值当 effect 校验：返回 { runtime } 会让整个插件加载失败
+  //（"Invalid effect"，2026-12-24 重启后实测）。观察面挂在 ctx 上，apply 不返回值。
+  ctx.__agySwarmRuntime = rt
 }

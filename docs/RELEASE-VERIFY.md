@@ -50,6 +50,7 @@ npm run install:hooks      # 写入 .git/hooks/pre-push（失败关闭）
 | 5 | **npm 传播延迟**：`npm publish` 后立刻装会拿到旧包 | 用 `npm view <pkg>@<ver> version` 轮询，别信 dist-tags |
 | 6 | **profile 装的是哪个来源**：本仓库走 registry，`@tigaly/dsh-ecpan-*` 走本地 `file:` tgz | 改完 `package.json` 的版本要同步对应的 `file:` 路径，再 `pnpm install --no-frozen-lockfile`（**绝不用 `--force`**） |
 | 7 | **装盘副本与仓库不一致** | 装完比对：`fs.readFileSync(installed) === fs.readFileSync(repo)`，逐字节 |
+| 8 | **插件在宿主里没加载**：0.9.58 的 `apply()` 返回了 `{ runtime }`（为测试方便），Cordis 把返回值当 effect 校验 → `fiberPhase: failed / Invalid effect`，重启后所有鲸群工具消失；463 项测试与发版闸门全绿也没发现（测试 harness 不跑 Cordis 校验） | 装盘并重启后查宿主：`plugin_manager list_plugins` 找到 `include:agy-swarm`，`fiberPhase` 必须是 `active`；`failed` 就看 `diagnostic`。单元测试绿 ≠ 插件能加载 |
 
 ## 每次发版的机械检查
 

@@ -2,6 +2,18 @@
 
 > 关系图节点自 0.5.2 起为圆形；本文件 0.5.2 之前的条目只记录当时的实现，不代表现状。
 
+## 0.9.59 · 2026-12-24 · 正式版
+
+**修回 0.9.58 把插件加载弄挂的问题**：装 0.9.58 并重启后，鲸群插件在宿主里 `fiberPhase: failed`、诊断 `Invalid effect`，所有鲸群工具消失（会话里只剩核心工具）。
+
+- **根因**：0.9.58 为了让测试拿到 runtime，在 `index.js` 的 `apply()` 末尾写了 `return { runtime: rt }`。Cordis 会把 apply 的返回值当作 effect 校验，`{ runtime }` 不合法，整个插件加载失败。
+- **为什么没拦住**：463 项测试全绿、发版闸门全绿——测试里的 harness 不跑 Cordis 的 effect 校验。只有真机重启加载才暴露。
+- **修法**：`apply()` 不返回值；观察面改为 `ctx.__agySwarmRuntime = rt`，测试从 `f.ctx.__agySwarmRuntime` 取。
+- **新增守卫**：第一条 apply 测试断言 `await apply(...) === undefined`，并写明原因（返回值会被当 effect）。
+- **新增坑位**（`docs/RELEASE-VERIFY.md`）：发版后必须确认插件在宿主里真的加载了——`plugin_manager list_plugins` 查该条目的 `fiberPhase` 是否为 `active`，`failed` 时看 `diagnostic`。单元测试绿不等于插件能加载。
+
+测试 463（不变，新增 1 条断言）。
+
 ## 0.9.58 · 2026-12-24 · 正式版
 
 **用户直接停止某个成员时，那个成员会被暂停而不是自动续跑。**

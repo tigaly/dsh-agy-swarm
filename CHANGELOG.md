@@ -37,7 +37,8 @@
 - **修改**：`stopReason` 命中 `aborted / cancelled / canceled / interrupted / timeout` 时按宿主中断处理——成员回到 `waiting`、清空 `fault`，由已有的 `setImmediate(deliver)` 把待办续上；连续中断 10 次以内都这样重试，第 11 次才暂停并把原因写成 `host-cancelled ×11`。
 - **公告只在首次和末次发**：`@x interrupted by the Host (aborted); retrying up to 10×` 与 `@x paused: host-cancelled ×11`，中间静默。
 - **计数放内存 Map**（成员 id → 连续中断次数），一次 `completed` 结束即清零；不新增 board 字段，老会话与投影不受影响。
-- **已有的保护不变**：`phase !== 'active'`（停止本轮）直接返回、`state === 'killed'` 跳过——用户主动停止的成员不会被重新拉起来。
+- **已有的保护不变**：`phase !== 'active'`（`swarm_stop` / 界面「停止本轮」）直接返回、`state === 'killed'` 跳过——这两种停止不会把成员重新拉起来。
+- **已知限制（未修）**：DSH 把「宿主取消」与「用户取消」都报成同一个 `aborted`，插件无法区分。**用 DSH 原生的停止生成按钮取消协调者那一轮时，被牵连的子代理会被当作宿主中断并自动续跑（最多 10 次）**。要区分需要宿主给出更细的中止原因；在那之前，停一个成员请用「停止本轮」或 `swarm_manage` 移除，别用原生停止。
 - **测试**：新增 2 条用例（首次中断回到 `waiting` 且只发一次公告、10 次预算内保持静默、第 11 次暂停；`completed` 清零预算）。446 → **448** 项通过，release 闸门（真实 Edge）全绿。
 
 ## 0.9.55 · 2026-12-23 · 正式版

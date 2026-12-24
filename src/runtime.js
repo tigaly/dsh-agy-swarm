@@ -714,13 +714,39 @@ export class SwarmRuntime {
    * coordinated stop would report it on the root's. Accept both ids: the member id is the path the
    * Host actually takes today, and the root id keeps a coordinated stop working if the Host ever
    * starts cancelling children with it.
+   *
+   * The window is closed on the left: an edge stamped before the cancellation (`at < cancelledAt`)
+   * does not count, so a microtask that runs late cannot turn an earlier failure into a user stop.
+   * Expired entries are dropped here. This is a pure test; consumption happens in onEnd.
    */
   cancelledByUser(root, memberId, at = Date.now()) {
     for (const id of [memberId, root?.session?.header?.id]) {
       const cancelledAt = this.userCancels.get(id)
-      if (cancelledAt !== undefined && at - cancelledAt <= USER_CANCEL_WINDOW_MS) return true
+      if (cancelledAt === undefined) continue
+      if (at < cancelledAt) continue
+      if (at - cancelledAt > USER_CANCEL_WINDOW_MS) { this.userCancels.delete(id); continue }
+      return true
     }
     return false
+  }
+
+  /**
+   * One-shot form used by `onEnd`: the settlement that follows the user's stop consumes the
+   * record, so a later interruption of the same member inside the window is no longer read as
+   * "the user cancelled this". The generic `turn/end` pause only reads the record — the
+   * `subagent/end` that arrives right after still needs it to choose "park" over "retry".
+   */
+  consumeUserCancel(root, memberId, at = Date.now()) {
+    let hit = false
+    for (const id of [memberId, root?.session?.header?.id]) {
+      const cancelledAt = this.userCancels.get(id)
+      if (cancelledAt === undefined) continue
+      if (at < cancelledAt) continue
+      if (at - cancelledAt > USER_CANCEL_WINDOW_MS) { this.userCancels.delete(id); continue }
+      this.userCancels.delete(id)
+      hit = true
+    }
+    return hit
   }
 
   background(promise) {
@@ -764,7 +790,7 @@ export class SwarmRuntime {
         // The Host cancelled the run: keep the member deliverable and let the retry tail below
         // re-drive it. Announce the first attempt and the final give-up, stay quiet in between.
         this.settledRuns.set(info.id, info.runId)
-        if (this.cancelledByUser(root, m.id)) {
+        if (this.consumeUserCancel(root, m.id)) {
           // The user stopped this turn on purpose. Resuming would fight them: park the member and
           // let a fresh instruction wake it.
           this.interrupts.delete(m.id)

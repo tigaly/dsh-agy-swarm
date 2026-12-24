@@ -128,3 +128,30 @@ test('the Session turn/end alone already parks a user-stopped member as such', a
   assert.equal(parked.fault, 'user-cancelled',
     'the first pause has to carry the user reason, because pause() never overwrites one')
 })
+
+test('a recorded user cancel only relabels an aborted turn, never a real failure', async t => {
+  const f = harness(t)
+  await apply(f.ctx, {})
+  const runtime = f.ctx.__agySwarmRuntime
+  let seq = 1000
+  runtime.appendRecord = (session, type, data) => {
+    f.states.set('agySwarm', projection.apply(f.states.get('agySwarm'),
+      { seq: seq++, type, ignorable: true, data: structuredClone(data) }))
+  }
+  runtime.start(f.root, 'Verify the parser', [])
+  const boardId = runtime.board(f.root).id
+  await runtime.publish(f.root, boardId,
+    plan(runtime.board(f.root), { workers: [{ name: 'left', brief: 'Read left.md' }] }))
+  const left = byName(runtime.board(f.root), 'left')
+  const childSession = { id: left.id, header: { id: left.id, origin: 'subagent', parentSession: 'root' } }
+  f.ctx.agents.get = id => id === 'root' ? f.root : id === left.id ? { id: left.id, session: childSession } : undefined
+
+  // The user stopped something within the window, but THIS turn ended with a provider error.
+  runtime.noteUserCancel(left.id)
+  f.emit(childSession, { type: 'turn/end', data: { turn: 1, reason: { kind: 'error', error: { code: 'RATE_LIMIT', message: '429' } } } })
+  for (let tick = 0; tick < 3; tick++) await new Promise(resolve => setImmediate(resolve))
+
+  const parked = runtime.board(f.root).members.find(member => member.id === left.id)
+  assert.equal(parked.state, 'paused')
+  assert.equal(parked.fault, 'RATE_LIMIT 429', 'an unrelated failure must keep its own reason')
+})

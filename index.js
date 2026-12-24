@@ -215,7 +215,7 @@ export async function apply(ctx, config) {
     // pause() is idempotent, so the reason has to be right HERE — otherwise a user stop is
     // announced as a plain abort and the later user-cancelled pause is swallowed.
     rt.later(() => rt.pause(owner.root, owner.board.id, owner.member,
-      rt.cancelledByUser(owner.root, owner.member.id) ? 'user-cancelled' : detail))
+      reason.kind === 'aborted' && rt.cancelledByUser(owner.root, owner.member.id) ? 'user-cancelled' : detail))
   }, global)
   for (const agent of ctx.agents.list()) rt.restore(agent)
   // Cordis 会把 apply 的返回值当 effect 校验：返回 { runtime } 会让整个插件加载失败

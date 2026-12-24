@@ -2,7 +2,7 @@
 // 临时仓库建在系统临时目录（体积只有几十 KB，随测试结束删除）。
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -77,4 +77,26 @@ test('recording an unknown commit refuses instead of writing a useless record', 
   const result = r.gate(['--record', 'f'.repeat(40), '--by', 'accept-test'])
   assert.equal(result.status, 1)
   assert.match(result.stderr, /提交不存在/)
+})
+
+test('a record needs a verifier name, not an anonymous entry', t => {
+  const r = repo(t)
+  const result = r.gate(['--record', r.head, '--note', 'no by'])
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /--by/)
+  assert.equal(r.gate([]).status, 1, 'the refusal must not leave a record behind')
+})
+
+test('a dirty worktree blocks the release gate even with a record', t => {
+  const r = repo(t)
+  r.record(r.head)
+  assert.equal(r.gate([]).status, 0)
+
+  // npm packs the worktree, not the commit: uncommitted content has never been verified.
+  r.git(['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'two'])
+  r.record(r.git(['rev-parse', 'HEAD']).stdout.trim())
+  writeFileSync(join(r.dir, 'uncommitted.txt'), 'probe\n')
+  const blocked = r.gate([])
+  assert.equal(blocked.status, 1)
+  assert.match(blocked.stderr, /未提交改动/)
 })

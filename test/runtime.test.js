@@ -105,25 +105,26 @@ test('a Host cancellation re-queues the member instead of pausing it', async t =
   const f = fixture(t)
   await f.publish(plan(f.read(), two))
   const left = byName(f.read(), 'left')
-  const end = reason => f.rt.onEnd({ parentSessionId: f.root.id, id: left.id, runId: 'r1', stopReason: reason })
+  // 每次中断都是一个独立的 run，runId 不同；同一个 runId 的重复 end 另有去重用例。
+  const end = (reason, runId) => f.rt.onEnd({ parentSessionId: f.root.id, id: left.id, runId, stopReason: reason })
   const notices = () => f.read().posts.filter(post => post.kind === 'notice').map(post => post.text)
   const retryAnnouncements = () => notices().filter(text => text.includes('retrying up to 10×')).length
 
   // DSH reports `aborted` for a cancelled parent turn or an idle provider stream. That is not this
   // member's failure: it stays deliverable so the end-of-turn retry re-drives it.
-  end('aborted')
+  end('aborted', 'r1')
   assert.equal(byName(f.read(), 'left').state, 'waiting')
   assert.equal(f.read().members.find(member => member.id === left.id).fault, '')
   assert.equal(retryAnnouncements(), 1, 'the first interruption is announced')
   assert.equal(notices().filter(text => text.includes('paused:')).length, 0)
 
   // The rest of the budget stays quiet.
-  for (let attempt = 2; attempt <= 10; attempt += 1) end('aborted')
+  for (let attempt = 2; attempt <= 10; attempt += 1) end('aborted', `r${attempt}`)
   assert.equal(byName(f.read(), 'left').state, 'waiting')
   assert.equal(retryAnnouncements(), 1, 'middle retries do not post')
 
   // Only the give-up parks the member, and it says why.
-  end('aborted')
+  end('aborted', 'r11')
   const parked = f.read().members.find(member => member.id === left.id)
   assert.equal(parked.state, 'paused')
   assert.equal(parked.fault, 'host-cancelled ×11')
@@ -134,17 +135,47 @@ test('a completed run clears the interruption budget', async t => {
   const f = fixture(t)
   await f.publish(plan(f.read(), two))
   const left = byName(f.read(), 'left')
-  const end = reason => f.rt.onEnd({ parentSessionId: f.root.id, id: left.id, runId: 'r1', stopReason: reason })
+  const end = (reason, runId) => f.rt.onEnd({ parentSessionId: f.root.id, id: left.id, runId, stopReason: reason })
   const retryAnnouncements = () => f.read().posts
     .filter(post => post.kind === 'notice' && post.text.includes('retrying up to 10×')).length
 
-  end('aborted')
+  end('aborted', 'r1')
   assert.equal(retryAnnouncements(), 1)
-  end('completed')
+  end('completed', 'r2')
   assert.equal(byName(f.read(), 'left').state, 'waiting')
-  end('aborted')
+  end('aborted', 'r3')
   assert.equal(byName(f.read(), 'left').state, 'waiting')
   assert.equal(retryAnnouncements(), 2, 'a completed run makes the next interruption a first one again')
+})
+
+test('an interrupted member with an empty outbox is actually re-armed', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two))
+  const left = byName(f.read(), 'left')
+  assert.equal(left.started, true, 'the member already consumed its brief')
+  const before = f.sent.length
+
+  f.rt.onEnd({ parentSessionId: f.root.id, id: left.id, runId: 'r1', stopReason: 'aborted' })
+  const wake = f.read().posts.filter(post => post.kind === 'post' && post.to?.includes('left'))
+  assert.equal(wake.length, 1, 'a wake-up post addresses the interrupted member')
+
+  await f.rt.deliver(f.root, f.read().id)
+  assert.ok(f.sent.length > before, 'the cancelled work is actually re-sent, not just marked waiting')
+  assert.equal(f.sent.at(-1).id, left.id)
+})
+
+test('a duplicated end edge does not spend two retries', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two))
+  const left = byName(f.read(), 'left')
+  const end = () => f.rt.onEnd({ parentSessionId: f.root.id, id: left.id, runId: 'r1', stopReason: 'aborted' })
+
+  end()
+  end()
+  end()
+  const announced = f.read().posts.filter(post => post.kind === 'notice' && post.text.includes('retrying up to 10×'))
+  assert.equal(announced.length, 1, 'the same run settles once, so the budget is spent once')
+  assert.equal(byName(f.read(), 'left').state, 'waiting')
 })
 
 test('switchModel rejects a blocked identical route before the fast path or host selection', async t => {

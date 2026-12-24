@@ -117,7 +117,8 @@
     "release:check": "node tools/guard-shortcuts.mjs --require-diff && node tools/check-metadata.mjs && node tools/browser-check.mjs && node tools/release-check.mjs",
     "preview": "node tools/preview/render.mjs",
     "push:api": "node tools/api-push.mjs",
-    "prepublishOnly": "node tools/require-acceptance.mjs --release"
+    "prepublishOnly": "node tools/require-acceptance.mjs --release",
+    "install:hooks": "node tools/install-hooks.mjs"
   },
   "keywords": [
     "dsh-plugin",

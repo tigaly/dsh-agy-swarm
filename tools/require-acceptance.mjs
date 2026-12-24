@@ -110,12 +110,21 @@ function record(sha, by, note) {
     process.exitCode = 1
     return
   }
+  if (!by) {
+    // 没有验收者名字的记录等于没有记录：谁写的都不知道，事后无法追溯。
+    process.stderr.write('✗ --record 必须带 --by <验收者>（例如 --by accept-0957）\n')
+    process.exitCode = 1
+    return
+  }
+  if (!note) {
+    process.stderr.write('⚠️  --note 为空：记录里只剩 commit 与时间，复核时看不出结论。\n')
+  }
   const dir = acceptDir()
   mkdirSync(dir, { recursive: true })
   const payload = {
     commit: sha,
     verifiedAt: new Date().toISOString(),
-    by: by ?? 'unknown',
+    by,
     note: note ?? '',
   }
   writeFileSync(recordPath(sha), `${JSON.stringify(payload, null, 2)}\n`)
@@ -174,5 +183,11 @@ if (argv.includes('--list')) {
 } else {
   const head = git(['rev-parse', 'HEAD'])
   if (SKIP) skipNotice('本次发布')
-  else assertAccepted([head])
+  else {
+    // npm 打包的是工作树，不是提交：脏工作树等于发布一份没人验过的代码。
+    const dirty = git(['status', '--porcelain'])
+    if (dirty) {
+      blocked(head, '工作树有未提交改动。npm 打包工作树，只凭 HEAD 的验收记录不能发布')
+    } else assertAccepted([head])
+  }
 }

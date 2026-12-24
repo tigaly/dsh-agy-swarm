@@ -23,6 +23,22 @@ node tools/require-acceptance.mjs --list
 
 应急放行只有两条路，且必须在答复里说明：`DSH_SKIP_ACCEPT=1`，或 `git push --no-verify`。
 
+**钩子要装**：`.git/hooks` 不进版本库，新 clone / 换机器后跑一次
+
+```sh
+npm run install:hooks      # 写入 .git/hooks/pre-push（失败关闭）
+```
+
+**闸门的三种拒绝**（都实测过）：
+
+| 情形 | 结果 |
+|---|---|
+| 没有该提交的记录 | 拒绝，并打印要跑的命令 |
+| `--record` 没带 `--by` | 拒绝，且不留下记录文件 |
+| 工作树有未提交改动 | 拒绝——npm 打包的是工作树，脏内容没人验过 |
+
+`pre-push` 是**失败关闭**的：`tools/require-acceptance.mjs` 缺失时直接拒绝推送，不静默放行。
+
 ## 历史坑位（每条都曾真实发生过）
 
 | # | 坑 | 检查方式 |

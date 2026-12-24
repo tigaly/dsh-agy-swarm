@@ -4,7 +4,30 @@
 
 ## 0.9.57 · 2026-12-24 · 正式版
 
-**只修行尾符**：`src/runtime.js` 与 `test/runtime.test.js` 在 0.9.56 里被写成 CRLF 提交（仓库其余文件一律 LF），导致整文件显示为改动。本条还原为 LF，代码逻辑与 0.9.56 完全一致；之所以补一版，是为了让 npm 上的包与仓库源码一致（0.9.56 的 tarball 里这两个文件带 CRLF）。
+**宿主中断后的自动续跑真正生效**，并修掉 0.9.56 里三处名不副实的地方；同时新增发版前的独立验收闸门。
+
+**0.9.56 的问题（被独立验收抓出来）**
+
+- **只改状态，没有真续跑**：中断分支只把成员置 `waiting`，而 `deliver()` 只调度 outbox 非空的成员。被取消的那次工作，成员早把简报消费完（cursor 已到位），于是永远静默 `waiting`——"retrying up to 10×" 是空头支票，预算也到不了第 11 次。
+- **重复 end 重复计数**：epoch 在第一次 end 就删掉，同一 run 的重复 end 会再花一次预算。
+- **计数漏清**：`pause()`、`cancelMember()`、`remove()`、`close()` 都不清 `interrupts`，成员在"中断 N 次 → 失败暂停 → 被唤醒"之后，下次中断的计数从 N+1 开始，可能被过早暂停。
+
+**修法**
+
+- 中断时若 outbox 为空，补一条**定向唤醒 post**（和手动 resume 走同一条路，`recoverMember` 的既有做法），由投递层把它真正发出去；outbox 本来就有积压时不重复补。
+- 用 `settledRuns`（成员 id → 最近结束的 runId）挡掉同一 run 的重复 end。
+- `pause()` 与 `cancelMember()`（`remove`/`close` 都经过它）清掉计数。
+
+**发版闸门**
+
+- `tools/require-acceptance.mjs`：只认 `.git/accept/<sha>.json`。默认/`--release` 校验 HEAD **且要求工作树干净**（npm 打包的是工作树）；`--pre-push` 校验本次推送的每个 ref，删除远端 ref 不拦；`--record` 必须带 `--by`。
+- `.git/hooks/pre-push`：**失败关闭**——脚本缺失就拒绝推送，不再静默放行；`npm run install:hooks` 安装（`.git/hooks` 不进版本库）。
+- `package.json` 的 `prepublishOnly` 走同一闸门。
+- `docs/RELEASE-VERIFY.md` 把踩过的坑写成检查项：行尾符被改、绝对路径过期、图标按包+版本缓存、预览快照与版本号耦合、npm 传播延迟、profile 来源、装盘副本逐字节比对。
+
+**行尾符**：0.9.56 把 `src/runtime.js` 与 `test/runtime.test.js` 写成了 CRLF（仓库其余一律 LF），已在 39a8e33 还原；本版 tarball 与仓库源码一致。
+
+测试 448 → **457** 项（新增：中断后真的重新投递、重复 end 不重复计数、闸门要求 `--by`、脏工作树拦住发布）。
 
 ## 0.9.56 · 2026-12-24 · 正式版
 

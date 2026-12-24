@@ -151,6 +151,8 @@ export class SwarmRuntime {
     this.epochs = new Map()
     // Consecutive Host interruptions per member id; cleared by a completed run or a real failure.
     this.interrupts = new Map()
+    // The last settled run per member id, so a duplicated end event is not counted twice.
+    this.settledRuns = new Map()
     this.lifetime = new AbortController()
     // 自动建队那一轮的说明：不再发一条 user 消息插队，而是作为系统提示的一部分交给协调者。
     this.roundNotes = new Map()
@@ -675,6 +677,8 @@ export class SwarmRuntime {
     const board = this.current(root, id)
     const latest = board?.members.find(m => m.id === member.id)
     if (!latest || ['paused', 'killed'].includes(latest.state)) return
+    // Parked means a human decides next; a stale interruption count must not shorten the next budget.
+    this.interrupts.delete(member.id)
     this.change(root, id, {
       update: [{ id: member.id, state: 'paused', fault: reason }],
       posts: [note('system', member.role === 'coordinator' ? [] : [LEAD], 'notice', `@${member.name} paused: ${reason}`)],
@@ -711,30 +715,43 @@ export class SwarmRuntime {
     if (board?.phase !== 'active') return
     const m = board.members.find(m => m.id === info.id)
     const epoch = this.epochs.get(info.id)
+    // A duplicated end edge for a run already settled must not spend another retry.
+    if (m && info.runId !== undefined && this.settledRuns.get(info.id) === info.runId) return
     if (m && m.state !== 'killed' && (!epoch?.runId || epoch.runId === info.runId)) {
       this.epochs.delete(info.id)
       if (info.stopReason === 'completed') {
         this.interrupts.delete(m.id)
+        this.settledRuns.set(info.id, info.runId)
         this.change(root, board.id, { update: [{ id: m.id, state: 'waiting' }] })
       } else if (HOST_INTERRUPTED.has(info.stopReason)) {
         // The Host cancelled the run: keep the member deliverable and let the retry tail below
         // re-drive it. Announce the first attempt and the final give-up, stay quiet in between.
         const attempts = (this.interrupts.get(m.id) ?? 0) + 1
         this.interrupts.set(m.id, attempts)
+        this.settledRuns.set(info.id, info.runId)
         if (attempts > HOST_INTERRUPT_RETRIES) {
           this.interrupts.delete(m.id)
           this.pause(root, board.id, m, `host-cancelled ×${attempts}`)
         } else {
+          const posts = []
+          if (attempts === 1) {
+            posts.push(note('system', m.role === 'coordinator' ? [] : [LEAD], 'notice',
+              `@${m.name} interrupted by the Host (${info.stopReason}); retrying up to ${HOST_INTERRUPT_RETRIES}×`))
+          }
+          // A cancelled run leaves nothing in the outbox — the member already consumed its brief.
+          // Waiting alone would wait forever, so re-arm it the same way a manual resume does.
+          if (m.role !== 'coordinator' && this.pending(board, m).length === 0) {
+            posts.push(note('user', [m.name], 'post',
+              `@${m.name} The Host cancelled your run (${info.stopReason}). Resume your existing assignment; do not redo work you already finished.`))
+          }
           this.change(root, board.id, {
             update: [{ id: m.id, state: 'waiting', fault: '' }],
-            ...(attempts === 1 && {
-              posts: [note('system', m.role === 'coordinator' ? [] : [LEAD], 'notice',
-                `@${m.name} interrupted by the Host (${info.stopReason}); retrying up to ${HOST_INTERRUPT_RETRIES}×`)],
-            }),
+            ...(posts.length > 0 && { posts }),
           })
         }
       } else {
         this.interrupts.delete(m.id)
+        this.settledRuns.set(info.id, info.runId)
         this.pause(root, board.id, m, info.stopReason)
       }
     }
@@ -831,6 +848,8 @@ export class SwarmRuntime {
   cancelMember(root, id, member) {
     this.scheduler.cancel(root, id, member.id)
     this.epochs.delete(member.id)
+    this.interrupts.delete(member.id)
+    this.settledRuns.delete(member.id)
     if (isChild(member)) this.ctx.subagents.interrupt(member.id, { kind: 'ancestor', agent: root })
   }
 

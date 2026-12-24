@@ -122,6 +122,19 @@ function isStaffingDiagnosable(error) {
 }
 const faultText = error => String(error?.message ?? error).slice(0, 400)
 
+/**
+ * A run the Host cancelled is not the member's own failure.
+ *
+ * DSH reports the same `aborted` whether the member failed, a parent turn was cancelled, or the
+ * provider stream went idle past its 300 s budget. Parking the member there loses work that the
+ * member never got a chance to do, so an interrupted run is re-queued instead: the member stays
+ * deliverable and the end-of-turn retry re-drives it. Only repeated interruptions park it.
+ */
+const HOST_INTERRUPTED = new Set(['aborted', 'cancelled', 'canceled', 'interrupted', 'timeout'])
+
+/** Consecutive Host interruptions tolerated before the member is parked for a human to resume. */
+const HOST_INTERRUPT_RETRIES = 10
+
 export class SwarmRuntime {
   constructor(ctx, projection, quietMs, appendRecord, getConfig = () => ({})) {
     this.ctx = ctx
@@ -136,6 +149,8 @@ export class SwarmRuntime {
     // 测试可以把它调小；默认 5 秒防抖。
     this.batchDebounceMs = DELIVERY_BATCH_DEBOUNCE_MS
     this.epochs = new Map()
+    // Consecutive Host interruptions per member id; cleared by a completed run or a real failure.
+    this.interrupts = new Map()
     this.lifetime = new AbortController()
     // 自动建队那一轮的说明：不再发一条 user 消息插队，而是作为系统提示的一部分交给协调者。
     this.roundNotes = new Map()
@@ -699,8 +714,29 @@ export class SwarmRuntime {
     if (m && m.state !== 'killed' && (!epoch?.runId || epoch.runId === info.runId)) {
       this.epochs.delete(info.id)
       if (info.stopReason === 'completed') {
+        this.interrupts.delete(m.id)
         this.change(root, board.id, { update: [{ id: m.id, state: 'waiting' }] })
-      } else this.pause(root, board.id, m, info.stopReason)
+      } else if (HOST_INTERRUPTED.has(info.stopReason)) {
+        // The Host cancelled the run: keep the member deliverable and let the retry tail below
+        // re-drive it. Announce the first attempt and the final give-up, stay quiet in between.
+        const attempts = (this.interrupts.get(m.id) ?? 0) + 1
+        this.interrupts.set(m.id, attempts)
+        if (attempts > HOST_INTERRUPT_RETRIES) {
+          this.interrupts.delete(m.id)
+          this.pause(root, board.id, m, `host-cancelled ×${attempts}`)
+        } else {
+          this.change(root, board.id, {
+            update: [{ id: m.id, state: 'waiting', fault: '' }],
+            ...(attempts === 1 && {
+              posts: [note('system', m.role === 'coordinator' ? [] : [LEAD], 'notice',
+                `@${m.name} interrupted by the Host (${info.stopReason}); retrying up to ${HOST_INTERRUPT_RETRIES}×`)],
+            }),
+          })
+        }
+      } else {
+        this.interrupts.delete(m.id)
+        this.pause(root, board.id, m, info.stopReason)
+      }
     }
     // Retry parked requests only after DSH has finished releasing this residency.
     setImmediate(() => this.background(this.deliver(root, board.id)))

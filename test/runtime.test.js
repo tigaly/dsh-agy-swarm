@@ -101,6 +101,52 @@ test('model failure pauses once; a fresh directed post wakes that member', async
   assert.equal(f.sent[0].id, left.id)
 })
 
+test('a Host cancellation re-queues the member instead of pausing it', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two))
+  const left = byName(f.read(), 'left')
+  const end = reason => f.rt.onEnd({ parentSessionId: f.root.id, id: left.id, runId: 'r1', stopReason: reason })
+  const notices = () => f.read().posts.filter(post => post.kind === 'notice').map(post => post.text)
+  const retryAnnouncements = () => notices().filter(text => text.includes('retrying up to 10×')).length
+
+  // DSH reports `aborted` for a cancelled parent turn or an idle provider stream. That is not this
+  // member's failure: it stays deliverable so the end-of-turn retry re-drives it.
+  end('aborted')
+  assert.equal(byName(f.read(), 'left').state, 'waiting')
+  assert.equal(f.read().members.find(member => member.id === left.id).fault, '')
+  assert.equal(retryAnnouncements(), 1, 'the first interruption is announced')
+  assert.equal(notices().filter(text => text.includes('paused:')).length, 0)
+
+  // The rest of the budget stays quiet.
+  for (let attempt = 2; attempt <= 10; attempt += 1) end('aborted')
+  assert.equal(byName(f.read(), 'left').state, 'waiting')
+  assert.equal(retryAnnouncements(), 1, 'middle retries do not post')
+
+  // Only the give-up parks the member, and it says why.
+  end('aborted')
+  const parked = f.read().members.find(member => member.id === left.id)
+  assert.equal(parked.state, 'paused')
+  assert.equal(parked.fault, 'host-cancelled ×11')
+  assert.equal(notices().filter(text => text.includes('paused: host-cancelled ×11')).length, 1)
+})
+
+test('a completed run clears the interruption budget', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two))
+  const left = byName(f.read(), 'left')
+  const end = reason => f.rt.onEnd({ parentSessionId: f.root.id, id: left.id, runId: 'r1', stopReason: reason })
+  const retryAnnouncements = () => f.read().posts
+    .filter(post => post.kind === 'notice' && post.text.includes('retrying up to 10×')).length
+
+  end('aborted')
+  assert.equal(retryAnnouncements(), 1)
+  end('completed')
+  assert.equal(byName(f.read(), 'left').state, 'waiting')
+  end('aborted')
+  assert.equal(byName(f.read(), 'left').state, 'waiting')
+  assert.equal(retryAnnouncements(), 2, 'a completed run makes the next interruption a first one again')
+})
+
 test('switchModel rejects a blocked identical route before the fast path or host selection', async t => {
   const f = fixture(t)
   await f.publish(plan(f.read(), two))

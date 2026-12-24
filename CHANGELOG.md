@@ -2,6 +2,17 @@
 
 > 关系图节点自 0.5.2 起为圆形；本文件 0.5.2 之前的条目只记录当时的实现，不代表现状。
 
+## 0.9.56 · 2026-12-24 · 正式版
+
+**被宿主取消不再等于成员失败**：子代理被中止后自动续跑，不再一律暂停。
+
+- **现象**：网关抖动时 DSH 的模型流会长时间无数据（日志里是 `pi-ai stream idle timeout after 300000ms`），宿主因此取消在跑的子会话，`turn/end` 报 `aborted`（内层原因 `parent`）。插件在 `onEnd` 里只认 `completed`，其余一律 `pause`，于是成员被标成 `paused: aborted` 并贴公告——尽管它一步都没走错，只是被殃及。
+- **修改**：`stopReason` 命中 `aborted / cancelled / canceled / interrupted / timeout` 时按宿主中断处理——成员回到 `waiting`、清空 `fault`，由已有的 `setImmediate(deliver)` 把待办续上；连续中断 10 次以内都这样重试，第 11 次才暂停并把原因写成 `host-cancelled ×11`。
+- **公告只在首次和末次发**：`@x interrupted by the Host (aborted); retrying up to 10×` 与 `@x paused: host-cancelled ×11`，中间静默。
+- **计数放内存 Map**（成员 id → 连续中断次数），一次 `completed` 结束即清零；不新增 board 字段，老会话与投影不受影响。
+- **已有的保护不变**：`phase !== 'active'`（停止本轮）直接返回、`state === 'killed'` 跳过——用户主动停止的成员不会被重新拉起来。
+- **测试**：新增 2 条用例（首次中断回到 `waiting` 且只发一次公告、10 次预算内保持静默、第 11 次暂停；`completed` 清零预算）。446 → **448** 项通过，release 闸门（真实 Edge）全绿。
+
 ## 0.9.55 · 2026-12-23 · 正式版
 
 **插件图标换成角色立绘同源的小鲸鱼**（设计：**@弥莫薇**），详情页预览同步，README 去掉历史版本细节。

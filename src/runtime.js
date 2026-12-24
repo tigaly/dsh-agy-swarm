@@ -716,8 +716,9 @@ export class SwarmRuntime {
    * starts cancelling children with it.
    *
    * The window is closed on the left: an edge stamped before the cancellation (`at < cancelledAt`)
-   * does not count, so a microtask that runs late cannot turn an earlier failure into a user stop.
-   * Expired entries are dropped here. This is a pure test; consumption happens in onEnd.
+   * does not count. `at` is the event's own time wherever one exists — a Session `turn/end` carries
+   * `event.time`; `subagent/end` (`SubagentRunEndInfo`) has no timestamp, so `onEnd` falls back to
+   * the processing time. Expired entries are dropped here. Pure test; consumption happens in onEnd.
    */
   cancelledByUser(root, memberId, at = Date.now()) {
     for (const id of [memberId, root?.session?.header?.id]) {
@@ -731,22 +732,31 @@ export class SwarmRuntime {
   }
 
   /**
-   * One-shot form used by `onEnd`: the settlement that follows the user's stop consumes the
-   * record, so a later interruption of the same member inside the window is no longer read as
-   * "the user cancelled this". The generic `turn/end` pause only reads the record — the
-   * `subagent/end` that arrives right after still needs it to choose "park" over "retry".
+   * Form used by `onEnd`. Only a member's own stamp is one-shot: the settlement that follows the
+   * user's stop consumes it, so a later interruption of that member inside the window is no longer
+   * read as "the user cancelled this". A stamp on the root Session is shared by every member that
+   * stop took down, so it is never consumed — the first settlement must not take it away from the
+   * rest. The generic `turn/end` pause only reads the record — the `subagent/end` that arrives right
+   * after still needs it to choose "park" over "retry".
    */
   consumeUserCancel(root, memberId, at = Date.now()) {
-    let hit = false
-    for (const id of [memberId, root?.session?.header?.id]) {
-      const cancelledAt = this.userCancels.get(id)
-      if (cancelledAt === undefined) continue
-      if (at < cancelledAt) continue
-      if (at - cancelledAt > USER_CANCEL_WINDOW_MS) { this.userCancels.delete(id); continue }
-      this.userCancels.delete(id)
-      hit = true
+    const own = this.userCancels.get(memberId)
+    if (own !== undefined) {
+      if (at >= own && at - own <= USER_CANCEL_WINDOW_MS) {
+        this.userCancels.delete(memberId)
+        return true
+      }
+      if (at - own > USER_CANCEL_WINDOW_MS) this.userCancels.delete(memberId)
     }
-    return hit
+    const rootId = root?.session?.header?.id
+    if (rootId !== undefined && rootId !== memberId) {
+      const rootAt = this.userCancels.get(rootId)
+      if (rootAt !== undefined) {
+        if (at >= rootAt && at - rootAt <= USER_CANCEL_WINDOW_MS) return true
+        if (at - rootAt > USER_CANCEL_WINDOW_MS) this.userCancels.delete(rootId)
+      }
+    }
+    return false
   }
 
   background(promise) {

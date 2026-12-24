@@ -155,3 +155,32 @@ test('a recorded user cancel only relabels an aborted turn, never a real failure
   assert.equal(parked.state, 'paused')
   assert.equal(parked.fault, 'RATE_LIMIT 429', 'an unrelated failure must keep its own reason')
 })
+
+test('a turn that ended before the user cancelled is not relabelled', async t => {
+  const f = harness(t)
+  await apply(f.ctx, {})
+  const runtime = f.ctx.__agySwarmRuntime
+  let seq = 1000
+  runtime.appendRecord = (session, type, data) => {
+    f.states.set('agySwarm', projection.apply(f.states.get('agySwarm'),
+      { seq: seq++, type, ignorable: true, data: structuredClone(data) }))
+  }
+  runtime.start(f.root, 'Verify the parser', [])
+  const boardId = runtime.board(f.root).id
+  await runtime.publish(f.root, boardId,
+    plan(runtime.board(f.root), { workers: [{ name: 'left', brief: 'Read left.md' }] }))
+  const left = byName(runtime.board(f.root), 'left')
+  const childSession = { id: left.id, header: { id: left.id, origin: 'subagent', parentSession: 'root' } }
+  f.ctx.agents.get = id => id === 'root' ? f.root : id === left.id ? { id: left.id, session: childSession } : undefined
+
+  // The turn/end event itself is stamped five seconds BEFORE the cancellation: the event time is
+  // what the lower bound compares (processing order alone would have counted it).
+  const at = Date.now()
+  runtime.noteUserCancel(left.id, at)
+  f.emit(childSession, { type: 'turn/end', time: at - 5000, data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'parent' } } } })
+  for (let tick = 0; tick < 3; tick++) await new Promise(resolve => setImmediate(resolve))
+
+  const parked = runtime.board(f.root).members.find(member => member.id === left.id)
+  assert.equal(parked.state, 'paused')
+  assert.equal(parked.fault, 'aborted', 'an edge older than the cancellation keeps its own reason')
+})

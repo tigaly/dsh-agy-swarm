@@ -259,6 +259,22 @@ test('an edge stamped before the cancellation is not a user stop', async t => {
   assert.equal(byName(f.read(), 'left').state, 'waiting', 'a pre-cancellation edge is a plain Host interruption')
 })
 
+test('a root-level user cancel parks every member it took down', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two))
+  const left = byName(f.read(), 'left')
+  const right = byName(f.read(), 'right')
+
+  f.rt.noteUserCancel(f.root.session.header.id)
+  f.rt.onEnd({ parentSessionId: f.root.id, id: left.id, runId: 'l1', stopReason: 'aborted' })
+  f.rt.onEnd({ parentSessionId: f.root.id, id: right.id, runId: 'g1', stopReason: 'aborted' })
+
+  assert.equal(byName(f.read(), 'left').state, 'paused')
+  assert.equal(byName(f.read(), 'right').state, 'paused',
+    'a stamp on the root Session belongs to every member: the first settlement must not consume it')
+  assert.equal(byName(f.read(), 'right').fault, 'user-cancelled')
+})
+
 test('switchModel rejects a blocked identical route before the fast path or host selection', async t => {
   const f = fixture(t)
   await f.publish(plan(f.read(), two))

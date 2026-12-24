@@ -174,7 +174,8 @@ export async function apply(ctx, config) {
     // 注意这里**不 return**：下面通用的 turn/end 分支仍要把该会话对应的成员暂停掉。
     if (event.type === 'turn/end' && event.data?.reason?.kind === 'aborted'
       && event.data.reason.reason?.kind === 'user') {
-      rt.noteUserCancel(session.id)
+      // 用事件自身的时间（而不是处理时刻）：这样下界比对的是两条事件真实的先后。
+      rt.noteUserCancel(session.id, event.time)
     }
     if (event.type === MODE_EVENT && event.data?.enabled === false) {
       const agent = ctx.agents.get(session.id)
@@ -215,7 +216,7 @@ export async function apply(ctx, config) {
     // pause() is idempotent, so the reason has to be right HERE — otherwise a user stop is
     // announced as a plain abort and the later user-cancelled pause is swallowed.
     rt.later(() => rt.pause(owner.root, owner.board.id, owner.member,
-      reason.kind === 'aborted' && rt.cancelledByUser(owner.root, owner.member.id) ? 'user-cancelled' : detail))
+      reason.kind === 'aborted' && rt.cancelledByUser(owner.root, owner.member.id, event.time) ? 'user-cancelled' : detail))
   }, global)
   for (const agent of ctx.agents.list()) rt.restore(agent)
   // Cordis 会把 apply 的返回值当 effect 校验：返回 { runtime } 会让整个插件加载失败

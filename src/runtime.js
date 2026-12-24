@@ -865,10 +865,45 @@ export class SwarmRuntime {
     }
     const board = this.board(agent)
     if (board?.phase !== 'active') return
-    const update = board.members.filter(m => m.state === 'working' && this.ctx.agents.get(m.id)?.status !== 'running')
-      .map(m => ({ id: m.id, state: 'waiting' }))
-    if (update.length) this.change(agent, board.id, { update })
+    this.resumeAfterRestart(agent, board)
     this.background(this.deliver(agent, board.id))
+  }
+
+  /**
+   * After a Host restart the runs that were in flight are gone. The shutdown leaves their members
+   * either still `working` (no end edge arrived) or `paused` with the plain `aborted` the generic
+   * turn/end branch records for a disposed turn. Re-arm those the same way a Host interruption is
+   * retried: a wake post when the outbox has nothing to deliver, under the same retry budget.
+   * `user-cancelled` and real failures stay parked — those are deliberate stops.
+   */
+  resumeAfterRestart(root, board) {
+    if (board?.phase !== 'active') return
+    for (const m of board.members) {
+      if (!isChild(m) || m.state === 'killed' || m.role === 'monitor') continue
+      if (this.ctx.agents.get(m.id)?.status === 'running') continue
+      const restartAborted = m.state === 'paused' && m.fault === 'aborted'
+      if (m.state !== 'working' && !restartAborted) continue
+      const attempts = (this.interrupts.get(m.id) ?? 0) + 1
+      this.interrupts.set(m.id, attempts)
+      if (attempts > HOST_INTERRUPT_RETRIES) {
+        this.interrupts.delete(m.id)
+        this.pause(root, board.id, m, `host-cancelled ×${attempts}`)
+        continue
+      }
+      const posts = []
+      if (attempts === 1) {
+        posts.push(note('system', [LEAD], 'notice',
+          `@${m.name} interrupted by the Host (restart); retrying up to ${HOST_INTERRUPT_RETRIES}×`))
+      }
+      if (this.pending(board, m).length === 0) {
+        posts.push(note('user', [m.name], 'post',
+          `@${m.name} The Host restarted and dropped your run. Resume your existing assignment; do not redo work you already finished.`))
+      }
+      this.change(root, board.id, {
+        update: [{ id: m.id, state: 'waiting', fault: '' }],
+        ...(posts.length > 0 && { posts }),
+      })
+    }
   }
 
   recordCheckout(agent, root, board, member) {

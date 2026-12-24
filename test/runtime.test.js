@@ -1447,3 +1447,49 @@ test('首条消息不再重复简报正文：公开简报帖已在 Shared board 
   assert.match(text, /Shared board:/)
   assert.match(text, /Use swarm_report with brief: \d+/, 'brief 编号提示仍然保留')
 })
+
+test('a restart leaves working members re-armed when the plugin restores', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two))
+  const left = byName(f.read(), 'left')
+  f.rt.onStart({ parentSessionId: f.root.id, id: left.id, runId: 'r1' })
+  assert.equal(byName(f.read(), 'left').state, 'working')
+  const before = f.sent.length
+
+  f.rt.restore(f.root)
+
+  assert.equal(byName(f.read(), 'left').state, 'waiting', 'a member the restart left working must not stall')
+  const wake = f.read().posts.filter(post => post.kind === 'post' && post.to?.includes('left'))
+  assert.equal(wake.length, 1, 'an empty outbox needs a wake post or deliver() skips the member')
+  await f.rt.deliver(f.root, f.read().id)
+  assert.ok(f.sent.length > before, 'the wake post is really sent to the member')
+})
+
+test('a member the restart left paused as aborted is re-armed too', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two))
+  const left = byName(f.read(), 'left')
+  f.rt.change(f.root, f.read().id, { update: [{ id: left.id, state: 'paused', fault: 'aborted' }] })
+
+  f.rt.restore(f.root)
+
+  assert.equal(byName(f.read(), 'left').state, 'waiting')
+  assert.equal(byName(f.read(), 'left').fault, '')
+  assert.equal(f.read().posts.filter(post => post.kind === 'post' && post.to?.includes('left')).length, 1)
+})
+
+test('a user-cancelled or genuinely failed member stays parked across a restore', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), two))
+  const left = byName(f.read(), 'left')
+  const right = byName(f.read(), 'right')
+  f.rt.change(f.root, f.read().id, { update: [
+    { id: left.id, state: 'paused', fault: 'user-cancelled' },
+    { id: right.id, state: 'paused', fault: 'RATE_LIMIT 429' },
+  ] })
+
+  f.rt.restore(f.root)
+
+  assert.equal(byName(f.read(), 'left').state, 'paused', 'the user stopped this one on purpose')
+  assert.equal(byName(f.read(), 'right').state, 'paused', 'a real failure is not a restart casualty')
+})

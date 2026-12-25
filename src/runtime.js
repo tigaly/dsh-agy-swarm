@@ -81,6 +81,8 @@ const blocks = text => [{ type: 'text', text }]
  */
 export const DELIVERY_BATCH_DEBOUNCE_MS = 5_000
 const isChild = member => member.role === 'worker' || member.role === 'verifier'
+// A child that still counts as present: a retired (killed) worker does not keep a round alive.
+const liveChild = board => board.members.some(m => isChild(m) && m.state !== 'killed')
 const sameRoute = (a, b) => a && b && a.provider === b.provider && a.model === b.model
 const sameEffort = (a, b) => (a?.reasoningEffort ?? undefined) === (b?.reasoningEffort ?? undefined)
 
@@ -134,7 +136,8 @@ const HOST_INTERRUPTED = new Set(['aborted', 'cancelled', 'canceled', 'interrupt
 
 /** Consecutive Host interruptions tolerated before the member is parked for a human to resume. */
 const HOST_INTERRUPT_RETRIES = 10
-// 空轮（开了但一个 worker 都没派过）的自动收尾时限；配置里的 emptyRoundTtlMs 可覆盖它（测试用）。
+// 空轮的自动收尾时限：一轮没有任何还在场的 worker/verifier 时，协调者空闲这么久就自动收尾。
+// 测试可以改 `rt.emptyRoundTtlMs` 把它调小；它不是配置项（normalizeConfig 不认识这个键）。
 const EMPTY_ROUND_TTL_MS = 10 * 60 * 1000
 
 /**
@@ -235,7 +238,10 @@ export class SwarmRuntime {
     }
     this.appendRecord(root.session, EVENT, { version: 1, rootId: root.id, boardId: id, ...delta, update })
     const next = this.board(root)
-    if (next?.id === id && next.members.some(m => isChild(m))) this.clearEmptyRound(id)
+    if (next?.id === id) {
+      if (liveChild(next)) this.clearEmptyRound(id)
+      else this.armEmptyRound(root, next)
+    }
     return next
   }
 
@@ -1040,27 +1046,27 @@ export class SwarmRuntime {
   }
 
   /**
-   * 一轮开了却一个 worker 都没派过，是条死路：协调者直接回答完那条消息，就再没有东西会关它。
-   * `open()` 以前只是把它就地替换，`close()` 又是唯一写终态的地方，于是这种空轮会以 `active`
-   * 挂在看板上好几天（真机见过 4 天）。给它装一个兜底定时器：协调者空闲且始终没派工，就自动
-   * 收尾并留一条说明。一旦有人被派工，`change()` 会把定时器清掉。
+   * 一轮若没有任何还在场的成员（从没派过工，或者成员都被退掉了），是条死路：协调者回答完那条
+   * 消息，就再没有东西会关它。`open()` 以前只是把它就地替换，`close()` 又是唯一写终态的地方，
+   * 于是这种轮会以 `active` 挂在看板上好几天（真机见过 4 天）。给它装一个兜底定时器：协调者空闲
+   * 且没有活的 worker/verifier，就自动收尾并留一条说明。一旦有人在场，`change()` 会清掉定时器。
    */
   armEmptyRound(root, board) {
     if (this.closed || !board) return
     this.clearEmptyRound(board.id)
     if (board.phase !== 'active') return
-    if (board.members.some(m => isChild(m))) return
+    if (liveChild(board)) return
     if (root.status === 'running') return
-    const delay = Number(this.policy().emptyRoundTtlMs) || this.emptyRoundTtlMs
+    const delay = this.emptyRoundTtlMs
     const timer = setTimeout(() => {
       this.emptyTimers.delete(board.id)
       if (this.closed) return
       const current = this.current(root, board.id)
       if (!current || root.status === 'running' || this.busy(root)) return
-      if (current.members.some(m => isChild(m))) return
+      if (liveChild(current)) return
       try {
         this.close(root, current, { phase: 'stopped', posts: [note('system', [], 'notice',
-          '本轮没有派过工，已自动收尾；需要时再发起一轮。')] })
+          '本轮没有在跑的成员，已自动收尾；需要时再发起一轮。')] })
       } catch { /* the round changed under us; nothing to close */ }
     }, delay)
     timer.unref?.()

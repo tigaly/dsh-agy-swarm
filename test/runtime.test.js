@@ -1544,7 +1544,7 @@ test('a round that never staffs anyone closes itself', async t => {
   const after = f.read()
   assert.equal(after.id, board)
   assert.equal(after.phase, 'stopped', 'an empty round must not sit active for ever')
-  assert.ok(after.posts.some(post => /没有派过工/.test(post.text)), 'it explains why it closed')
+  assert.ok(after.posts.some(post => /已自动收尾/.test(post.text)), 'it explains why it closed')
 })
 
 test('a round that staffed a worker is left open', async t => {
@@ -1558,4 +1558,21 @@ test('a round that staffed a worker is left open', async t => {
   await new Promise(resolve => setTimeout(resolve, 80))
 
   assert.equal(f.read().phase, 'active', 'staffing must disarm the empty-round timer')
+})
+
+test('a round whose members were all retired is reaped as well', async t => {
+  const f = fixture(t)
+  f.rt.emptyRoundTtlMs = 20
+  await f.publish(plan(f.read(), two))
+  for (let guard = 0; guard < 10; guard++) {
+    const live = f.read().members.find(m => (m.role === 'worker' || m.role === 'verifier') && m.state !== 'killed')
+    if (!live) break
+    await f.rt.remove(f.root, f.read(), live.name)
+  }
+  assert.ok(!f.read().members.some(m => (m.role === 'worker' || m.role === 'verifier') && m.state !== 'killed'),
+    'the fixture really retired every member')
+
+  await new Promise(resolve => setTimeout(resolve, 80))
+
+  assert.equal(f.read().phase, 'stopped', 'a round nobody works on any more must not stay active')
 })

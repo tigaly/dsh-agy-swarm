@@ -1514,3 +1514,48 @@ test('the restart retry budget is counted from the board, not from process memor
   assert.equal(parked.state, 'paused', 'an eleventh restart parks the member instead of looping for ever')
   assert.equal(parked.fault, 'host-cancelled ×11')
 })
+
+test('a new round stops the idle active board it replaces', async t => {
+  const f = fixture(t)
+  const first = f.read().id
+  const records = []
+  const append = f.rt.appendRecord
+  f.rt.appendRecord = (session, type, data) => { records.push(data); return append(session, type, data) }
+  const realNow = Date.now
+  Date.now = () => realNow() + 10 * 60_000
+  t.after(() => { Date.now = realNow })
+
+  f.rt.start(f.root, 'second round', [])
+
+  assert.notEqual(f.read().id, first, 'a stale round gives way to the new one')
+  assert.ok(records.some(record => record.boardId === first && record.phase === 'stopped'),
+    'the replaced board is written as stopped instead of staying active for ever')
+})
+
+test('a round that never staffs anyone closes itself', async t => {
+  const f = fixture(t)
+  f.rt.emptyRoundTtlMs = 20
+  const board = f.read().id
+  f.rt.agentStatus(f.root, 'running')
+  f.rt.agentStatus(f.root, 'idle')
+
+  await new Promise(resolve => setTimeout(resolve, 80))
+
+  const after = f.read()
+  assert.equal(after.id, board)
+  assert.equal(after.phase, 'stopped', 'an empty round must not sit active for ever')
+  assert.ok(after.posts.some(post => /没有派过工/.test(post.text)), 'it explains why it closed')
+})
+
+test('a round that staffed a worker is left open', async t => {
+  const f = fixture(t)
+  f.rt.emptyRoundTtlMs = 20
+  f.rt.agentStatus(f.root, 'running')
+  f.rt.agentStatus(f.root, 'idle')
+  await f.publish(plan(f.read(), two))
+  assert.equal(f.rt.emptyTimers.size, 0, 'staffing clears the timer instead of leaving it armed')
+
+  await new Promise(resolve => setTimeout(resolve, 80))
+
+  assert.equal(f.read().phase, 'active', 'staffing must disarm the empty-round timer')
+})

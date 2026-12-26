@@ -1587,3 +1587,16 @@ test('an auditor is started like a worker, with no verifier beside it', async t 
   assert.equal(auditor.started, true, 'the auditor was handed its brief')
   assert.equal(auditor.reviewer, 'coordinator')
 })
+
+test('an auditor keeps the round alive: not reaped as empty, and killed when the round stops', async t => {
+  const f = fixture(t)
+  f.rt.emptyRoundTtlMs = 20
+  await f.publish(plan(f.read(), { workers: [{ name: 'release-check', role: 'auditor', brief: 'Independently check the release candidate' }] }))
+  f.rt.agentStatus(f.root, 'running')
+  f.rt.agentStatus(f.root, 'idle')
+  assert.equal(f.rt.emptyTimers.size, 0, 'an auditor counts as a member: the round is not empty')
+  await new Promise(resolve => setTimeout(resolve, 80))
+  assert.equal(f.read().phase, 'active', 'the empty-round reaper must not close a round with an auditor on it')
+  f.rt.close(f.root, f.read(), { phase: 'stopped', posts: [] })
+  assert.equal(byName(f.read(), 'release-check').state, 'killed', 'stopping the round kills the auditor too')
+})

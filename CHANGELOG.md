@@ -13,8 +13,9 @@
 - 混合批次（worker + auditor）时 verifier 只为 worker 分组创建，worker 仍须走完 pass。
 - runtime / delivery / tools / facts / remote / 客户端 UI（成员卡、关系图、概览、handoff、验收单 CLI）都把 auditor 当交付者处理；`@workers` 提及仍只匹配 worker 角色。
 - 文档：README 角色表、`docs/ARCHITECTURE.zh.md`、`$DSH_HOME/AGENTS.md` 第六节第 2 步同步（发版验收者用 `role: 'auditor'` 派）。
+- 验收后补漏（首轮验收不通过）：① `runtime.isChild` 缺 auditor 行为用例（变异存活：auditor 轮会被空轮 TTL 当「无成员」收尾、stop 时不置 killed）→ 新增 runtime 用例；② 客户端 5 处角色门漏改 → 补上：运行浮坞 `runningDockState`、打开子会话/头像可点、成员卡「发消息」「移除」按钮、私信收件人、成员卡 `DeliveryChain`；③ 审计员不适用 `pass` 的 verdict 标签（改用 `verdict.audited`「验收报告已提交」/`Report filed`）、英文 noTarget 文案补 auditor；④ `tools.js` 协调者策略补 auditor 例外。
 
-测试 476 → **480**（board 3 条 + runtime 1 条）。
+测试 476 → **481**（board 3 条 + runtime 2 条）。
 
 ## 0.9.64 · 2026-12-25 · 正式版
 

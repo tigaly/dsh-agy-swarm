@@ -193,7 +193,7 @@ function boardAt(board, count) {
   const posts = board.posts.slice(0, Math.max(0, count))
   const history = indexHistory({ members: board.members, posts })
   const members = board.members.flatMap(member => {
-    const child = member.role === 'worker' || member.role === 'verifier'
+    const child = member.role === 'worker' || member.role === 'verifier' || member.role === 'auditor'
     const facts = history.forMember(member)
     if (child && !facts.briefNo) return []
     const retired = posts.some(post => post.fact?.type === 'retire' ? post.fact.memberId === member.id

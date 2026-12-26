@@ -80,7 +80,7 @@ const blocks = text => [{ type: 'text', text }]
  * 防抖不依赖那个瞬间，5 秒内没有新报告就投。
  */
 export const DELIVERY_BATCH_DEBOUNCE_MS = 5_000
-const isChild = member => member.role === 'worker' || member.role === 'verifier'
+const isChild = member => member.role === 'worker' || member.role === 'verifier' || member.role === 'auditor'
 // A child that still counts as present: a retired (killed) worker does not keep a round alive.
 const liveChild = board => board.members.some(m => isChild(m) && m.state !== 'killed')
 const sameRoute = (a, b) => a && b && a.provider === b.provider && a.model === b.model
@@ -216,8 +216,8 @@ export class SwarmRuntime {
   validateAssignments(board, delta, config = this.policy()) {
     if (!delta.add?.length) return
     const max = config.maxWorkersPerRound ?? DEFAULT_MAX_WORKERS_PER_ROUND
-    const retained = board.members.filter(member => member.role === 'worker' && member.state !== 'killed').length
-    const added = delta.add.filter(member => member.role === 'worker').length
+    const retained = board.members.filter(member => ['worker', 'auditor'].includes(member.role) && member.state !== 'killed').length
+    const added = delta.add.filter(member => ['worker', 'auditor'].includes(member.role)).length
     const total = retained + added
     if (total > max) {
       throw new Error(`Too many workers: ${total} (maxWorkersPerRound ${max}). Finish or retire workers first.`)
@@ -645,7 +645,7 @@ export class SwarmRuntime {
           if (m.started) {
             await this.ctx.subagents.sendMessage(root, m.id, blocks(text), { signal })
           } else {
-            const version = m.role === 'worker' && m.briefNo
+            const version = (m.role === 'worker' || m.role === 'auditor') && m.briefNo
               ? '\nUse swarm_report with brief: ' + m.briefNo + ' for this assignment. If revised, complete and cite the new brief instead.' : ''
             // 首条消息里简报本来就会出现两次：上面这段 `Your public brief` 一次，下面 `Shared board`
             // 里那条公开简报帖又一次。512 字符的简报就是白付一遍上下文，而子代理每次开工都要付。
@@ -947,7 +947,7 @@ export class SwarmRuntime {
       if (board.members.some(m => m.state === 'working') || this.busy(root)) return
       // 没有 worker 的 board（命令回退或等待协调者派工）没有「缺报告/缺评审」可言：
       // 提醒只会变成会话里的一条噪声消息（真机上就是这样冒出来的）。
-      if (!board.members.some(m => m.role === 'worker' && m.state !== 'killed')) return
+      if (!board.members.some(m => (m.role === 'worker' || m.role === 'auditor') && m.state !== 'killed')) return
       // One alert per substantive change. Status transitions and monitor delivery cannot rearm it.
       const lastAlert = board.posts.findLastIndex(p => p.kind === 'monitor')
       if (!board.posts.slice(lastAlert + 1).some(p => p.from === 'user' || p.to.length || p.kind === 'notice')) return
@@ -1028,7 +1028,7 @@ export class SwarmRuntime {
   roundNote(root) {
     const board = root && this.board(root)
     if (board?.phase !== 'active') return ''
-    const count = board.members.filter(member => member.role === 'worker' && member.state !== 'killed').length
+    const count = board.members.filter(member => ['worker', 'auditor'].includes(member.role) && member.state !== 'killed').length
     const roster = count ? `The current roster has ${count} retained ${count === 1 ? 'worker' : 'workers'}. Use swarm_board to check their assignments.`
       : 'There are no retained workers. Staff the board with swarm_assign: give each independent worker a self-contained brief.'
     return [this.roundNotes.get(board.id), roster].filter(Boolean).join(' ')

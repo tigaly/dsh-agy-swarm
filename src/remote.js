@@ -226,7 +226,7 @@ export class SwarmRemote {
     return this.messageOnce(root, board, args.clientRequestId, member.id, body, async () => {
       if (member.role === 'coordinator')
         return this.publishMessage(root, board, { posts: [note('user', [member.name], 'post', body)] })
-      if (!['worker', 'verifier'].includes(member.role) || !member.started || member.state === 'killed') {
+      if (!['worker', 'verifier', 'auditor'].includes(member.role) || !member.started || member.state === 'killed') {
         throw new Error('Select a started member that has not been removed.')
       }
       const receipt = await this.rt.promptMember(root, member, body, this.rt.lifetime.signal)

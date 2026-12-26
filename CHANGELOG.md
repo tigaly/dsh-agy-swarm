@@ -2,6 +2,20 @@
 
 > 关系图节点自 0.5.2 起为圆形；本文件 0.5.2 之前的条目只记录当时的实现，不代表现状。
 
+## 0.9.65 · 2026-12-26 · 正式版
+
+**新增 `auditor` 角色：发版验收类 worker 不再需要 verifier 签字**。
+
+- `swarm_assign` 的 worker 项可以写 `role: 'auditor'`（默认 `worker`）。审计员是一种 worker：有自己的 brief、能 `swarm_report`，但
+  - 不会为它自动创建 verifier（`plan()` 不把它算进分组），`reviewer` 指向 coordinator；
+  - 不能对它 `swarm_review`（只有 worker 的报告可被签收）；
+  - `swarm_finish` 不以 `currentPass` 要求它：只要报告已经落板（对应当前 brief）即可收尾；**没交报告仍被拦**（`Acceptance report pending`）。
+- 混合批次（worker + auditor）时 verifier 只为 worker 分组创建，worker 仍须走完 pass。
+- runtime / delivery / tools / facts / remote / 客户端 UI（成员卡、关系图、概览、handoff、验收单 CLI）都把 auditor 当交付者处理；`@workers` 提及仍只匹配 worker 角色。
+- 文档：README 角色表、`docs/ARCHITECTURE.zh.md`、`$DSH_HOME/AGENTS.md` 第六节第 2 步同步（发版验收者用 `role: 'auditor'` 派）。
+
+测试 476 → **480**（board 3 条 + runtime 1 条）。
+
 ## 0.9.64 · 2026-12-25 · 正式版
 
 **空轮不再永远挂着**（用户反馈：在 A 会话「停止本轮」后，B 会话的协作看起来仍未停止）。

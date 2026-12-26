@@ -573,3 +573,48 @@ test('finish 凭据里的 commit 必须能被本地 git 证实存在', () => {
   assert.equal(verified.posts[0].fact.commitOnHead, true)
   assert.equal(verified.posts[0].fact.repo, 'D:/pi/dsh-agy-swarm')
 })
+
+test('a release-check auditor gets no verifier and finishes once its report is on the board', () => {
+  const j = journal()
+  j.append(plan(j.board, { workers: [{ name: 'release-check', role: 'auditor', brief: 'Independently check the release candidate' }] }))
+  const auditor = byName(j.board, 'release-check')
+  assert.equal(auditor.role, 'auditor')
+  assert.equal(auditor.reviewer, 'coordinator', 'an auditor is not assigned to a verifier')
+  assert.equal(j.board.members.filter(m => m.role === 'verifier').length, 0, 'no verifier is created for an auditor')
+  assert.equal(j.board.posts.filter(p => p.kind === 'brief').length, 1)
+  // 还没交报告：不能收尾
+  assert.throws(() => finish(j.board, 'Audit done.'), /Acceptance report pending/)
+  // 收到简报、交报告
+  j.append({ update: [{ id: auditor.id, cursor: auditor.briefNo, started: true }] })
+  j.append(report(j.board, auditor, 'Checked commit abc1234: no findings.', auditor.briefNo))
+  assert.equal(byName(j.board, 'release-check').report > 0, true)
+  // 没有人给审计员签字，但现在可以 finish
+  assert.equal(j.board.members.some(m => m.role === 'verifier'), false)
+  const done = finish(j.board, 'Audit delivered.')
+  assert.equal(done.phase, 'complete')
+})
+
+test('an auditor report cannot be signed off as if it were a worker report', () => {
+  const j = journal()
+  j.append(plan(j.board, { workers: [{ name: 'release-check', role: 'auditor', brief: 'Independently check the release candidate' }] }))
+  const auditor = () => byName(j.board, 'release-check')
+  j.append({ update: [{ id: auditor().id, cursor: auditor().briefNo, started: true }] })
+  j.append(report(j.board, auditor(), 'Checked commit abc1234: no findings.', auditor().briefNo))
+  const coordinator = byName(j.board, 'coordinator')
+  assert.throws(() => review(j.board, coordinator, {
+    worker: 'release-check', report: auditor().report, verdict: 'pass', evidence: 'Read the report.', residualRisk: 'None.',
+  }), /Only the assigned verifier/)
+})
+
+test('a batch mixing workers and an auditor still groups only the workers under verifiers', () => {
+  const j = journal()
+  j.append(plan(j.board, { workers: [
+    { name: 'fix-1', brief: 'Implement the fix' },
+    { name: 'release-check', role: 'auditor', brief: 'Independently check the release candidate' },
+  ] }))
+  const board = j.board
+  assert.equal(board.members.filter(m => m.role === 'verifier').length, 1, 'one verifier for the one worker')
+  assert.equal(byName(board, 'fix-1').reviewer, 'verifier')
+  assert.equal(byName(board, 'release-check').reviewer, 'coordinator')
+  assert.equal(byName(board, 'release-check').role, 'auditor')
+})

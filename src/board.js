@@ -34,7 +34,7 @@ const factSchema = z.discriminatedUnion('type', [
     rewriteReason: z.string().optional() }),
 ])
 const memberSchema = z.object({
-  id: z.string(), name: nameSchema, role: z.enum(['coordinator', 'worker', 'verifier', 'monitor']),
+  id: z.string(), name: nameSchema, role: z.enum(['coordinator', 'worker', 'verifier', 'auditor', 'monitor']),
   brief: z.string(), group: z.string().optional(), reviewer: z.string().optional(),
   briefNo: postNo.optional(),
   // 显示名（可中文）只是 UI 标签，不参与 @提及/唤醒/验收匹配。它必须出现在 schema 里：
@@ -212,12 +212,20 @@ export function plan(board, args, defaultRoute, defaultOrigin = 'inherited') {
   const existing = new Set(board.members.map(m => m.name))
   const groups = new Set(board.members.map(m => m.group).filter(Boolean))
   assertOwnershipFree(board, args.workers)
+  for (const spec of args.workers) {
+    if (spec.role !== undefined && !['worker', 'auditor'].includes(spec.role)) throw new Error('worker role must be worker or auditor.')
+  }
   const names = args.workers.map(spec => {
     const name = validAlias(nonblank(spec.name, 'name'))
     if (existing.has(name) || groups.has(name)) throw new Error(`Name already in use: ${name}`)
     existing.add(name)
     return name
   })
+  // An auditor is an independent acceptance worker: it delivers a report, and nobody signs it off —
+  // so it gets no auto-assigned verifier and stays out of the verifier grouping below.
+  const workerSpecs = args.workers.filter(spec => spec.role !== 'auditor')
+  const auditorSpecs = args.workers.filter(spec => spec.role === 'auditor')
+  const workerNames = workerSpecs.map(spec => String(spec.name).trim())
   const add = [], posts = []
   let verifierCount = board.members.filter(m => m.role === 'verifier').length
   // 验收者由谁当：`separate`（默认）与旧行为一致——按每四人一个验收者分批；`self` 让小队伍
@@ -228,14 +236,14 @@ export function plan(board, args, defaultRoute, defaultOrigin = 'inherited') {
   if (!['auto', 'self', 'separate'].includes(verifyMode)) throw new Error('verify must be auto, self or separate.')
   const separate = verifyMode !== 'self'
   let i = 0
-  for (let groupsLeft = separate ? Math.ceil(names.length / 4) : 1; groupsLeft > 0; groupsLeft--) {
+  for (let groupsLeft = separate ? Math.ceil(workerNames.length / 4) : 1; groupsLeft > 0 && workerNames.length > 0; groupsLeft--) {
     let reviewer = LEAD
     if (separate) {
       verifierCount++
       reviewer = verifierCount === 1 ? 'verifier' : `verifier-${verifierCount}`
     }
-    const batch = args.workers.slice(i, i + (separate ? Math.ceil((names.length - i) / groupsLeft) : names.length - i))
-    const targets = names.slice(i, i + batch.length).map(n => '@' + n).join(', ')
+    const batch = workerSpecs.slice(i, i + (separate ? Math.ceil((workerNames.length - i) / groupsLeft) : workerNames.length - i))
+    const targets = workerNames.slice(i, i + batch.length).map(n => '@' + n).join(', ')
     // 验收者由运行时自动创建，客户端不会为它生成显示名；这里给一个可读的默认标签，
     // 否则关系图/成员卡上只有 @别名，与新队伍里带显示名的执行者显得格格不入。
     // 显式传入的 verifier_display_name 优先，其次取本组第一个执行者的显示名（或别名）。
@@ -315,6 +323,31 @@ export function plan(board, args, defaultRoute, defaultOrigin = 'inherited') {
     }
     i += batch.length
   }
+  for (const spec of auditorSpecs) {
+    const fields = { reviewer: LEAD, briefNo: board.posts.length + posts.length + 1 }
+    if (spec.displayName) fields.displayName = String(spec.displayName).slice(0, 24)
+    if (spec.route || defaultRoute) {
+      fields.route = spec.route ?? defaultRoute
+      fields.routeOrigin = spec.route ? 'explicit' : defaultOrigin
+    }
+    if (spec.group) {
+      fields.group = validAlias(spec.group)
+      if (existing.has(fields.group)) throw new Error(`Group collides with member @${fields.group}.`)
+    }
+    if (spec.cwd) fields.cwd = nonblank(spec.cwd, 'cwd')
+    if (spec.isolated) fields.isolated = true
+    if (Array.isArray(spec.owns) && spec.owns.length) fields.owns = spec.owns.map(path => nonblank(path, 'owns'))
+    if (Array.isArray(spec.acceptance) && spec.acceptance.length) {
+      fields.acceptance = spec.acceptance.map(item => ({
+        command: nonblank(item?.command, 'acceptance.command'),
+        expect: nonblank(item?.expect, 'acceptance.expect'),
+      }))
+    }
+    const auditor = member(spec.name.trim(), 'auditor', nonblank(spec.brief, 'brief'), fields)
+    add.push(auditor)
+    posts.push({ ...note(LEAD, [auditor.name], 'brief', auditor.brief),
+      fact: { type: 'brief', memberId: auditor.id, brief: auditor.brief, reviewer: LEAD } })
+  }
   return { ...(args.title && { title: nonblank(args.title, 'title') }), add, posts }
 }
 
@@ -355,7 +388,7 @@ const normalizeAcceptance = acceptance => acceptance.map(item => ({
 // 改判可以连「文件归属」和「可执行验收项」一起换。只换 brief 会留下旧的 acceptance——
 // 验收者照样跑旧命令、按旧标准签收，而协调者以为验收标准已经变了。
 export function revise(board, from, worker, brief, expectedBriefNo, patch = {}) {
-  if (worker.role !== 'worker' || worker.state === 'killed') throw new Error('Select an assigned worker.')
+  if (!['worker', 'auditor'].includes(worker.role) || worker.state === 'killed') throw new Error('Select an assigned worker.')
   if (expectedBriefNo !== undefined && expectedBriefNo !== briefVersion(board, worker)) {
     throw new Error('The brief changed while you were editing. Copy your draft and reopen the latest brief before saving.')
   }
@@ -386,7 +419,7 @@ export function revise(board, from, worker, brief, expectedBriefNo, patch = {}) 
 }
 
 export function retire(board, m, options = {}) {
-  if (!['worker', 'verifier'].includes(m.role) || m.state === 'killed') throw new Error('Select a current worker or verifier.')
+  if (!['worker', 'verifier', 'auditor'].includes(m.role) || m.state === 'killed') throw new Error('Select a current worker or verifier.')
   // 退员会把成员置 killed，而 review 只认 live 验收者与成员——「先退休后验收」会让最后那份
   // 报告永久悬空、谁也不能签。这里直接拒绝，除非调用方显式声明作废（作废会记进板史）。
   const pending = m.role === 'worker' && m.report > 0 && m.verdict === 'pending'
@@ -426,7 +459,7 @@ export function retire(board, m, options = {}) {
 
 export function report(board, worker, evidence, briefNo) {
   worker = board.members.find(person => person.id === worker.id)
-  if (worker?.role !== 'worker' || worker.state === 'killed') throw new Error('Only an assigned worker can submit work.')
+  if (!['worker', 'auditor'].includes(worker?.role) || worker.state === 'killed') throw new Error('Only an assigned worker can submit work.')
   if (worker.isolated && !worker.checkout) throw new Error('Create the assigned worktree before reporting.')
   let currentBrief = worker.briefNo
   if (currentBrief == null) {
@@ -491,10 +524,17 @@ export function review(board, verifier, args) {
 
 export function finish(board, summary, seam = null) {
   const workers = board.members.filter(m => m.role === 'worker' && m.state !== 'killed')
-  if (!workers.length) throw new Error('Assign workers before finishing.')
+  const auditors = board.members.filter(m => m.role === 'auditor' && m.state !== 'killed')
+  if (!workers.length && !auditors.length) throw new Error('Assign workers before finishing.')
   const history = indexHistory(board)
   const missing = workers.filter(member => !currentPass(member, history.forMember(member)))
   if (missing.length) throw new Error(`Independent verification pending: ${missing.map(m => '@' + m.name).join(', ')}`)
+  // 审计员交的是验收报告本身，没有 verifier 给它签字——报告落板即可收尾，没交才拦。
+  const unreported = auditors.filter(member => !member.report || !currentReport(member, history.forMember(member)))
+  if (unreported.length) {
+    throw new Error(`Acceptance report pending: ${unreported.map(m => '@' + m.name).join(', ')}. `
+      + 'An auditor needs no verifier sign-off, but its report has to be on the board.')
+  }
   // 结构化的签收还必须带着残余风险；只有 v1 的纯文本 review（没有 fact）才豁免，
   // 否则旧板回放会永远结束不了。
   const undocumented = workers.filter(member => {

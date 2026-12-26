@@ -39,7 +39,7 @@ const SCHEMA = {
     properties: {
       id: 'string',
       name: 'string',
-      role: 'coordinator | worker | verifier | monitor',
+      role: 'coordinator | worker | verifier | auditor | monitor',
       brief: 'string',
       started: 'boolean',
       state: 'waiting | working | paused | killed',
@@ -259,7 +259,7 @@ export function renderAcceptance(input) {
   if (board.phase === 'complete' && !hasText(lastFinish?.at)) gap('轮次已 complete，但缺少带时间的 finish 帖，结束时间无法确定。')
   const latestAt = posts.findLast(post => hasText(post.at))?.at || '—'
 
-  const workers = members.filter(member => member.role === 'worker')
+  const workers = members.filter(member => member.role === 'worker' || member.role === 'auditor')
   if (board.phase === 'complete' && !workers.some(member => member.state !== 'killed')) {
     gap('完成轮次缺少在任执行者，无法核实交付。')
   }
@@ -297,11 +297,12 @@ export function renderAcceptance(input) {
     if (member.state === 'killed') continue
     const label = memberLabel(member)
     if (!member.report) risk(`${label} 尚未提交交付报告。`)
+    else if (member.role === 'auditor') { /* 审计员交的是验收报告本身：报告落板即完成，没有签收人 */ }
     else if (member.verdict === 'pending') risk(`${label} 的报告 ${postNumber(member.report)} 尚未通过独立验证。`)
     else if (member.verdict === 'changes') risk(`${label} 的报告 ${postNumber(member.report)} 仍需返工。`)
     else if (member.verdict !== 'pass') risk(`${label} 的验收结论为 ${display(member.verdict)}。`)
     if (member.state === 'paused') risk(`${label} 当前暂停${hasText(member.fault) ? `：${member.fault}` : '。'}`)
-    if (member.verdict === 'pass') {
+    if (member.role === 'worker' && member.verdict === 'pass') {
       const finalPass = evidencePass(member)
       if (!finalPass) {
         const unsigned = reviews.findLast(review => review.workerName === member.name
@@ -342,7 +343,7 @@ export function renderAcceptance(input) {
     lines.push(`### ${memberLabel(member)}`, '')
     lines.push(`- 任务简报：${hasText(member.brief) ? markdownCell(member.brief) : '—'}`)
     const verdict = recordedVerdict(member, facts.get(member))
-    lines.push(`- 当前报告：${postNumber(member.report)}；当前结论：${verdict === 'unverified' ? '无法核实' : display(verdict)}；指定验证者：${hasText(member.reviewer) ? `@${member.reviewer}` : '—'}`)
+    lines.push(`- 当前报告：${postNumber(member.report)}；当前结论：${member.role === 'auditor' ? '审计员报告（无需签收）' : verdict === 'unverified' ? '无法核实' : display(verdict)}；指定验证者：${hasText(member.reviewer) ? `@${member.reviewer}` : '—'}`)
     lines.push('')
     lines.push('| 报告 | 时间 | 改动 | 命令与结果 |', '| --- | --- | --- | --- |')
     if (!ownReports.length) lines.push('| — | — | — | — |')

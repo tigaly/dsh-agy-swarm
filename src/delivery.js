@@ -25,7 +25,7 @@ function pendingForMember(board, member) {
 }
 
 function canResume(board, member, pending) {
-  if (board.phase !== 'active' || !['worker', 'verifier'].includes(member.role)) return false
+  if (board.phase !== 'active' || !['worker', 'verifier', 'auditor'].includes(member.role)) return false
   if (member.state === 'paused') return true
   return member.state === 'waiting' && pending.length > 0
 }

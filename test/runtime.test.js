@@ -1576,3 +1576,14 @@ test('a round whose members were all retired is reaped as well', async t => {
 
   assert.equal(f.read().phase, 'stopped', 'a round nobody works on any more must not stay active')
 })
+
+test('an auditor is started like a worker, with no verifier beside it', async t => {
+  const f = fixture(t)
+  await f.publish(plan(f.read(), { workers: [{ name: 'release-check', role: 'auditor', brief: 'Independently check the release candidate' }] }))
+  const auditor = byName(f.read(), 'release-check')
+  assert.equal(auditor.role, 'auditor')
+  assert.equal(f.read().members.some(m => m.role === 'verifier'), false, 'no verifier is started for an auditor')
+  assert.equal(f.starts.length, 1, 'the auditor is started')
+  assert.equal(auditor.started, true, 'the auditor was handed its brief')
+  assert.equal(auditor.reviewer, 'coordinator')
+})

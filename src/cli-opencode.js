@@ -85,10 +85,12 @@ export function probeOpencode(env = process.env) {
 
 // Credentials live in the user data directory (Global.data / database under
 // XDG_DATA_HOME or ~/.local/share on every platform), so keep HOME/USERPROFILE
-// (already in sanitizeCliEnv) plus XDG roots. OPENCODE_API_KEY is the only
-// provider secret explicitly forwarded; all other *_API_KEY values stay stripped.
+// (already in sanitizeCliEnv) plus XDG roots and the optional credential DB path
+// (OPENCODE_DB, a path rather than a secret). OPENCODE_API_KEY is the only
+// provider secret explicitly forwarded; all other *_API_KEY and OTEL_* values
+// stay stripped.
 const OPENCODE_AUTH_ENV = Object.freeze([
-  'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'OPENCODE_API_KEY',
+  'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'OPENCODE_API_KEY', 'OPENCODE_DB',
 ])
 
 export function opencodeBaseEnv(source = process.env) {

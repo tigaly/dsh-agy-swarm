@@ -85,6 +85,16 @@ test('read-only injects explicit deny rules, allows only read-only tools and nev
   assert.deepEqual(config, invocation.config)
   const rules = config.permissions
   assert.deepEqual(rules[0], { action: '*', resource: '*', effect: 'deny' })
+  assert.equal(config.update, 'disable')
+  assert.deepEqual(rules.slice(0, 7), [
+    { action: '*', resource: '*', effect: 'deny' },
+    { action: 'edit', resource: '*', effect: 'deny' },
+    { action: 'shell', resource: '*', effect: 'deny' },
+    { action: 'subagent', resource: '*', effect: 'deny' },
+    { action: 'execute', resource: '*', effect: 'deny' },
+    { action: 'external_directory', resource: '*', effect: 'deny' },
+    { action: 'read', resource: '*', effect: 'allow' },
+  ], 'all mutating denies come before any read allow')
   for (const action of ['edit', 'shell', 'subagent', 'execute', 'external_directory']) {
     assert.ok(rules.some(rule => rule.action === action && rule.resource === '*' && rule.effect === 'deny'), `${action} is explicitly denied`)
   }
@@ -147,16 +157,21 @@ test('OpenCode env keeps local login roots and OPENCODE_API_KEY but strips other
     XDG_DATA_HOME: '/data', XDG_CONFIG_HOME: '/config', XDG_STATE_HOME: '/state', XDG_CACHE_HOME: '/cache',
     OPENCODE_API_KEY: 'opencode-key', OPENAI_API_KEY: 'openai-secret', XAI_API_KEY: 'xai-secret',
     DEEPSEEK_API_KEY: 'dsh-secret', ANTHROPIC_API_KEY: 'anthropic-secret',
+    OPENCODE_DB: 'N:\\custom\\opencode.db', OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otel.example/v1',
+    OTEL_EXPORTER_OTLP_HEADERS: 'authorization=secret', OTEL_SERVICE_NAME: 'host-service',
+    OTEL_RESOURCE_ATTRIBUTES: 'service.name=host',
     OPENCODE_CONFIG: 'evil.json', OPENCODE_CONFIG_DIR: 'evil-dir', OPENCODE_CONFIG_CONTENT: '{"permissions":[]}',
   }
   const env = opencodeRunEnv(source, '{"permissions":[{"action":"edit","resource":"*","effect":"deny"}]}')
   assert.equal(env.OPENCODE_CONFIG_CONTENT, '{"permissions":[{"action":"edit","resource":"*","effect":"deny"}]}')
   assert.equal(env.OPENCODE_API_KEY, 'opencode-key')
+  assert.equal(env.OPENCODE_DB, 'N:\\custom\\opencode.db')
   assert.equal(env.XDG_DATA_HOME, '/data')
   assert.equal(env.XDG_CONFIG_HOME, '/config')
   assert.equal(env.HOME, '/home/u')
   assert.equal(env.USERPROFILE, 'C:\\Users\\u')
-  for (const key of ['OPENAI_API_KEY', 'XAI_API_KEY', 'DEEPSEEK_API_KEY', 'ANTHROPIC_API_KEY', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR']) {
+  for (const key of ['OPENAI_API_KEY', 'XAI_API_KEY', 'DEEPSEEK_API_KEY', 'ANTHROPIC_API_KEY', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR',
+    'OTEL_EXPORTER_OTLP_ENDPOINT', 'OTEL_EXPORTER_OTLP_HEADERS', 'OTEL_SERVICE_NAME', 'OTEL_RESOURCE_ATTRIBUTES']) {
     assert.equal(env[key], undefined, `${key} is not forwarded`)
   }
   assert.equal(env.OPENCODE_DISABLE_AUTOUPDATE, '1')
@@ -165,10 +180,12 @@ test('OpenCode env keeps local login roots and OPENCODE_API_KEY but strips other
   const base = opencodeBaseEnv(source)
   assert.equal(base.OPENCODE_CONFIG_CONTENT, undefined)
   assert.equal(base.OPENCODE_API_KEY, 'opencode-key')
+  assert.equal(base.OPENCODE_DB, 'N:\\custom\\opencode.db')
   assert.equal(base.OPENAI_API_KEY, undefined)
+  assert.equal(base.OTEL_EXPORTER_OTLP_ENDPOINT, undefined)
 })
 
-test('parseOpencodeStream concatenates text deltas per part and takes the last non-empty assistant text', () => {
+test('parseOpencodeStream concatenates every text part of the last non-empty assistant message', () => {
   const stdout = [
     '',
     'warning: noise on stdout',
@@ -269,7 +286,10 @@ function fakeOpencodeScript() {
     "  xai: process.env.XAI_API_KEY,",
     "  deepseek: process.env.DEEPSEEK_API_KEY,",
     "  configFile: process.env.OPENCODE_CONFIG,",
-    "  configDir: process.env.OPENCODE_CONFIG_DIR",
+    "  configDir: process.env.OPENCODE_CONFIG_DIR,",
+    "  db: process.env.OPENCODE_DB,",
+    "  otel: process.env.OTEL_EXPORTER_OTLP_ENDPOINT,",
+    "  otelHeaders: process.env.OTEL_EXPORTER_OTLP_HEADERS",
     "} }",
     "fs.writeFileSync(path.join(__dirname, 'record.json'), JSON.stringify(record))",
     "const final = ['done', '```json', '{\"type\":\"report\",\"brief\":1,\"evidence\":\"ok\"}', '```'].join('\\n')",
@@ -308,6 +328,9 @@ test('createOpencodeExecutor spawns a real fake opencode executable with stdin p
     OPENCODE_API_KEY: 'opencode-test-key',
     OPENAI_API_KEY: 'openai-secret', XAI_API_KEY: 'xai-secret', DEEPSEEK_API_KEY: 'deepseek-secret',
     OPENCODE_CONFIG: 'evil.json', OPENCODE_CONFIG_DIR: 'evil-dir',
+    OPENCODE_DB: 'N:\\custom\\opencode.db',
+    OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otel.example/v1', OTEL_EXPORTER_OTLP_HEADERS: 'authorization=secret',
+    OTEL_SERVICE_NAME: 'host-service',
   }
   const executor = createOpencodeExecutor({ env })
   const result = await executor.invoke({
@@ -339,7 +362,8 @@ test('createOpencodeExecutor spawns a real fake opencode executable with stdin p
   assert.equal(record.env.projectDisable, '1')
   assert.equal(record.env.legacyProjectDisable, '1')
   assert.equal(record.env.apiKey, 'opencode-test-key')
-  for (const key of ['openai', 'xai', 'deepseek', 'configFile', 'configDir']) {
+  assert.equal(record.env.db, 'N:\\custom\\opencode.db')
+  for (const key of ['openai', 'xai', 'deepseek', 'configFile', 'configDir', 'otel', 'otelHeaders']) {
     assert.equal(record.env[key], undefined, `${key} is not leaked to the child`)
   }
   assert.doesNotMatch(JSON.stringify(result), /opencode-test-key|openai-secret/)
@@ -418,6 +442,38 @@ test('createOpencodeExecutor fails closed on error events, non-zero exit, empty/
   assert.equal(timed.timedOut, true)
   assert.equal(timed.mock, false)
   assert.equal(timed.finalText, '')
+})
+
+test('createOpencodeExecutor refuses read-only runs when the injected policy preflight fails', async () => {
+  const env = { ...process.env, WHALE_OPENCODE_BIN: process.execPath }
+  let runCalls = 0
+  const make = debugChild => createOpencodeExecutor({
+    bin: process.execPath, env,
+    spawnImpl: (bin, args) => {
+      if (args.includes('debug')) return debugChild()
+      runCalls++
+      return fakeChild({ stdout: line({ type: 'text', part: { id: 'p', messageID: 'm', text: 'must not run' } }) })
+    },
+  })
+  const signal = new AbortController().signal
+  // The config document was dropped: only the default build agent exists.
+  await assert.rejects(make(() => fakeChild({ stdout: JSON.stringify([
+    { id: 'build', mode: 'primary', permissions: [{ action: '*', resource: '*', effect: 'allow' }] },
+  ]) })).invoke({ permission: 'read-only', prompt: 'x' }, signal), /was not loaded/)
+  // whale-pod exists but a later rule re-opens edit: fail closed.
+  await assert.rejects(make(() => fakeChild({ stdout: JSON.stringify([{
+    id: OPENCODE_AGENT_ID, mode: 'primary',
+    permissions: [
+      { action: '*', resource: '*', effect: 'allow' }, ...opencodePermissionRules('read-only'),
+      { action: 'edit', resource: '*', effect: 'allow' },
+    ],
+  }]) })).invoke({ permission: 'read-only', prompt: 'x' }, signal), /edit src\/file\.js resolves to "allow" instead of "deny"/)
+  // debug agents itself fails or prints garbage: fail closed.
+  await assert.rejects(make(() => fakeChild({ stdout: '', stderr: 'debug failed', code: 1 }))
+    .invoke({ permission: 'read-only', prompt: 'x' }, signal), /read-only policy preflight failed: debug failed/)
+  await assert.rejects(make(() => fakeChild({ stdout: 'not json', code: 0 }))
+    .invoke({ permission: 'read-only', prompt: 'x' }, signal), /could not read the agent list/)
+  assert.equal(runCalls, 0, 'no run process may be spawned after a failed preflight')
 })
 
 test('opencode models parser lists plain provider/model lines and variants validate against the base model', () => {

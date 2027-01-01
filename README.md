@@ -51,7 +51,7 @@ dsh plugin --profile <profile> add @tigaly/dsh-whale-pod@latest
 - 发版验收这类「验收报告就是交付物」的活，用 `role: 'auditor'` 派成**审计员**：不建 verifier、不需要签字，报告提交后即可 `swarm_finish`。
 - 报告不会逐条打断协调者：**最后一份报告到达后约 5 秒**（安静窗口）把这一轮的报告合并成一次投递。
 - 只有被点名的成员才有待收记录，公开发帖的回执不能证明成员已收件——判断方法见[怎样判断送达](#怎样判断送达)。
-**结构化验收证据（0.9.70 / 摘要 0.9.72 / PR #5 未发布）**：报告除了自由文本，还须在 `changes`（改动/提交摘要）、`checks`（每条显式命令 + 实际结果 `pass / fail / not_run` + 输出或证据位置）、`notRun`（没跑什么、为什么）中至少填写一项非空内容（字符串去空白后非空、`checks` 为非空数组；`checks[]` 的 `result` 必填）；签收必须逐条记录 `verification`（主张、核验方式 `rerun / inspect`、命令、观察结果、结论 `confirmed / refuted / unverified`），每条 `method` / `outcome` 必填，`method: rerun` 必须带非空命令，`residualRisk` 至少 8 字符，**通过必须至少有一条已证实的主张，并覆盖 worker 声明的每条验收命令（对应条目须为 `rerun` + `confirmed` 且命令匹配）**。这些字段仍会摊进讨论板原文，完整命令、输出与逐条核验都留在报告与验收帖里，可按帖号查看；概览与讨论板的「验收证据」卡只保留简短、能直接看懂的人话摘要（做了什么、结果怎样、还有什么风险/未核实），不把长命令与整段输出搬到卡片上。**板上没记就显示「未记录」，绝不从「通过」反推测了什么**。旧板没有这些字段照样回放，证据卡如实显示「未记录」。
+**结构化验收证据（0.9.70 / 摘要 0.9.72 / PR #5 / 1.1.2）**：报告除了自由文本，还须在 `changes`（改动/提交摘要）、`checks`（每条显式命令 + 实际结果 `pass / fail / not_run` + 输出或证据位置）、`notRun`（没跑什么、为什么）中至少填写一项非空内容（字符串去空白后非空、`checks` 为非空数组；`checks[]` 的 `result` 必填）；签收必须逐条记录 `verification`（主张、核验方式 `rerun / inspect`、命令、观察结果、结论 `confirmed / refuted / unverified`），每条 `method` / `outcome` 必填，`method: rerun` 必须带非空命令，`residualRisk` 至少 8 字符，**通过必须至少有一条已证实的主张，并覆盖 worker 声明的每条验收命令（对应条目须为 `rerun` + `confirmed` 且命令匹配）**。这些字段仍会摊进讨论板原文，完整命令、输出与逐条核验都留在报告与验收帖里，可按帖号查看；概览与讨论板的「验收证据」卡只保留简短、能直接看懂的人话摘要（做了什么、结果怎样、还有什么风险/未核实），不把长命令与整段输出搬到卡片上。**板上没记就显示「未记录」，绝不从「通过」反推测了什么**。旧板没有这些字段照样回放，证据卡如实显示「未记录」。
 
 ## 团队预设、模型与推理强度
 
@@ -64,17 +64,18 @@ dsh plugin --profile <profile> add @tigaly/dsh-whale-pod@latest
 - **规模与安全**：`maxWorkersPerRound` 1–32（默认 8，超限整批拒绝，不会先建半支队伍）；`blockedModels` 黑名单一行一条 `provider/model`，按第一个 `/` 分隔、大小写敏感精确匹配，最多 64 条，命中时拒绝保存该规则、也拒绝此后的唤醒与换模。
 - **匹配规则**：关键词为大小写不敏感的字面量子串，`任一 / 全部` 决定单条规则怎样命中，多条命中按顺序合并成员，重名角色自动加 `-2` 后缀。
 
-### 本机 CLI 执行方式（1.1.1）
+### 本机 CLI 执行方式（1.1.2）
 
-worker、verifier、auditor 可以选择 **Codex CLI** 或 **Grok CLI**。两者都会启动真实进程，使用本机登录账号，可能消耗额度并修改文件。模型和推理强度可按成员指定，留空时分别沿用本机默认值。仅 agy 仍为 Mock。**从 1.1.0 预览升级前请检查已有 Codex 规则和角色默认值**，原有 `executor: codex` 会开始真实执行。
+worker、verifier、auditor 可以选择 **Codex CLI**、**Grok CLI** 或 **OpenCode CLI**。三者都会启动真实进程，使用本机登录账号或本机凭据，可能消耗额度并修改文件。模型和推理强度可按成员指定（OpenCode 用 `provider/model#variant` 指定变体），留空时分别沿用本机默认值。仅 agy 仍为 Mock。**从 1.1.0 预览升级前请检查已有 Codex 规则和角色默认值**，原有 `executor: codex` 会开始真实执行。
 
-- 先在本机安装、登录并确保 DSH 能找到 `codex` 或 `grok`。也可以用宿主环境变量 `WHALE_CODEX_BIN`、`WHALE_GROK_BIN` 指定可执行文件。插件在选择执行方式后从本机 CLI 读取模型目录，登录失败会暂停任务。
+- 先在本机安装、登录并确保 DSH 能找到 `codex`、`grok` 或 `opencode`。也可以用宿主环境变量 `WHALE_CODEX_BIN`、`WHALE_GROK_BIN`、`WHALE_OPENCODE_BIN` 指定可执行文件。OpenCode 2.6 对应官方 npm `@opencode/cli` 2.6.x（本机需装 2.6 线，Windows x64 支持），可用本机已登录的 OpenCode 账号或显式 `OPENCODE_API_KEY`。插件在选择执行方式后从本机 CLI 读取模型目录，登录失败会暂停任务。
 - 在鲸群设置的团队规则中展开成员的高级设置，选择执行方式、CLI 模型和推理强度。可先将团队默认值应用到全部成员，再单独修改。验收员和审计员也可在角色默认模型里配置。保存后对新派工生效，已有成员沿用原路由。
-- 例如，规则成员可设置 `executor: codex`、`cliModel: gpt-6.2-sol`、`cliReasoningEffort: low`。手动派工把同样字段放在 `workers[].route` 或 `verifier_route` 里。两个可选字段都省略时不传模型和强度参数。不能混用 DSH 的 `provider/model/reasoningEffort`。详见[路由优先级与模型列表](docs/CLI-MODE-PLAN.zh.md#按成员选择模型与推理强度)。
-- 每次唤醒都新开进程。默认权限为 `workspace-write`，超时为 15 分钟。全权限会关闭沙箱，需显式确认。请只在可信项目使用。CLI 不支持私信、运行中换模、隔离工作树和重启续跑。
-- CLI 成员的任务、报告和验收记录都在讨论板上，没有独立子会话。成员暂停后，先处理暂停原因，再在讨论板公开点名（例如 `@reader 请重新读取 seed.txt`），即可启动新进程。仅 agy 的模拟执行产生的报告 / 验收记 `mock`（`fact.mock === true`），真实 Codex / Grok 与 DSH 不标 mock；一轮收队若依赖 mock 报告或 mock 验收的通过结论，`swarm_finish` 必须显式传 `mock_preview: true`（并在收队事实记 `mock: true`），未传会被门禁拒绝。
+- 例如，规则成员可设置 `executor: codex`、`cliModel: gpt-6.2-sol`、`cliReasoningEffort: low`。手动派工把同样字段放在 `workers[].route` 或 `verifier_route` 里。两个可选字段都省略时不传模型和强度参数。不能混用 DSH 的 `provider/model/reasoningEffort`。OpenCode 用 `cliModel: provider/model#variant`（`#variant` 可选，如 `provider/model#high`），**不使用** `cliReasoningEffort`，设置页给它可输入的模型框与 datalist。详见[路由优先级与模型列表](docs/CLI-MODE-PLAN.zh.md#按成员选择模型与推理强度)与 [OpenCode 2.6 支持](docs/CLI-MODE-PLAN.zh.md#11-opencode-26-支持)。
+- 每次唤醒都新开进程。默认权限为 `workspace-write`，超时为 15 分钟。Codex / Grok 的全权限会关闭沙箱，需显式确认。**OpenCode 没有 OS 沙箱、权限只是 CLI 工具级规则**：`read-only` 始终可运行（插件注入显式 deny 规则禁止写入与 shell，并保留 `*.env` 询问）；`workspace-write` 与 `danger-full-access` 都必须在设置页显式开启 `allowUnsandboxedOpencode`（默认 false）并经二次确认，否则 runtime 与执行器双重拒绝、不静默降级；`workspace-write` 不传 `--auto`，**只有 `danger-full-access` 传 `--auto`**，即宿主机全权限、非 OS 沙箱。请只在可信项目使用。CLI 不支持私信、运行中换模、隔离工作树和重启续跑。
+- CLI 成员的任务、报告和验收记录都在讨论板上，没有独立子会话。成员暂停后，先处理暂停原因，再在讨论板公开点名（例如 `@reader 请重新读取 seed.txt`），即可启动新进程。仅 agy 的模拟执行产生的报告 / 验收记 `mock`（`fact.mock === true`），真实 Codex / Grok / OpenCode 与 DSH 不标 mock；一轮收队若依赖 mock 报告或 mock 验收的通过结论，`swarm_finish` 必须显式传 `mock_preview: true`（并在收队事实记 `mock: true`），未传会被门禁拒绝。
 - 在已安装鲸群的 headless 配置下，可用 `dsh headless "/swarm start 读取 seed.txt 并独立验收"` 发起单次任务，无需先打开会话的鲸群开关。Harness 会等待本轮的 CLI 执行和后续验收。请以讨论板的验收结论和收队状态判断任务是否完成。
-- **Windows Grok 2.0.31 没有强制文件隔离**。只读模式拒绝运行。默认工作区写入模式需在设置里确认允许无沙箱运行，确认后仍可能写到项目外。该开关不影响 Codex。
+- **Windows Grok 2.0.31 没有强制文件隔离**。只读模式拒绝运行。默认工作区写入模式需在设置里确认允许无沙箱运行，确认后仍可能写到项目外。该开关不影响 Codex / OpenCode。
+- **OpenCode 的真实模型 smoke 尚未执行**（需用户授权登录或提供凭据）。OpenCode 自动化为 fake CLI / 替身覆盖；OpenCode 没有 OS 沙箱，不要把它写成已隔离。
 - [接入方案与限制](docs/CLI-MODE-PLAN.zh.md) · [真机验收记录](docs/CLI-MODE-TEST-PLAN.zh.md)
 
 ![设置页](docs/images/settings.png)
@@ -158,7 +159,7 @@ dsh --profile <profile> --dump-config   # 应只有一条：id: agy-swarm / name
 
 `legacy` 线冻结在 0.8.15，不再跟进新功能；新功能只进 `latest`。两条线的完整改动记录见 [变更记录](CHANGELOG.md)，代码以本仓库 `master` 为准。
 
-当前 `latest` 线为 **1.1.1**（2027-01-01）：Codex CLI 与 Grok CLI 为真实本机执行，agy 仍为 Mock；从 1.1.0 升级前请阅读 [1.1.1 升级警示](CHANGELOG.md#111--2027-01-01--正式版)。
+当前 `latest` 线为 **1.1.2**（2027-01-01）：新增 OpenCode 2.6 真实执行器（保守权限默认、最高权限可配置）并收入 PR #5 护栏与界面改进；Codex CLI、Grok CLI 与 OpenCode CLI 为真实本机执行，agy 仍为 Mock。行为变化与升级提示见 [1.1.2 变更](CHANGELOG.md#112--2027-01-01--正式版) 与 [1.1.1 升级警示](CHANGELOG.md#111--2027-01-01--正式版)；OpenCode 真实模型 smoke 尚未执行。
 
 ## 已知边界
 
@@ -176,7 +177,7 @@ dsh --profile <profile> --dump-config   # 应只有一条：id: agy-swarm / name
 
 - [交接与发布 SOP](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/HANDOFF.zh.md)：发布位、安装/回滚、迁移与已知坑
 - [架构设计](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/ARCHITECTURE.zh.md)：Host/Client 分层、投影与 Remote 契约
-- [CLI 模式接入方案（Codex / Grok，1.1.1）](docs/CLI-MODE-PLAN.zh.md) · [CLI 模式测试方案（当前覆盖与后续补测清单）](docs/CLI-MODE-TEST-PLAN.zh.md)
+- [CLI 模式接入方案（Codex / Grok / OpenCode，1.1.2）](docs/CLI-MODE-PLAN.zh.md) · [CLI 模式测试方案（当前覆盖与后续补测清单）](docs/CLI-MODE-TEST-PLAN.zh.md)
 - [异机验收](TESTING.md) · [组队预演](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/simulate.md) · [PR 验收单导出](https://github.com/tigaly/dsh-agy-swarm/blob/master/docs/ACCEPTANCE.zh.md)
 - [推荐功能 TODO](docs/功能TODO.md)
 - [变更记录](CHANGELOG.md)：0.7.x 起逐版本记录；更早版本的细节在 git 历史里
@@ -195,7 +196,7 @@ dsh --profile <profile> --dump-config   # 应只有一条：id: agy-swarm / name
 **外部贡献**
 
 - **[@krysta1-maii](https://github.com/krysta1-maii)**（[PR #2](https://github.com/tigaly/dsh-agy-swarm/pull/2)、[PR #3](https://github.com/tigaly/dsh-agy-swarm/pull/3)）—— 界面文案与图标重做：围绕「三角色闭环 / 一块讨论板 / 两种开局」重组中英文案，统一术语（通信→讨论板、投递→消息、子代理→子智能体），重绘全套 16×16 细线功能图标与角色头像；随后又补上 8 语种本地化、详情页使用指南与基于角色立绘重绘的预览图。顺带修掉 `swarm_assign` 的 `verify` 参数描述与 `plan()` 实际行为不符（旧描述称「三人以上才派验收员」，实际 auto 与 separate 同义，会误导模型）。
-- **[@starrimly](https://github.com/starrimly)**（[PR #1](https://github.com/tigaly/dsh-agy-swarm/pull/1)）—— 对话流中的「运行中子智能体」状态行：常驻显示正在跑的子代理数量、展开后列出成员并可直接跳转到对应会话，优先挂载到 `[data-chat-flow]` 末尾、缺该节点时回退到输入框 dock。自带 392 行用例覆盖排序/闪烁、隐藏规则、展开与 Escape、portal 清理与 CSS 关键帧。自 0.9.32 起内置。
+- **[@starrimly](https://github.com/starrimly)**（[PR #1](https://github.com/tigaly/dsh-agy-swarm/pull/1)、[PR #5](https://github.com/tigaly/dsh-agy-swarm/pull/5)）—— 对话流中的「运行中子智能体」状态行：常驻显示正在跑的子代理数量、展开后列出成员并可直接跳转到对应会话，优先挂载到 `[data-chat-flow]` 末尾、缺该节点时回退到输入框 dock。自带 392 行用例覆盖排序/闪烁、隐藏规则、展开与 Escape、portal 清理与 CSS 关键帧。自 0.9.32 起内置。PR #5 进一步加严工具护栏与报告 / 验收证据门禁、讨论板筛选分页与成员原地恢复、Mock 收队语义，并打磨讨论板与设置界面，已随 1.1.2 收入。
 - **[@HanselGretel](https://github.com/HanselGretel)**（[PR #4](https://github.com/tigaly/dsh-agy-swarm/pull/4)，主提交 `76cca0d`）—— 接手 CLI 模式开发：把 Codex CLI 从 1.1.0 的 Mock 预览接到真实本机执行，并新增 Grok CLI 真实执行路径（agy 仍为 Mock）；实现按成员配置 CLI 模型与推理强度、权限档 / 超时 / Windows Grok 无沙箱风险确认，以及配套的运行时、设置页、成员入口与自动化测试、CLI 文档更新。作者自述在 macOS 上用 Chrome 实跑 `SWARM_PREVIEW_BROWSER_TEST=1 npm test` 为 672 通过 / 0 失败 / 1 跳过（Windows 专用项），并用真实 Codex 验证了 DS Web、headless 新任务与会话续跑、DSH 原生成员加 Codex 独立验收的混合流程及 Web 超时暂停；Grok 的自动化使用替身，作者最终 macOS 复测未验证 Grok 登录后的端到端执行。感谢把这条 CLI 路线真正跑通！
 - **[@hansen111](https://github.com/hansen111)**（[PR #4](https://github.com/tigaly/dsh-agy-swarm/pull/4) 的第二个提交 [`88e9826`](https://github.com/tigaly/dsh-agy-swarm/commit/88e9826a6a28c3908174ae428f3c02b1819b28f7)）—— 修复 headless 无界面任务提前退出：协调者等待本轮 CLI 执行与后续验收完成；收紧 CLI 成员的子会话、私信与原地恢复入口，暂停后通过讨论板公开点名重新派工；并把发布预检的路径解析改为 NUL 分隔的 `git diff`/`ls-tree`，修复中文、空格等路径的处理，补充 fork 仓库、进程回收与界面回归测试。与 `@HanselGretel` 为不同的 GitHub 账号，按提交署名并列致谢。
 

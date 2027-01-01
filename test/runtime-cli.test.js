@@ -247,6 +247,56 @@ test('real codex and grok CLI results (mock:false) write no mock marker on repor
   }
 })
 
+test('CLI worker report without changes/checks/notRun is rejected before writing and pauses the member', { timeout: 5000 }, async t => {
+  const cliMock = { id: 'mock', async invoke(request) {
+    return { ok: true, mock: false, finalText: '```json\n' + JSON.stringify({
+      type: 'report', brief: request.member.briefNo, evidence: 'only evidence',
+    }) + '\n```' }
+  } }
+  const f = fixture(t, { cliMock })
+  await f.publish(plan(f.read(), { workers: [
+    { name: 'cli-worker', brief: 'Report with evidence fields.', route: { executor: 'codex' } },
+  ] }, defaultRoute, 'inherited'))
+  const worker = byName(f.read(), 'cli-worker')
+  const run = f.rt.cliRuns.get(worker.id)
+  assert.ok(run, 'CLI run tracked')
+  await run.promise
+  await waitFor(() => byName(f.read(), 'cli-worker').state === 'paused', 'paused after report evidence rejection')
+  assert.equal(f.read().posts.some(post => post.kind === 'report'), false, 'no report post is written')
+  assert.match(byName(f.read(), 'cli-worker').fault, /requires at least one non-empty field among changes, checks, or notRun/)
+})
+
+test('CLI verifier cannot satisfy acceptance coverage with an inspect-only entry', { timeout: 5000 }, async t => {
+  let calls = 0
+  const cliMock = { id: 'mock', async invoke(request) {
+    calls += 1
+    const worker = request.board.members.find(member => member.name === 'author')
+    const payload = {
+      type: 'review', worker: 'author', report: worker.report, verdict: 'pass',
+      evidence: 'Inspected the declared command.',
+      verification: [{ claim: 'Acceptance command inspected', method: 'inspect', command: 'npm test',
+        observed: 'Saw the command in the brief.', outcome: 'confirmed' }],
+      residualRisk: 'No real command was re-run.',
+    }
+    return { ok: true, mock: false, finalText: '```json\n' + JSON.stringify(payload) + '\n```' }
+  } }
+  const f = fixture(t, { cliMock })
+  await f.publish(plan(f.read(), {
+    workers: [{ name: 'author', brief: 'Build the parser.', acceptance: [{ command: 'npm test', expect: 'exit 0' }] }],
+    verifier_route: { executor: 'codex' },
+  }, defaultRoute, 'inherited'))
+  const author = byName(f.read(), 'author')
+  f.rt.change(f.root, f.read().id, report(f.read(), author, 'Build done.', author.briefNo, { changes: 'Built parser.' }))
+  await f.rt.deliver(f.root, f.read().id)
+  assert.equal(calls, 1)
+  const run = f.rt.cliRuns.get(byName(f.read(), 'verifier').id)
+  assert.ok(run, 'CLI verifier run tracked')
+  await run.promise
+  await waitFor(() => byName(f.read(), 'verifier').state === 'paused', 'verifier paused after coverage failure')
+  assert.equal(f.read().posts.some(post => post.kind === 'review'), false, 'no review post is written')
+  assert.match(byName(f.read(), 'verifier').fault, /must cover every declared acceptance command/)
+})
+
 test('failed, timed-out, crashed and invalid CLI mock runs pause the member with a system notice and never forge a report', { timeout: 15000 }, async t => {
   for (const mode of ['fail', 'timeout', 'throw', 'invalid-json', 'schema-error', 'empty']) {
     const f = fixture(t, { cliMock: createCliMock({ result: mode }) })

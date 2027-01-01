@@ -104,6 +104,20 @@ export function cliRunIsMock(result, executor) {
   return typeof result?.mock === 'boolean' ? result.mock : isMockCliExecutor(executor)
 }
 
+/**
+ * A worker/auditor report must state at least one of changes, checks or notRun.
+ * Shared by the swarm_report tool, the CLI result contract and the CLI board
+ * report path so no CLI execution can bypass it.
+ */
+export function assertReportEvidence(value, label = 'report') {
+  const hasChanges = typeof value?.changes === 'string' && value.changes.trim().length > 0
+  const hasChecks = Array.isArray(value?.checks) && value.checks.length > 0
+  const hasNotRun = typeof value?.notRun === 'string' && value.notRun.trim().length > 0
+  if (!hasChanges && !hasChecks && !hasNotRun) {
+    throw new Error(`${label} requires at least one non-empty field among changes, checks, or notRun: state what changed, which checks you ran, or why nothing was run.`)
+  }
+}
+
 function abortError(signal) {
   const reason = signal?.reason
   if (reason instanceof Error) return reason
@@ -317,6 +331,9 @@ function validateReport(value) {
       return entry
     })
   }
+  // Validate the known fields first so field-specific errors keep precedence,
+  // then require at least one concrete evidence field (no evidence-only JSON).
+  assertReportEvidence(value, 'report')
   return out
 }
 

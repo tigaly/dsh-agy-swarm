@@ -3,7 +3,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import path from 'node:path'
 import { LEAD, boardText, byName, finish, message, note, plan, report, review, revise } from './board.js'
 import { waitWithSignal } from './abort.js'
-import { assertCliAvailable, isCliRoute, normalizeMemberRoute } from './cli-mock.js'
+import { assertCliAvailable, assertReportEvidence, isCliRoute, normalizeMemberRoute } from './cli-mock.js'
 import { canResume, pendingForMember, recoveryTicket } from './delivery.js'
 import { currentPass, indexHistory, reviewOf } from './facts.js'
 import { repositoryOf, resolveSeamRepo, rewritesSince, verifySeamCommit } from './seam.js'
@@ -305,19 +305,14 @@ export function registerSwarmTools(ctx, rt, { mode, auto } = {}) {
       } }, description: 'Structured self-checks: the commands you actually ran, their real outcome (result is required per entry), and where the evidence is. Provide a non-empty array when you ran checks; leave the field out only when you explain in notRun what was not run.' },
       notRun: string('What you did not run and why (environment, scope, time). Required when both changes and checks are omitted — at least one of changes, checks or notRun must be non-empty, and omitting all three silently claims everything was done.') },
     async (args, { root, board, member }) => {
-      const hasChanges = typeof args.changes === 'string' && args.changes.trim().length > 0
-      const hasChecks = Array.isArray(args.checks) && args.checks.length > 0
-      const hasNotRun = typeof args.notRun === 'string' && args.notRun.trim().length > 0
-      if (!hasChanges && !hasChecks && !hasNotRun) {
-        throw new Error('swarm_report requires at least one non-empty field among changes, checks, or notRun: state what changed, which checks you ran, or why nothing was run.')
-      }
+      assertReportEvidence(args, 'swarm_report')
       const n = board.posts.length + 1
       await rt.publish(root, board.id, report(board, member, args.evidence, args.brief,
         { changes: args.changes, checks: args.checks, notRun: args.notRun }))
       return `Report #${n} submitted to @${member.reviewer}. End this turn to wait for feedback.`
     })
 
-  register('swarm_review', 'Record your independent check of one exact report. changes wakes the author; pass updates the coordinator and (for workers with acceptance checks) requires every acceptance command to be covered in verification commands. Every verdict carries a verification array: one entry per claim you checked.',
+  register('swarm_review', 'Record your independent check of one exact report. changes wakes the author; pass updates the coordinator and (for workers with acceptance checks) requires every acceptance command to be covered by a rerun verification entry with outcome confirmed. Every verdict carries a verification array: one entry per claim you checked.',
       ['verifier', 'coordinator'], { worker: string('Worker handle, with or without leading @.', true), report: { type: 'integer', required: true,
       description: 'Current numbered report checked.' }, verdict: { type: 'string', enum: ['changes', 'pass'], required: true },
       evidence: string('What you inspected or ran, actual outcome, and specific defects if any. A verdict with no substance ("ok", "done") cannot be told apart from a rubber stamp.', true),
@@ -331,27 +326,12 @@ export function registerSwarmTools(ctx, rt, { mode, auto } = {}) {
       residualRisk: string('Required (at least 8 characters). The one risk you did NOT cover — what a reader should still doubt after your pass. Naming it is what keeps a pass honest.', true) },
       async (args, { root, board, member }) => {
       const cleanWorker = String(args.worker ?? '').replace(/^@+/, '')
-      const target = byName(board, cleanWorker)
       const delta = review(board, member, { ...args, worker: cleanWorker })
-      if (args.verdict === 'pass' && Array.isArray(target.acceptance) && target.acceptance.length > 0) {
-        const verifiedCommands = new Set((Array.isArray(args.verification) ? args.verification : [])
-          .filter(entry => entry && typeof entry === 'object' && typeof entry.command === 'string')
-          .map(entry => entry.command.trim())
-          .filter(Boolean))
-        const missing = target.acceptance
-          .map(item => String(item?.command ?? '').trim())
-          .filter(command => command && !verifiedCommands.has(command))
-        if (missing.length) {
-          throw new Error('A pass verdict must cover every declared acceptance command in verification commands '
-            + '(method: "rerun", non-empty command matching the acceptance command). Missing acceptance command(s): '
-            + missing.join(' | '))
-        }
-      }
       await rt.publish(root, board.id, delta)
       return 'Recorded ' + args.verdict + ' for #' + args.report
     })
 
-  register('swarm_manage', 'Replace a member’s brief, file ownership or acceptance checks (revise invalidates prior approval; supports workers and auditors), retire a member (remove), change a waiting member’s authorized DSH model (model), or resume a paused member in place (recover). recover also accepts a waiting member with queued undelivered work and supports worker, verifier and auditor members; CLI mock executor members cannot be resumed in place.',
+  register('swarm_manage', 'Replace a member’s brief, file ownership or acceptance checks (revise invalidates prior approval; supports workers and auditors), retire a member (remove), change a waiting member’s authorized DSH model (model), or resume a paused member in place (recover). recover also accepts a waiting member with queued undelivered work and supports worker, verifier and auditor members; CLI members cannot be resumed in place.',
     lead, { action: { type: 'string', enum: ['revise', 'remove', 'model', 'recover'], required: true }, member: string('Member handle, with or without leading @.', true),
       brief: string('Complete replacement brief for revise.'),
       owns: { type: 'array', items: { type: 'string' },
@@ -380,7 +360,7 @@ export function registerSwarmTools(ctx, rt, { mode, auto } = {}) {
         const target = byName(board, cleanMember)
         const currentBoard = typeof rt.board === 'function' ? rt.board(root) : board
         const liveMember = currentBoard.members.find(item => item.id === target.id) ?? target
-        const pending = pendingForMember(currentBoard, liveMember)
+        const pending = pendingForMember(currentBoard, liveMember).filter(post => post.from !== liveMember.name)
         if (!canResume(currentBoard, liveMember, pending)) {
           throw new Error(`Cannot recover @${target.name} in place (state: ${liveMember.state}): only a paused member, `
             + 'or a waiting member with queued undelivered work, can be recovered.')
@@ -405,14 +385,15 @@ export function registerSwarmTools(ctx, rt, { mode, auto } = {}) {
       no_repo_reason: string('Required when the session working directory is not a git repository: why this round needs no version control. Recorded on the board. If omitted, the reason recorded by swarm_assign is reused.'),
       rewrite_reason: string('Required when this round reset or amended commits: why that was deliberate. Recorded on the board.'),
       mock_preview: { type: 'boolean',
-        description: 'Set true to close a simulation round whose passing reviews are mock preview verifications (review fact.mock === true, e.g. CLI mock executors). Marked on the finish fact; never set for a real verified delivery.' },
+        description: 'Set true to close a simulation round whose passing reports or reviews are mock preview output (report/review fact.mock === true, e.g. the agy Mock executor or injected test mocks). Marked on the finish fact; never set for a real verified delivery.' },
     }, (args, { root, board }) => {
       const history = indexHistory(board)
       const mockPassed = board.members
         .filter(item => item.role === 'worker' && item.state !== 'killed')
         .filter(item => {
           const facts = history.forMember(item)
-          return currentPass(item, facts) && reviewOf(facts.review)?.mock === true
+          return currentPass(item, facts)
+            && (reviewOf(facts.review)?.mock === true || facts.report?.fact?.mock === true)
         })
         .map(item => '@' + item.name)
       if (mockPassed.length && args.mock_preview !== true) {

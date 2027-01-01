@@ -3,7 +3,7 @@ import test from 'node:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { EVENT, LEAD, byName, openBoard, plan, projection } from '../src/board.js'
+import { EVENT, LEAD, byName, note, openBoard, plan, projection } from '../src/board.js'
 import { canResume, pendingForMember, recoveryTicket } from '../src/delivery.js'
 import { registerSwarmTools } from '../src/tools.js'
 
@@ -179,6 +179,20 @@ test('swarm_manage recover allows a waiting member that still has undelivered qu
   assert.equal(h.recoverCalls.length, 1)
   assert.equal(h.recoverCalls[0].ticketArg.cursor, 0)
   assert.equal(h.recoverCalls[0].ticketArg.through, pending.at(-1).no)
+})
+
+test('swarm_manage recover ignores self-addressed posts as pending work', async t => {
+  const h = makeHarness(t)
+  const member = byName(h.live(), 'w1')
+  const lastNo = h.live().posts.at(-1).no
+  h.setState('w1', { state: 'waiting', cursor: Math.max(member.cursor, lastNo) })
+  h.append({ posts: [note('w1', ['w1'], 'post', 'self note')] })
+  assert.equal(pendingForMember(h.live(), byName(h.live(), 'w1')).length, 1)
+  await assert.rejects(
+    h.call({ action: 'recover', member: '@w1' }),
+    /Cannot recover @w1 in place \(state: waiting\): only a paused member/,
+  )
+  assert.equal(h.recoverCalls.length, 0)
 })
 
 test('swarm_manage recover rejects killed members and coordinator members with clear English errors', async t => {

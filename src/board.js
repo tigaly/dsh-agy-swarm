@@ -4,7 +4,7 @@ import { namePattern, validAlias } from './alias.js'
 import { briefOf, briefVersion, currentPass, currentReport, deliveryFacts, indexHistory, recordedVerdict, reviewOf, revisionPrefix } from './facts.js'
 import { cliRouteLabel, cliSelection } from './cli-models.js'
 import { isCliExecutor } from './config.js'
-import { isMockCliExecutor } from './cli-mock.js'
+import { assertReportEvidence, isMockCliExecutor } from './cli-mock.js'
 import { canResume, pendingForMember } from './delivery.js'
 
 export const EVENT = 'plugin:dsh-agy-swarm/change'
@@ -670,6 +670,9 @@ export function report(board, worker, evidence, briefNo, details = {}) {
   }
   // 先校验结构字段再写板：一条非法的 checks 数组不能只把错误吞进 free text。
   const structured = normalizeReportEvidence(details)
+  // CLI reports go through the same evidence gate as swarm_report; direct DSH
+  // board.report() calls keep the legacy evidence-only contract.
+  if (isCliExecutor(worker.route?.executor)) assertReportEvidence(structured, 'a CLI report')
   // The run result's mock flag is authoritative when the runtime supplies it; a
   // direct call defaults to the executor's own nature (only agy is simulated).
   const mock = typeof details.mock === 'boolean' ? details.mock : isMockCliExecutor(worker.route?.executor)
@@ -732,6 +735,24 @@ export function review(board, verifier, args) {
   })
   if (args.verdict === 'pass' && !verification.some(entry => entry.outcome === 'confirmed')) {
     throw new Error('A pass verdict needs at least one verification entry with outcome confirmed.')
+  }
+  // Acceptance coverage is enforced here, in the board gate, so DSH tools and
+  // one-shot CLI verifiers follow the exact same rule: every declared acceptance
+  // command must be re-run with a confirmed outcome.
+  if (args.verdict === 'pass' && Array.isArray(worker.acceptance) && worker.acceptance.length > 0) {
+    const verifiedCommands = new Set(verification
+      .filter(entry => entry.method === 'rerun' && entry.outcome === 'confirmed'
+        && typeof entry.command === 'string')
+      .map(entry => entry.command.trim())
+      .filter(Boolean))
+    const missing = worker.acceptance
+      .map(item => String(item?.command ?? '').trim())
+      .filter(command => command && !verifiedCommands.has(command))
+    if (missing.length) {
+      throw new Error('A pass verdict must cover every declared acceptance command in verification commands '
+        + '(method: "rerun", non-empty command matching the acceptance command, outcome: "confirmed"). Missing acceptance command(s): '
+        + missing.join(' | '))
+    }
   }
   const verificationText = '\nVerification:\n' + verification.map(entry =>
     `- [${entry.outcome}/${entry.method}] ${entry.claim} -> ${entry.observed}${entry.command ? ` (command: ${entry.command})` : ''}`).join('\n')
@@ -806,7 +827,7 @@ export function line(p) {
 
 function rosterDeliveryHints(board, m) {
   if (m.state === 'killed') return []
-  const pending = pendingForMember(board, m)
+  const pending = pendingForMember(board, m).filter(post => post.from !== m.name)
   const hints = []
   if (m.role === 'verifier' && !m.started && pending.length === 0) {
     const cursor = m.cursor ?? 0
@@ -839,7 +860,8 @@ export function boardText(board, { after = 0, member: filter, limit = 40, latest
     const info = [m.role, m.state, routeLabel, m.reviewer && 'review @' + m.reviewer, m.briefNo && 'brief #' + m.briefNo,
       m.group && 'group @' + m.group, m.report && `#${m.report} ${verdict}`, m.fault, m.checkout?.path ?? m.cwd].filter(Boolean)
     const hints = rosterDeliveryHints(board, m)
-    if (m.report && verdict === 'pass' && reviewOf(facts.review)?.mock === true) hints.push('mock pass')
+    if (m.report && verdict === 'pass'
+      && (reviewOf(facts.review)?.mock === true || facts.report?.fact?.mock === true)) hints.push('mock pass')
     return `@${m.name}  ${info.concat(hints).join(' · ')}`
   })
   const more = !latest && matching.length > page.length

@@ -411,6 +411,32 @@ test('swarm_review pass allows worker with undefined or empty acceptance list', 
   assert.equal(result, `Recorded pass for #${reportNo}`)
 })
 
+test('swarm_review pass rejects inspect-only and refuted acceptance entries even with another confirmed entry', async t => {
+  const f = makeHarness(t, {
+    workers: [{
+      name: 'w1', brief: 'Build fixture with acceptance.',
+      acceptance: [{ command: 'npm test', expect: 'exit 0' }],
+    }],
+  })
+  f.markReported('w1')
+  const reportNo = byName(f.live(), 'w1').report
+  for (const verification of [
+    [{ claim: 'Inspected the test command', method: 'inspect', command: 'npm test', observed: 'Saw command.', outcome: 'confirmed' },
+      { claim: 'Node version', method: 'rerun', command: 'node --version', observed: 'v24', outcome: 'confirmed' }],
+    [{ claim: 'Rerun failed', method: 'rerun', command: 'npm test', observed: 'one failure', outcome: 'refuted' },
+      { claim: 'Node version', method: 'rerun', command: 'node --version', observed: 'v24', outcome: 'confirmed' }],
+  ]) {
+    await assert.rejects(
+      f.call('swarm_review', {
+        worker: 'w1', report: reportNo, verdict: 'pass', evidence: 'Ran checks.',
+        residualRisk: 'Only the fixture was checked.', verification,
+      }),
+      /must cover every declared acceptance command/,
+    )
+  }
+  assert.equal(byName(f.live(), 'w1').verdict, 'pending')
+})
+
 test('swarm_review runs board.review validation before acceptance coverage checks', async t => {
   const f = makeHarness(t, {
     workers: [{
@@ -503,6 +529,8 @@ test('swarm_manage description and schema document recover, paused members, audi
   assert.match(manage.description, /paused/)
   assert.match(manage.description, /auditor/)
   assert.match(manage.parameters.properties.member.description, /@/)
+  assert.match(manage.description, /CLI members cannot be resumed in place/)
+  assert.doesNotMatch(manage.description, /CLI mock executor members/)
 
   const assign = f.tools.get('swarm_assign')
   const workerRoute = assign.parameters.properties.workers.items.properties.route
@@ -560,7 +588,8 @@ function harnessWithRoutes(t, { workerRoute, verifierRoute } = {}) {
 function signPassAsRoute(f) {
   const worker = byName(f.live(), 'w1')
   f.append({ update: [{ id: worker.id, cursor: worker.briefNo, started: true }] })
-  f.append(report(f.live(), byName(f.live(), 'w1'), 'Delivered real CLI work.', worker.briefNo))
+  f.append(report(f.live(), byName(f.live(), 'w1'), 'Delivered real CLI work.', worker.briefNo,
+    { changes: 'Delivered real CLI work.' }))
   const reportPost = f.live().posts.find(p => p.kind === 'report')
   const verifier = byName(f.live(), worker.reviewer)
   f.append(review(f.live(), verifier, {
@@ -675,6 +704,19 @@ test('agy mock verifier review is marked mock:true and swarm_finish requires moc
   const { reportPost, reviewPost } = signPassAsRoute(f)
   assert.equal('mock' in reportPost.fact, false, 'DSH worker report is not mock')
   assert.equal(reviewPost.fact.mock, true)
+
+  await assert.rejects(f.call('swarm_finish', finishBaseArgs()), /@w1 has only mock preview verification/)
+  assert.equal(f.closed.length, 0)
+  const result = await f.call('swarm_finish', { ...finishBaseArgs(), mock_preview: true })
+  assert.equal(result, 'Whale Pod complete. Deliver the verified summary to the user.')
+  assert.equal(f.closed[0].posts.find(p => p.fact?.type === 'finish').fact.mock, true)
+})
+
+test('agy mock report with a real DSH verifier pass still requires mock_preview:true to close', async t => {
+  const f = harnessWithRoutes(t, { workerRoute: { executor: 'agy' } })
+  const { reportPost, reviewPost } = signPassAsRoute(f)
+  assert.equal(reportPost.fact.mock, true)
+  assert.equal('mock' in reviewPost.fact, false, 'the DSH verifier review itself stays unmarked')
 
   await assert.rejects(f.call('swarm_finish', finishBaseArgs()), /@w1 has only mock preview verification/)
   assert.equal(f.closed.length, 0)

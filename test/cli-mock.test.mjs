@@ -182,12 +182,12 @@ test('a delayed or gated mock run rejects with AbortError when cancelled', async
 
 test('parseCliResult accepts fenced and balanced JSON surrounded by prose, and normalizes BOM/CRLF', () => {
   const member = { name: 'w', role: 'worker', briefNo: 7, state: 'working' }
-  const payload = { type: 'report', brief: 7, evidence: 'done' }
+  const payload = { type: 'report', brief: 7, evidence: 'done', changes: 'done' }
   const fenced = parseCliResult('Here is the result:\r\n```json\r\n' + JSON.stringify(payload) + '\r\n```\r\nthanks', { role: 'worker', member })
   assert.deepEqual(fenced, payload)
   const bom = parseCliResult('\uFEFF' + JSON.stringify(payload), { role: 'worker', member })
   assert.deepEqual(bom, payload)
-  const bare = parseCliResult('prefix {"type":"report","brief":7,"evidence":"done"} suffix', { role: 'worker', member })
+  const bare = parseCliResult('prefix {"type":"report","brief":7,"evidence":"done","changes":"done"} suffix', { role: 'worker', member })
   assert.deepEqual(bare, payload)
   const balanced = parseCliResult('x {"type":"report","brief":7,"evidence":"has } and { inside","changes":"a \\"quote\\""} y', { role: 'worker', member })
   assert.equal(balanced.evidence, 'has } and { inside')
@@ -201,9 +201,11 @@ test('parseCliResult accepts fenced and balanced JSON surrounded by prose, and n
 
 test('parseCliResult enforces strict schema and board consistency', () => {
   const member = { name: 'w', role: 'worker', briefNo: 7, state: 'working' }
-  const report = extra => JSON.stringify({ type: 'report', brief: 7, evidence: 'done', ...extra })
+  const report = extra => JSON.stringify({ type: 'report', brief: 7, evidence: 'done', changes: 'done', ...extra })
   assert.throws(() => parseCliResult(report({ verdict: 'pass' }), { role: 'worker', member }), /unknown field "verdict"/)
   assert.throws(() => parseCliResult(JSON.stringify({ type: 'report', brief: 7 }), { role: 'worker', member }), /evidence requires a non-empty string/)
+  assert.throws(() => parseCliResult(JSON.stringify({ type: 'report', brief: 7, evidence: 'done' }), { role: 'worker', member }),
+    /requires at least one non-empty field among changes, checks, or notRun/)
   assert.throws(() => parseCliResult(report({ brief: 6 }), { role: 'worker', member }), /not the current brief #7/)
   assert.throws(() => parseCliResult(report({ checks: [{ command: 'x', result: 'ok' }] }), { role: 'worker', member }), /result must be pass, fail or not_run/)
   assert.throws(() => parseCliResult(report({ checks: [] }), { role: 'worker', member }), /checks must be a non-empty array/)

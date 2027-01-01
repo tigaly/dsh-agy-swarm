@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { EVENT, boardText, byName, message, openBoard, plan, projection, revise } from '../src/board.js'
+import { EVENT, boardText, byName, message, note, openBoard, plan, projection, revise } from '../src/board.js'
 import { pendingForMember } from '../src/delivery.js'
 
 const root = { id: 'root-a', model: { current: () => ({ provider: 'test', model: 'base' }) } }
@@ -104,6 +104,18 @@ test('killed member suppresses all delivery diagnostic hints', () => {
   const line = rosterLine(j.board, 'ada')
   assert.match(line, /killed/)
   assert.doesNotMatch(line, /queued:|can resume|hold:|starts on first report/)
+})
+
+test('self-addressed posts do not count as queued work for a waiting member', () => {
+  const j = journal()
+  j.append(plan(j.board, { workers: [{ name: 'ada', brief: 'Task A', route: dshRoute }] }))
+  const w = byName(j.board, 'ada')
+  j.append({ update: [{ id: w.id, cursor: j.board.posts.length, started: true, state: 'waiting' }] })
+  j.append({ posts: [note('ada', ['ada'], 'post', 'self note')] })
+  assert.equal(pendingForMember(j.board, byName(j.board, 'ada')).length, 1)
+  const line = rosterLine(j.board, 'ada')
+  assert.doesNotMatch(line, /queued:/)
+  assert.doesNotMatch(line, /can resume/)
 })
 
 test('members with no incremental delivery info keep byte-identical baseline roster lines', () => {

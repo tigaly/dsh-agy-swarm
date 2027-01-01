@@ -730,7 +730,7 @@ test('real Edge reverse mention badges never collide on a minimal board, fullscr
       await waitUntil(`document.querySelectorAll('.agy-graph-post-badge').length === 4`);
       assertClean(await evaluate(probe), 'mentions-1100-fullscreen')
       await evaluate(`document.querySelector('[aria-label="退出全屏"]').click()`);
-      await waitUntil(`!document.querySelector('.agy-graph-card.is-fullscreen') && !document.fullscreenElement`);
+      await waitUntil(`!document.querySelector('.agy-graph-card.is-fullscreen') && !document.fullscreenElement && !document.querySelector('[aria-label="退出全屏"]')`);
     },
   })
 })
@@ -743,14 +743,14 @@ test('real Edge replay controls, live cursor, mentions, zoom and fullscreen work
     html: await browserHtml('normal', 15000, 'session'), viewport: { width: 800, height: 800 },
     page: 'session', tab: 'graph', edgePath: findEdge(),
     probe: async ({ evaluate, waitUntil }) => {
-      assert.match(await evaluate(`document.querySelector('.agy-replay-status').textContent`), /^15 of 15/);
+      assert.match(await evaluate(`document.querySelector('.agy-replay-status').textContent`), /^15 \/ 15/);
       await evaluate(`document.querySelector('[aria-label="上一条"]').click()`);
-      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('14 of 15')`);
+      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('14 / 15')`);
       await evaluate(`window.__previewAppendPost()`);
-      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('14 of 16')`);
+      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('14 / 16')`);
       assert.equal(await evaluate(`document.querySelector('.agy-replay-player>.agy-live-note').textContent`), '已结束');
       await evaluate(`document.querySelector('[aria-label="末条"]').click()`);
-      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('16 of 16')`);
+      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('16 / 16')`);
       await evaluate(`[...document.querySelectorAll('.agy-graph-modes button')].find(button => button.textContent === '提及图').click()`);
       await waitUntil(`[...document.querySelectorAll('.agy-graph-modes button')].at(-1).getAttribute('aria-pressed') === 'true'`);
       assert.equal(await evaluate(`document.querySelectorAll('.agy-graph-edge').length > 0`), true);
@@ -761,18 +761,18 @@ test('real Edge replay controls, live cursor, mentions, zoom and fullscreen work
       await evaluate(`document.querySelector('[aria-label="退出全屏"]').click()`);
       await waitUntil(`!document.fullscreenElement && !document.querySelector('.agy-graph-card.is-fullscreen') && document.querySelector('[aria-label="全屏"]')?.getClientRects().length > 0`);
       await evaluate(`document.querySelector('[aria-label="首条"]').click()`);
-      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('0 of 16')`);
+      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('0 / 16')`);
       await evaluate(`document.querySelector('.agy-replay-play').click()`);
       await waitUntil(`Number(document.querySelector('.agy-replay-status').textContent.split(' ')[0]) >= 1`);
       await evaluate(`document.querySelector('.agy-replay-play').click()`);
       await evaluate(`(() => { const input = document.querySelector('.agy-replay-range'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(input, '5'); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('5 of 16')`);
+      await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('5 / 16')`);
     },
   });
   assert.equal(result.metrics.session.replayControls.length, 5);
   assert.deepEqual(result.metrics.session.graphModes.map(item => item.disabled), [false, false]);
   assert.equal(result.metrics.session.graphModes[1].pressed, 'true');
-  assert.match(result.metrics.session.replayStatus, /^5 of 16/);
+  assert.match(result.metrics.session.replayStatus, /^5 \/ 16/);
   assert.equal(result.metrics.document.horizontalOverflow, false);
 });
 test('real Edge absolute post badges follow replay, avoid nodes and open the focused source post', {
@@ -875,7 +875,7 @@ test('real Edge absolute post badges follow replay, avoid nodes and open the foc
         const fullTitle = await evaluate(`document.querySelector('.agy-graph-post-badge[data-post-no="2"][data-edge-to="ui-designer"] title').textContent`);
         assert.match(fullTitle, /#2 → #10/); assert.match(fullTitle, /2 次/);
         await evaluate(`(() => { const input = document.querySelector('.agy-replay-range'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(input, '5'); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-        await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('5 of 15')`);
+        await waitUntil(`document.querySelector('.agy-replay-status').textContent.startsWith('5 / 15')`);
         const replay = await evaluate(geometrySource);
         assert.deepEqual(replay.nos.slice().sort((a, b) => a - b), [2, 3, 4, 5], `${label}: replay retains absolute post numbers and drops future edges`);
         await evaluate(`window.__badgeNodeClicks = 0; document.querySelectorAll('.agy-graph-node').forEach(node => node.addEventListener('click', () => { window.__badgeNodeClicks += 1; }));`);

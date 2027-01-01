@@ -3,7 +3,7 @@ import * as sessionApi from '@deepseek-ai/dsh-session'
 import z from '@deepseek-ai/schemastery'
 import { WORKTREE, boardText, byName, message, nonblank, note, projection, revise } from './src/board.js'
 import { SwarmAutoStart } from './src/auto.js'
-import { DEFAULT_MAX_WORKERS_PER_ROUND, DEFAULT_QUIET_MS, LIMITS, normalizeConfig } from './src/config.js'
+import { DEFAULT_MAX_WORKERS_PER_ROUND, DEFAULT_QUIET_MS, LIMITS, WORKER_PRESET_LIMITS, normalizeConfig } from './src/config.js'
 import { MODE_EVENT, SwarmMode, modeProjection } from './src/mode.js'
 import { SwarmRemote } from './src/remote.js'
 import { HOST_INTERRUPTED, SwarmRuntime } from './src/runtime.js'
@@ -27,6 +27,11 @@ const workerConfig = z.object({
   reasoningEffort: z.string().max(LIMITS.reasoningEffort),
   group: z.string().max(32),
   cwd: z.string().max(LIMITS.cwd),
+  owns: z.array(z.string().max(WORKER_PRESET_LIMITS.ownsPath)).max(WORKER_PRESET_LIMITS.owns),
+  acceptance: z.array(z.object({
+    command: z.string().max(WORKER_PRESET_LIMITS.command),
+    expect: z.string().max(WORKER_PRESET_LIMITS.expect),
+  })).max(WORKER_PRESET_LIMITS.acceptance),
 })
 const ruleConfig = z.object({
   id: z.string().max(LIMITS.ruleId),

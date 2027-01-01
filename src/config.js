@@ -11,6 +11,7 @@ import { DEFAULT_MAX_WORKERS_PER_ROUND, DEFAULT_QUIET_MS, LIMITS, blockedModelKe
 const CLI_EXECUTORS = Object.freeze(['codex', 'agy', 'grok'])
 const isCliExecutor = value => typeof value === 'string' && CLI_EXECUTORS.includes(value)
 const isCliRoute = route => route !== null && typeof route === 'object' && isCliExecutor(route.executor)
+export const WORKER_PRESET_LIMITS = Object.freeze({ owns: 32, ownsPath: 512, acceptance: 16, command: 2000, expect: 2000 })
 
 export { CLI_EXECUTORS, DEFAULT_MAX_WORKERS_PER_ROUND, DEFAULT_QUIET_MS, LIMITS, isCliExecutor, isCliRoute, sanitizeDisplayName }
 
@@ -111,6 +112,23 @@ function normalizeWorker(input, path) {
     worker.group = alias(input.group, `${path}.group`)
   }
   optionalText(worker, 'cwd', input.cwd, `${path}.cwd`, LIMITS.cwd)
+  if (input.owns !== undefined && input.owns !== null) {
+    const owns = array(input.owns, `${path}.owns`, WORKER_PRESET_LIMITS.owns)
+      .map((item, index) => text(item, `${path}.owns[${index}]`, WORKER_PRESET_LIMITS.ownsPath))
+    if (owns.length) worker.owns = [...new Set(owns)]
+  }
+  if (input.acceptance !== undefined && input.acceptance !== null) {
+    const items = array(input.acceptance, `${path}.acceptance`, WORKER_PRESET_LIMITS.acceptance)
+    if (items.length) {
+      worker.acceptance = items.map((item, index) => {
+        if (!isObject(item)) fail(`${path}.acceptance[${index}] must be an object with command and expect.`)
+        return {
+          command: text(item.command, `${path}.acceptance[${index}].command`, WORKER_PRESET_LIMITS.command),
+          expect: text(item.expect, `${path}.acceptance[${index}].expect`, WORKER_PRESET_LIMITS.expect),
+        }
+      })
+    }
+  }
   return worker
 }
 
@@ -316,6 +334,8 @@ export function resolveAutoAssignment(input, objective) {
     } } : {}),
     ...(worker.group && { group: worker.group }),
     ...(worker.cwd && { cwd: worker.cwd }),
+    ...(worker.owns?.length ? { owns: [...worker.owns] } : {}),
+    ...(worker.acceptance?.length ? { acceptance: worker.acceptance.map(item => ({ ...item })) } : {}),
   })))
   return workers.length ? { config, mode: 'auto', rules, workers }
     : { config, mode: 'followup', rules: [], workers: [] }

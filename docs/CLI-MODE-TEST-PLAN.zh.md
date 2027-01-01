@@ -1,12 +1,13 @@
 # 鲸群 CLI 模式测试方案（Test Plan）
 
-> **v1.1.1 · 2027-01-01**（社区 PR #4 合入后的版本文档；`package.json` / `package-lock.json` 已升至 1.1.1，发布由维护者在验收后执行）。以下真机记录优先于 1.1.0 Mock 时代的历史基线（§1.1、§9）；对应[接入方案](./CLI-MODE-PLAN.zh.md)与[回归命令](../TESTING.md)。
+> **v1.1.2 · 2027-01-01**（1.1.2 版本文档：在 1.1.1 真实 Codex / Grok 基础上新增 OpenCode 2.6 真实执行器与 `allowUnsandboxedOpencode` 权限开关，并收入 PR #5 护栏；`package.json` / `package-lock.json` 已升至 1.1.2，发布由维护者在验收后执行）。以下真机记录优先于 1.1.0 Mock 时代的历史基线（§1.1、§9）；对应[接入方案](./CLI-MODE-PLAN.zh.md)与[回归命令](../TESTING.md)。
 >
 > **证据分层（不夸大）**：
+> - **1.1.2 已实现**：OpenCode 2.6 真实执行器（`src/cli-opencode.js`，`opencode run --standalone --archived --format json --agent whale-pod`，NDJSON 最终回答取最后一条含非空文本的 assistant message 内全部 `text` part 顺序拼接）、保守权限默认与 `allowUnsandboxedOpencode` 开关（`read-only` 不需该开关但启动前用同一 env 运行 `opencode --standalone debug agents` 做 fail-closed 权限预检，规则不符 / 解析失败 / 超时即拒绝运行；`workspace-write` / `danger-full-access` 均需显式开启，仅 `danger-full-access` 传 `--auto`）、模型 `provider/model#variant`、认证 env 透传（`XDG_*` / `OPENCODE_API_KEY` / `OPENCODE_DB`，其他 `*_API_KEY` 与 `OTEL_*` 有意剥离）；PR #5 证据门禁 / mock 收队 / 看板过滤分页 / 成员原地恢复。**OpenCode 真实模型 smoke 尚未执行**（需用户授权登录或凭据）。本工作树（隔离 worktree `opencode-docs`，基于 `3f51c31`）实跑结果见 §1.0：`npm run check` exit 0；`SWARM_PREVIEW_BROWSER_TEST=1 npm test` 为 854 tests / 854 pass / 0 fail / 0 skipped；`GUARD_BASE=v1.1.1 npm run release:check` exit 0（GUARD PASS vs v1.1.1、真实 Edge 44/44、lockfile 1.1.2、Host rc 通道 SKIP、宿主矩阵 INCOMPLETE）；`npm pack --dry-run --json` version 1.1.2、76 files、含 `src/cli-opencode.js`、不含 `test/`。该计数对应 docs 工作树基线 `3f51c31`；合并 `opencode-impl` 安全加固提交后的最终全套计数与 `release:check` 以验收在新 HEAD 的复跑记录为准。
 > - **PR #4 已实现**：Codex CLI 与 Grok CLI 真实本机执行、按成员 CLI 模型 / 推理强度、`cliPermission` / `cliTimeoutMs` / `allowUnsandboxedGrok` 与二次确认、CLI 成员入口收口、headless 等待修复（`88e9826`）、中文 / 空格路径发布预检修复、配套测试与文档；**agy 仍为 Mock**。
 > - **PR 描述自述（作者）**：macOS 上 Chrome `SWARM_PREVIEW_BROWSER_TEST=1 npm test` 为 672 通过 / 0 失败 / 1 跳过（Windows 专用项）；真实 Codex 验证了 DS Web、headless 新任务、会话续跑、DSH 原生成员 + Codex 独立验收混合流程、Web 超时暂停；`npm run check` / `npm run guard` / `git diff --check` 通过；**Grok 自动化使用替身，作者最终 macOS 复测未验证 Grok 登录后的端到端执行**。
 > - **PR 测试方案随附的 Windows 真机记录（本页下列表格）**：Codex `0.180.0-alpha.5.1`、Grok `2.0.31`、DSH `0.4.0-rc.2` 独立 Web profile 与临时仓库；T-E2E-02 / 04 / 15 等有板号、报告 / 验收 / 收队记录；模型目录 9 / 59 项；两种真实 CLI 实测运行中取消与 500 ms 超时；Codex 只读 / 工作区写入边界有效；Grok Windows 无沙箱强制、工作区档可写父目录、只读档被插件拦截。
-> - **仍未验证 / 待独立验收**：Grok 真实登录 E2E 在最终 macOS 复测未验证（需独立复核 Windows 记录并补测）；Windows 完整实跑由独立验收在合并线复核（本工作树收尾仅跑 `npm test` 等默认检查，详见 §1.0）；`danger-full-access` 真机、运行中重启真实宿主、未登录 / 认证失效真机路径未验证；`agy` 仍为 Mock，无真实 E2E；Windows Grok 2.0.31 无强制文件隔离（不能宣称已隔离）。
+> - **仍未验证 / 待独立验收**：**OpenCode 真实模型 smoke 尚未执行**（需用户授权登录或提供凭据；不得把 fake CLI 自动化写成真实模型已验证）；Grok 真实登录 E2E 在最终 macOS 复测未验证（需独立复核 Windows 记录并补测）；Windows 完整实跑由独立验收在合并线复核（本 1.1.2 工作树收尾实跑见 §1.0）；`danger-full-access` 真机、运行中重启真实宿主、未登录 / 认证失效真机路径未验证；`agy` 仍为 Mock，无真实 E2E；Windows Grok 2.0.31 无强制文件隔离（不能宣称已隔离）；OpenCode 没有 OS 沙箱，权限是 CLI 工具级规则（不能宣称已隔离）。
 
 ## 按成员选择模型的验收
 
@@ -44,7 +45,7 @@ Windows，代码基线 `96d97ca` 加本地改动，DSH 0.4.0-rc.2 独立 Web pro
 ## 目录
 
 1. [测试目标与范围](#1-测试目标与范围)
-  - [1.0 当前（v1.1.1）自动化覆盖与结果](#10-当前v111自动化覆盖与结果2027-01-01)
+  - [1.0 当前（v1.1.2）自动化覆盖与结果](#10-当前v112自动化覆盖与结果2027-01-01)
   - [1.1 历史基线：1.1.0 Mock 覆盖与结果](#11-历史基线110-mock-覆盖与结果2026-12-31)
 2. [测试环境与前置](#2-测试环境与前置)
 3. [分层测试矩阵与失败矩阵](#3-分层测试矩阵与失败矩阵)
@@ -56,6 +57,7 @@ Windows，代码基线 `96d97ca` 加本地改动，DSH 0.4.0-rc.2 独立 Web pro
 9. [历史基线与未执行项](#9-历史基线与未执行项110)
 10. [1.1.0 基线补测清单](#10-110-基线补测清单进展见文首)
 11. [GROK CLI 测试](#11-grok-cli-测试)
+12. [OpenCode 2.6 CLI 测试](#12-opencode-26-cli-测试)
 
 ---
 
@@ -76,7 +78,7 @@ Windows，代码基线 `96d97ca` 加本地改动，DSH 0.4.0-rc.2 独立 Web pro
 
 ### 1.2 范围内（MVP）
 
-对应方案 §3.2：`worker` / `auditor` / `verifier` 的 `executor = dsh | codex | agy | grok`（v1.1.1：`codex` / `grok` 真实本机执行，`agy` 仍为 Mock）；插件级权限三档（默认 `workspace-write`，`danger-full-access` 需显式开启，`read-only` 可用）；本机 `codex` 与 `grok` CLI 真实调用（`agy` 待接真实适配器）；按成员 `cliModel` / `cliReasoningEffort`；one-shot；最终回答结构化 JSON → `report` / `review` 写板（`post` 未支持）；失败暂停不伪造。
+对应方案 §3.2：`worker` / `auditor` / `verifier` 的 `executor = dsh | codex | agy | grok | opencode`（v1.1.2：`codex` / `grok` / `opencode` 真实本机执行，`agy` 仍为 Mock）；插件级权限三档（默认 `workspace-write`，`danger-full-access` 需显式开启，`read-only` 可用；OpenCode 的 `workspace-write` / `danger-full-access` 另需显式开启 `allowUnsandboxedOpencode`）；本机 `codex` / `grok` / `opencode` CLI 真实调用（`agy` 待接真实适配器）；按成员 `cliModel` / `cliReasoningEffort`（OpenCode 用 `provider/model#variant`，拒绝 `cliReasoningEffort`）；one-shot；最终回答结构化 JSON → `report` / `review` 写板（`post` 未支持）；失败暂停不伪造。
 
 ### 1.3 非目标 / 不测项
 
@@ -88,23 +90,21 @@ Windows，代码基线 `96d97ca` 加本地改动，DSH 0.4.0-rc.2 独立 Web pro
 - 性能基准与成本测量（仅测大输出、超时、并发下不崩溃/不泄漏进程）。
 - POSIX 全平台的强制发布门槛（作为兼容性测试项，见 §2；MVP 发布验收以 Windows 真机为主，POSIX 结果如实记录）。
 
-### 1.0 当前（v1.1.1）自动化覆盖与结果（2027-01-01）
+### 1.0 当前（v1.1.2）自动化覆盖与结果（2027-01-01）
 
-本版本收尾 worker 在隔离工作树（`release-120-docs`，基于 PR #4 head `88e9826`）安装依赖后实跑，环境 Windows / Node `v24.22.3` / npm `11.17.0`，不修改源码或测试：
+本版本收尾 worker 在隔离工作树 `opencode-docs`（基于 `3f51c31`，含 PR #5 与 OpenCode 2.6 实现）执行，环境 Windows / Node `v24.22.3` / npm `11.17.0`，不修改源码或测试：
 
 | 命令 / 检查 | 实际结果 | 范围与说明 |
 | --- | --- | --- |
-| `npm ci --ignore-scripts` | exit 0，新增 31 个包 | 按 `package-lock.json` 安装，未改 manifest |
-| `npm test` | **tests 673 / pass 643 / fail 0 / skipped 30，exit 0** | 全量默认套件；30 skipped 为未设置 `SWARM_PREVIEW_BROWSER_TEST=1` 的真实 Edge opt-in 用例，不是失败；默认套件用临时程序 / 替身 / fake spawn，不调用真实账号与真实模型 |
 | `npm run check` | exit 0 | `node --check` ×4、`check-metadata`（Plugin metadata OK）、`sync-wire`、`sync-avatar` 全部通过 |
-| `node tools/guard-shortcuts.mjs --base v1.0.3` | exit 0，`GUARD PASS` | 无断言削弱 / skip / 删除测试等捷径 |
-| `npm pack --dry-run --json` | version `1.1.1`；包含 README.md、CHANGELOG.md、TESTING.md、docs/CLI-MODE-PLAN.zh.md、docs/CLI-MODE-TEST-PLAN.zh.md、src/cli-mock.js、src/cli-codex.js、src/cli-grok.js、src/cli-runner.js（`src/` 整目录随包）；不含 `docs/google/`、`test/` | 包内容核对；依赖与 lockfile 其它字段未动 |
+| `SWARM_PREVIEW_BROWSER_TEST=1 npm test` | **tests 854 / pass 854 / fail 0 / skipped 0，exit 0** | 全量默认套件并实际执行真实 Edge opt-in 用例（0 skipped）；默认套件用临时程序 / 替身 / fake spawn，不调用真实账号与真实模型 |
+| `GUARD_BASE=v1.1.1 npm run release:check` | exit 0：`GUARD PASS`（no shortcut against v1.1.1）、真实 Edge **44 tests / 44 pass / 0 fail / 0 skipped**、`PASS lockfile: @tigaly/dsh-whale-pod@1.1.2, lockfileVersion 3`；`SKIP rc`（未提供 `DSH_RC_RUNTIME`）并输出 `RESULT: 0 channel(s) passed, 1 skipped. host matrix is INCOMPLETE.` | Host rc 通道 SKIP 如实记录，不伪装通过 |
+| `npm pack --dry-run --json` | version `1.1.2`，**76 files**，含 `src/cli-opencode.js` 与 README.md、CHANGELOG.md、TESTING.md、docs/CLI-MODE-PLAN.zh.md、docs/CLI-MODE-TEST-PLAN.zh.md（`src/` 整目录随包）；不含 `test/`、`docs/google/` | 包内容核对；`docs/ARCHITECTURE.zh.md` 不在 `package.json files[]` 中，不随包 |
 | `git diff --check` | exit 0 | 无空白错误 |
 
-- **自动化覆盖（v1.1.1 新增 / 更新）**：新增 `test/cli-codex.test.mjs`（Codex 参数与权限 / Windows sandbox、最终消息临时文件、stdin、超时 / 进程树 / `.cmd` 路径）、`test/cli-grok.test.mjs`（Grok 参数、prompt 文件、JSON 信封、终态、失败）、`test/cli-models.test.mjs`（模型目录归一、参数选择与非法覆盖拒绝）；扩展 `test/cli-config.test.mjs`、`test/cli-ui.test.mjs`、`test/client.test.mjs`、`test/runtime-cli.test.js`（已移除旧 projection shim，直接回放原生讨论板事件）、`test/tools-cli.test.js`、`test/apply.test.js`、`test/running-dock.test.mjs`、`test/visual/preview-harness.test.mjs`、`test/visual/release-infrastructure.test.mjs`（fork 仓库 / 中文路径）。
-- **PR 自述的真实运行结果**：macOS Chrome `SWARM_PREVIEW_BROWSER_TEST=1 npm test` 672 通过 / 0 失败 / 1 跳过（Windows 专用）；真实 Codex 在 DS Web、headless 新任务 / 会话续跑、DSH 原生成员 + Codex 独立验收混合流程与 Web 超时暂停；`npm run check` / `npm run guard` / `git diff --check` 通过。作者注明 Grok 自动化用替身、最终 macOS 复测未验证 Grok 登录 E2E。
-- **PR 测试方案记录的 Windows 真机结果**：见下方「按成员选择模型的验收」与「早期 CLI 接入实测」两节（T-E2E-02 / 04 / 15、模型目录、权限边界、取消 / 超时）。这些是 PR 随附文档记录，本版本收尾 worker 未重跑真实 CLI E2E，独立验收结果以验收记录为准。
-- **本版本收尾未运行**：`SWARM_PREVIEW_BROWSER_TEST=1` 的真实 Edge 套件（本工作树默认跳过 30 项）、`npm run release:check`、真实 DSH / Edge 页面挂载、真实 Codex / Grok / agy 进程调用、`npm publish` / tag / 隔离 profile 安装——由协调者 / 发布者与独立验收执行。
+- **自动化覆盖（v1.1.2 新增 / 更新）**：`test/cli-opencode.test.mjs`（探测 / `WHALE_OPENCODE_BIN` / `.cmd`、只读 `update:'disable'` + 双份 deny/allow 规则注入与 `*.env` ask 顺序、`read-only` fail-closed 预检（`opencode --standalone debug agents` 缺失 / 错误 permissions / 解析失败 / 超时拒绝启动）、不传 `--auto`、`workspace-write` / `danger-full-access` 需 `allowUnsandboxedOpencode` 且仅全权限传 `--auto`、env 透传 `XDG_*` / `OPENCODE_API_KEY` / `OPENCODE_DB` 与剥离其他密钥 / `OTEL_*`、NDJSON 增量拼接与「末条 assistant message 全部 text part 拼接、忽略更早 messageID、空答案失败」、error / 坏行 / 空输出失败、fake `opencode` 端到端、`#variant`）、`test/cli-models.test.mjs`（OpenCode 模型 `provider/model#variant` 与拒绝 `cliReasoningEffort`、`opencode --standalone models` 纯文本解析）、`test/cli-ui.test.mjs`（OpenCode 输入框 + datalist、`allowUnsandboxedOpencode` 二次确认与回写）、`test/cli-config.test.mjs`（配置默认 / 校验 / runtime 双重拒绝与探测）以及 1.1.2 收入的 PR #5 台账 / 门禁 / 看板 / 界面测试。计数对应 docs 工作树基线 `3f51c31`；`opencode-impl` 加固提交（预检 / 最终答案解析 / `OPENCODE_DB`）的测试合入后，以新 HEAD 的 `npm test` 计数为准。
+- **PR 自述与 PR 测试方案记录（历史）**：PR #4 的 macOS / Windows 真实 Codex / Grok 结果见下节「按成员选择模型的验收」与「早期 CLI 接入实测」；本 1.1.2 收尾未重跑真实 CLI E2E，独立验收结果以验收记录为准。
+- **本版本收尾未运行**：OpenCode 真实模型 smoke（需用户授权登录或凭据）、真实 Codex / Grok / OpenCode 进程调用、真实 DSH / Edge 宿主页面挂载、`npm publish` / tag / GitHub release 与隔离 profile 安装——由协调者 / 发布者与独立验收执行。
 
 ### 1.1 历史基线：1.1.0 Mock 覆盖与结果（2026-12-31）
 
@@ -154,12 +154,12 @@ Windows，代码基线 `96d97ca` 加本地改动，DSH 0.4.0-rc.2 独立 Web pro
 
 | 项 | 要求 | 说明 |
 | --- | --- | --- |
-| 插件源码 | CLI 模式实现所在分支/PR（合并后为对应版本） | v1.1.1 基于 PR #4 head `88e9826`（父提交 `96d97ca`，1.1.0 基线之后）；真实 E2E 必须记录被测 commit |
+| 插件源码 | CLI 模式实现所在分支/PR（合并后为对应版本） | v1.1.2 基于 master `3f51c31`（已含 PR #5 的 `9a3d05f` 与 OpenCode 2.6 真实执行器实现）；v1.1.1 基于 PR #4 head `88e9826`；真实 E2E 必须记录被测 commit |
 | Node / npm | 仓库 `engines.node >= 24.9.0`；建议与 `TESTING.md` 当前记录一致（本机 `v24.22.3` / npm `11.17.0`） | 以实际输出为准 |
 | 宿主 DSH | **0.4.x**（PR 测试方案记录 0.4.0-rc.2 独立 Web profile）用于 CLI E2E；**0.3.x** 用于降级验证 | v1.1.1 实际不依赖 `ctx.subagents.registerProvider()`（走 runtime `cliRuns` 进程表）；headless 等待依赖宿主 `agent/turn-stopping` 等 turn 事件；0.3.x 降级仍待实测 |
 | 浏览器 | 真实浏览器（Windows 沿用 Edge，`tools/browser-check.mjs` / `TESTING.md`；PR 自述 macOS 用 Chrome 运行 `SWARM_PREVIEW_BROWSER_TEST=1 npm test`） | 仅 fake Remote 不证明真实渲染 |
 | 操作系统 | **Windows 10/11（主要）**；POSIX（Linux/macOS）作为补充兼容验证 | 进程树、`.cmd` 包装、编码在 Windows 风险最高 |
-| 真实 CLI（仅 E2E） | 本机安装的 `codex` / `grok`（真实执行）与 `agy`（仍 Mock），**由用户本人登录**；执行前只读记录版本与 help 摘要 | PR 测试方案记录（Windows，2027-01-01）：`codex` `0.180.0-alpha.5.1` 已登录并完成 T-E2E-02/04；`grok 2.0.31` 已安装登录并完成 T-E2E-13/14/15；`agy` 仍不在 PATH、保持 Mock（T-E2E-03 等 blocked）；`grok-build 3.37.9` 与 `agent 2026.11.19-f005e9d` 不能代替 `grok`。PR 描述注明最终 macOS 复测未验证 Grok 登录 E2E（自动化替身） |
+| 真实 CLI（仅 E2E） | 本机安装的 `codex` / `grok` / `opencode`（真实执行）与 `agy`（仍 Mock），**由用户本人登录**（OpenCode 也接受显式 `OPENCODE_API_KEY`）；执行前只读记录版本与 help 摘要 | PR 测试方案记录（Windows，2027-01-01）：`codex` `0.180.0-alpha.5.1` 已登录并完成 T-E2E-02/04；`grok 2.0.31` 已安装登录并完成 T-E2E-13/14/15；`agy` 仍不在 PATH、保持 Mock（T-E2E-03 等 blocked）；`grok-build 3.37.9` 与 `agent 2026.11.19-f005e9d` 不能代替 `grok`。**OpenCode 2.6 需安装官方 npm `@opencode/cli` 2.6.x（2.6 线最后稳定版 2.6.7；当前 latest 2.7.0，2027-01-01 时点；Windows x64 支持），真实模型 smoke 尚未执行**（需用户授权登录或凭据）。PR 描述注明最终 macOS 复测未验证 Grok 登录 E2E（自动化替身） |
 | 自动化依赖 | 除仓库 `package.json` 已有依赖外，测试不新增需要联网的依赖；fake CLI 只需 Node 与 Windows cmd/shell | 不引入真实 CLI npm 包作为测试依赖 |
 
 ### 2.2 安全约束（所有测试适用）
@@ -203,7 +203,7 @@ agent --version                 # 旧版 agent CLI；有输出也不代表 grok 
 | L5 手工 E2E | 真实 `codex` / `agy` + 真实 DSH 0.4.x + 真实登录：极小 worker → report → verifier → finish；失败/取消/重启/权限 | 人工按 §6 剧本操作并记录证据 | 不写入 CI；结果记录在 PR/验收单 | **否（人工门槛，发布前必做）** |
 | L6 回归 | 现有全部测试、`npm run check`、guard-shortcuts、metadata、browser check、旧行为 | 现有命令集 | 仓库根目录命令 | 是 |
 
-> v1.1.1 现状：L1 / L3 / L4 已覆盖 CLI 模型 / 权限 / 超时 / Windows Grok 确认与真实执行器状态（§1.0）；L2 的 fake CLI runner / adapter 契约测试已实现（`test/cli-codex.test.mjs`、`test/cli-grok.test.mjs`、`test/cli-models.test.mjs`，使用 fake spawn / 临时程序，不调用真实 CLI）；原 `ctx.subagents.registerProvider()` 外部 provider 契约未采用（实际走 runtime `cliRuns` 进程表）；L5 真实 E2E：PR 测试方案记录 Windows 上 Codex / Grok T-E2E-02/04/13/14/15 通过、PR 描述自述 macOS 真实 Codex 通过，但 Grok 登录 E2E 在最终 macOS 复测未验证、Windows 完整实跑待独立验收复核，`agy` 仍 blocked；L6 回归通过（§1.0 实跑）。
+> v1.1.1 现状：L1 / L3 / L4 已覆盖 CLI 模型 / 权限 / 超时 / Windows Grok 确认与真实执行器状态（§1.0）；L2 的 fake CLI runner / adapter 契约测试已实现（`test/cli-codex.test.mjs`、`test/cli-grok.test.mjs`、`test/cli-models.test.mjs`，使用 fake spawn / 临时程序，不调用真实 CLI）；原 `ctx.subagents.registerProvider()` 外部 provider 契约未采用（实际走 runtime `cliRuns` 进程表）；L5 真实 E2E：PR 测试方案记录 Windows 上 Codex / Grok T-E2E-02/04/13/14/15 通过、PR 描述自述 macOS 真实 Codex 通过，但 Grok 登录 E2E 在最终 macOS 复测未验证、Windows 完整实跑待独立验收复核，`agy` 仍 blocked；L6 回归通过（§1.0 实跑）。1.1.2 新增：L1 / L3 / L4 覆盖 OpenCode 探测、权限规则注入 / 双重拒绝、`allowUnsandboxedOpencode` 二次确认、模型 `provider/model#variant` 与 NDJSON 解析失败路径（`test/cli-opencode.test.mjs` 等）；L5 的 OpenCode 真实模型 smoke 未做，保持 blocked / not_run。
 
 ### 3.2 失败矩阵（必须全部有对应用例）
 
@@ -224,7 +224,7 @@ agent --version                 # 旧版 agent CLI；有输出也不代表 grok 
 | 大输出 / 超长错误 | 缓冲上限、截断标记、通知截断脱敏；不 OOM、不把全文写板 | T-CLI-RUN-11、T-OUT-13 |
 | 并发（多成员/多运行） | 各成员独立运行句柄；取消一个不影响其他；同一成员同时至多一个在途 | T-CLI-RUN-15、T-RT-15 |
 
-> v1.1.1 现状：真实进程相关失败项已有 fake spawn / 临时程序自动化（非零退出、超时杀进程树、取消、坏 JSON、缺终态、环境清洗、Windows `.cmd` wrapper）与 PR 测试方案记录的 Windows 真机验证（Codex / Grok 运行中取消与 500 ms 超时、非零退出 / 坏输出暂停不伪造）；仍待验证：未登录 / 认证失效完整真机路径、全权限 `danger-full-access`、运行中重启真实宿主、`agy` 真实执行（仍 Mock；§1.1.2 的 Mock 矩阵为历史记录，当前 Mock 只服务 agy 与测试替身）。真实权限风险：Windows Grok 2.0.31 无强制文件隔离。
+> v1.1.1 现状：真实进程相关失败项已有 fake spawn / 临时程序自动化（非零退出、超时杀进程树、取消、坏 JSON、缺终态、环境清洗、Windows `.cmd` wrapper）与 PR 测试方案记录的 Windows 真机验证（Codex / Grok 运行中取消与 500 ms 超时、非零退出 / 坏输出暂停不伪造）；仍待验证：未登录 / 认证失效完整真机路径、全权限 `danger-full-access`、运行中重启真实宿主、`agy` 真实执行（仍 Mock；§1.1.2 的 Mock 矩阵为历史记录，当前 Mock 只服务 agy 与测试替身）。真实权限风险：Windows Grok 2.0.31 无强制文件隔离。1.1.2 新增：OpenCode 权限为 CLI 工具级规则、无 OS 沙箱；`read-only` 注入显式 deny，`workspace-write` / `danger-full-access` 需显式 `allowUnsandboxedOpencode`；自动化覆盖坏行 / error 事件 / 空输出 / 空答案 / 截断与 fake spawn 的取消 / 超时；OpenCode 真实模型失败路径（未登录 / 认证失败）未真机验证。
 
 ---
 
@@ -353,7 +353,7 @@ agent --version                 # 旧版 agent CLI；有输出也不代表 grok 
 | T-REG-09 | 文档/包元数据一致性 | 更新 README/文档/CHANGELOG 后跑 `npm run check`；如涉及 `package.json files[]`，`npm pack --dry-run --ignore-scripts --json` | 元数据检查通过；如声明文档随包发布则打包内容符合预期；不夹带凭据/临时文件 | 自动 | P1 |
 | T-REG-10 | 源码范围 | `git show --stat <sha>`（或 `git diff --stat`） | PR 只包含声明的文件范围；无 `docs/google/` 参考材料、无临时/日志文件、无真实凭据 | 手测/审阅 | P0 |
 
-### 4.7 T-E2E：真实 CLI 手工端到端（v1.1.1：Codex / Grok 有真机记录，agy 仍 blocked）
+### 4.7 T-E2E：真实 CLI 手工端到端（v1.1.2：Codex / Grok 有真机记录，OpenCode 待真实模型 smoke，agy 仍 blocked）
 
 > 真机使用独立 profile、已登录 CLI 与临时仓库。本轮结果见文首。未列出的旧版 blocked 记录仍需专项验证。
 
@@ -374,6 +374,8 @@ agent --version                 # 旧版 agent CLI；有输出也不代表 grok 
 | T-E2E-13 | Grok 真实环境预检 | 只读运行 `grok --version`、`grok --help`；记录版本与路径。同时确认没有把 `grok-build` / `agent` 误当成 `grok` | `grok` 可执行、help 可用；已登录或明确记录未登录为阻塞 | 手测 | P0 | **通过**（2027-01-01：`grok 2.0.31` 在 `C:\Users\15893\.grok\bin\grok.exe`；登录后 `whoami` 为已登录） |
 | T-E2E-14 | Grok 最小 worker 闭环 | 同 T-E2E-02，executor=`grok` | 同 T-E2E-02 | 手测 | P0 | **通过**（隔离仓库 `C:\Users\15893\AppData\Local\Temp\whale-grok-e2e`；board `144b229b-d911-411a-bee6-0548a50930a7`；`@grok-notes` `CLI: grok`；commit `ddf19cd`；report `#9`；DSH verifier `#10` pass；finish `#11`。首次汇报因空 `checks.output` 暂停后重报） |
 | T-E2E-15 | Grok 作为 verifier | 同 T-E2E-04，executor=`grok` | 同 T-E2E-04 | 手测 | P1 | PR 测试方案记录的 Windows 作者手测通过（报告 #4、验收 #6、收队 #8，见文首）；PR 描述注明最终 macOS 复测未验证 Grok 登录 E2E，待独立验收复核 |
+| T-E2E-16 | OpenCode 真实环境预检 | 只读运行 `opencode --version`、`opencode --help`、`opencode --standalone models`；记录版本与路径，确认安装的是官方 `@opencode/cli` 2.6.x | `opencode` 可执行、help 可用；已登录本机 OpenCode 账号或已设置 `OPENCODE_API_KEY`；未登录明确记录为阻塞 | 手测 | P0 | **blocked / not_run**（真实模型 smoke 尚未执行，需用户授权登录或凭据） |
+| T-E2E-17 | OpenCode 最小 worker 闭环与权限 | 同 T-E2E-02，executor=`opencode`；先 `read-only`，再在隔离临时目录显式开启 `allowUnsandboxedOpencode` 验证 `workspace-write`；可配 `cliModel: provider/model#variant` | CLI 真实执行并输出合法 JSON → 讨论板出现 report（changes/checks/notRun），verifier pass，finish 成功；`read-only` 下写入与 shell 被 deny 规则拦截且未传 `--auto`；`workspace-write` 仅在开关显式开启后运行且不传 `--auto`；`danger-full-access` 仅显式确认后传 `--auto`（在隔离目录验证）；记录版本 / 模型 / 板号 | 手测 | P0 | **blocked / not_run**（需用户授权登录或凭据） |
 
 ---
 
@@ -535,8 +537,8 @@ E2E 记录：
 - 被测 PR/分支包含 CLI 模式的 P1–P4 实现（或按阶段验收其中已声明的部分），并且新增了本计划对应的自动化用例。
 - `npm test` 与 `npm run check` 在干净检出上可运行（`npm ci --ignore-scripts` 后可复现）。
 - P1 契约（字段名、权限取值与默认、错误文案、输出 JSON schema）已冻结并写入方案/PR 描述。
-- 真实 E2E 的进入条件：真实 DSH 0.4.x 宿主 + 用户已安装并登录目标 CLI（v1.1.1 为 `codex` / `grok`；`agy` 仍为 Mock）+ 有真实 CLI 版本的 `--help` 记录；否则该 CLI 的 E2E 标 blocked，不得进入“独立验收通过”。
-- v1.1.1 验收按证据分层进行：PR 自述（macOS / Codex）、PR 随附测试方案记录的 Windows 真机结果、独立验收在合并线的复跑结果分开记录，三者不得互相冒充。1.1.0 Mock 基线与 `agy` Mock 见 §1.1。
+- 真实 E2E 的进入条件：真实 DSH 0.4.x 宿主 + 用户已安装并登录目标 CLI（v1.1.2 为 `codex` / `grok` / `opencode`；`agy` 仍为 Mock）+ 有真实 CLI 版本的 `--help` 记录；否则该 CLI 的 E2E 标 blocked，不得进入“独立验收通过”。
+- v1.1.1 / 1.1.2 验收按证据分层进行：PR 自述（macOS / Codex）、PR 随附测试方案记录的 Windows 真机结果、独立验收在合并线的复跑结果分开记录，三者不得互相冒充。1.1.2 另有本工作树实跑（§1.0）；OpenCode 真实模型 smoke 未做。1.1.0 Mock 基线与 `agy` Mock 见 §1.1。
 
 ### 7.2 退出标准（Exit criteria）
 
@@ -552,6 +554,8 @@ E2E 记录：
 
 **v1.1.1 的退出范围**：默认自动化（`npm test` 全绿、`npm run check`、guard、按实际运行记录）+ 文档 / 版本 / 打包同步；真实 Codex / Grok 的 Windows 真机记录、PR 自述 macOS 结果与独立验收在合并线的复跑分别登记。未独立复核项（Grok 登录 E2E、Windows 完整套件与 Edge 实跑、全权限、运行中重启、`agy` 真实执行）必须明确列为残留风险 / blocked，不得写成全部通过。
 
+**v1.1.2 的退出范围**：默认自动化（`npm run check` exit 0、`SWARM_PREVIEW_BROWSER_TEST=1 npm test` 854 tests / 854 pass / 0 fail / 0 skipped、`GUARD_BASE=v1.1.1 npm run release:check` exit 0 且 GUARD PASS / 真实 Edge 44/44 / lockfile 1.1.2）、版本 / 打包同步（`npm pack --dry-run --json` version 1.1.2、76 files）；Host rc 通道 SKIP（宿主矩阵 INCOMPLETE）如实记录。OpenCode 自动化全绿但**真实模型 smoke 未做**，必须列为未验证 / 残留风险，不得写成真实模型已验证。
+
 **人工（真实环境，发布前必须完成并记录）**：
 
 - T-E2E-01 / 13 环境预检有记录；T-E2E-02（Codex）与 T-E2E-14（Grok）最小闭环在**真实登录的真实 CLI**上通过（PR 测试方案记录 Windows；作者自述 macOS Codex 验证）；T-E2E-03（agy）仍 blocked；T-E2E-08 取消 / 超时已在两种真实 CLI 上实测，宿主级 `/swarm stop` 待专项；T-E2E-12 运行中重启真实宿主仍 blocked。
@@ -565,7 +569,7 @@ E2E 记录：
 
 出现以下任一情况，对应范围必须标为 **blocked** 并记录，而不是跳过：
 
-1. 本机没有目标 CLI（`codex` / `grok`；`agy` 仍 Mock）可执行文件，或 PATH/wrapper 无法解析；
+1. 本机没有目标 CLI（`codex` / `grok` / `opencode`；`agy` 仍 Mock）可执行文件，或 PATH/wrapper 无法解析；
 2. CLI 未登录/认证失效，且用户未完成登录；
 3. 宿主缺少真实 CLI / headless 等待所需的 turn 事件或 headless 入口，或与方案契约不符，尚未解决（实际实现不依赖 `ctx.subagents.registerProvider()`）；
 4. 真实 DSH 0.4.x 宿主 / 真实 Edge 环境不可用（UI 用例）；
@@ -575,7 +579,7 @@ E2E 记录：
 
 ### 7.4 残留风险登记（合并前需复核）
 
-每次验收至少在 PR/验收单记录：未验证的 CLI 版本差异、未覆盖的平台、未跑的 E2E、权限映射的待校准项、宿主小版本差异、已知但接受的限制（如无冷恢复、无 isolated）、以及本计划中因环境原因无法执行的用例。v1.1.0 历史登记：真实 CLI 全部未验证、`cliPermission` 未实现、`post` 未支持、共享策略模块未抽出、`runtime-cli` projection shim 冗余待清理；真实 Edge 曾由 `release:check` 覆盖 43/43（#38 / #40）。**v1.1.1 登记**：Grok 真实登录 E2E 未在作者最终 macOS 复测验证（自动化替身），Windows 完整套件与 Edge 实跑待独立验收在合并线复核；Windows Grok 2.0.31 无强制文件隔离（只读档拦截、工作区写入需 `allowUnsandboxedGrok` 显式确认且仍可能越界）；`danger-full-access` 真机、运行中重启真实宿主、未登录 / 认证失效真机路径、`agy` 真实执行（仍 Mock）、`post` 输出均未覆盖；共享策略已落在 `src/config-policy.js`、projection shim 已移除（据 PR 代码与文档）。
+每次验收至少在 PR/验收单记录：未验证的 CLI 版本差异、未覆盖的平台、未跑的 E2E、权限映射的待校准项、宿主小版本差异、已知但接受的限制（如无冷恢复、无 isolated）、以及本计划中因环境原因无法执行的用例。v1.1.0 历史登记：真实 CLI 全部未验证、`cliPermission` 未实现、`post` 未支持、共享策略模块未抽出、`runtime-cli` projection shim 冗余待清理；真实 Edge 曾由 `release:check` 覆盖 43/43（#38 / #40）。**v1.1.1 登记**：Grok 真实登录 E2E 未在作者最终 macOS 复测验证（自动化替身），Windows 完整套件与 Edge 实跑待独立验收在合并线复核；Windows Grok 2.0.31 无强制文件隔离（只读档拦截、工作区写入需 `allowUnsandboxedGrok` 显式确认且仍可能越界）；`danger-full-access` 真机、运行中重启真实宿主、未登录 / 认证失效真机路径、`agy` 真实执行（仍 Mock）、`post` 输出均未覆盖；共享策略已落在 `src/config-policy.js`、projection shim 已移除（据 PR 代码与文档）。**v1.1.2 登记**：OpenCode 真实模型 smoke 未执行（需用户授权登录或凭据）；OpenCode 无 OS 沙箱、权限为工具级规则（不是文件隔离）；真实 OpenCode / Grok / Codex 的独立真机复核仍未完成；`npm publish` / tag / GitHub release / 隔离 profile 安装由协调者执行；Host rc 通道 SKIP（`release:check` 报告 `host matrix is INCOMPLETE`）。
 
 ---
 
@@ -592,24 +596,24 @@ E2E 记录：
   node tools/check-metadata.mjs
   node tools/browser-check.mjs        # UI/Remote 改动时；具体开关按 TESTING.md
   ```
-- v1.1.1 的 CLI 自动化仍**不依赖真实账号与真实模型**：Codex / Grok 用临时程序 / 替身 / fake spawn 与真实讨论板投影，`agy` 默认进程内 Mock（`WHALE_CLI_MOCK_RESULT` / `WHALE_CLI_MOCK_DELAY_MS` 只影响 Mock）；`npm test` 中 30 个 skipped 为真实 Edge opt-in 用例；定向 CLI 命令：`node --loader ./tools/test-loader.mjs --test test/cli-*.test.mjs test/runtime-cli.test.js test/tools-cli.test.js`（全量 `npm test` 已包含这些文件；1.1.1 收尾未单独统计定向计数）。
+- v1.1.1 / 1.1.2 的 CLI 自动化仍**不依赖真实账号与真实模型**：Codex / Grok / OpenCode 用临时程序 / 替身 / fake spawn 与真实讨论板投影，`agy` 默认进程内 Mock（`WHALE_CLI_MOCK_RESULT` / `WHALE_CLI_MOCK_DELAY_MS` 只影响 Mock）；未设置 `SWARM_PREVIEW_BROWSER_TEST=1` 时真实 Edge 用例按既有 opt-in 门控 skipped；定向 CLI 命令：`node --loader ./tools/test-loader.mjs --test test/cli-*.test.mjs test/runtime-cli.test.js test/tools-cli.test.js`（全量 `npm test` 已包含这些文件；1.1.2 收尾未单独统计定向计数）。
 - CI 默认运行的是 **fake CLI 驱动的单元/契约/集成测试**（不联网、无需登录、无模型费用）；真实浏览器场景沿仓库现有 opt-in 约定。
 - 修改 Remote/wire/typert 时跑同步命令与 contract/client/remote 测试（见 `docs/ARCHITECTURE.zh.md` §9）。
-- 文档-only 改动只需 `npm run check` 与文档检查，不要求新增测试；不要为此修改源码或测试。本轮 1.1.1 版本收尾实际运行了全量 `npm test`、`npm run check`、guard、`npm pack --dry-run --json` 与 `git diff --check`，结果见 §1.0。
+- 文档-only 改动只需 `npm run check` 与文档检查，不要求新增测试；不要为此修改源码或测试。本轮 1.1.2 版本收尾实际运行了 `npm run check`、`SWARM_PREVIEW_BROWSER_TEST=1 npm test`、`GUARD_BASE=v1.1.1 npm run release:check`、`npm pack --dry-run --json` 与 `git diff --check`，结果见 §1.0。
 
 ### 8.2 真实 CLI 与 CI
 
-- 真实 `codex` / `grok`（以及未来 `agy` 真实接入）调用**不能**作为默认 CI 门槛：依赖本机安装与用户登录、会产生额度/费用、结果有随机性，且登录凭据不应进入 CI。
+- 真实 `codex` / `grok` / `opencode`（以及未来 `agy` 真实接入）调用**不能**作为默认 CI 门槛：依赖本机安装与用户登录、会产生额度/费用、结果有随机性，且登录凭据不应进入 CI。
 - 若未来增加真实 CLI 测试，必须 **opt-in**（例如显式环境变量开启、在维护者/发布自托管环境运行），默认 `skip`，并在测试名称/输出中明确区分 `fake` 与 `real`；不在 PR CI 中请求或保存用户 token。
 - 登录态测试只作为人工验收项（T-E2E-01/09），不做自动化。
-- v1.1.1 已实现真实 Codex / Grok 调用，但默认套件不调用真实 CLI：Codex / Grok 的自动化使用临时程序 / 替身 / fake spawn，`agy` 仍为进程内 Mock；真实 E2E 只作为人工 / 独立验收项，不作为默认 CI 门槛。
+- v1.1.1 / 1.1.2 已实现真实 Codex / Grok / OpenCode 调用，但默认套件不调用真实 CLI：Codex / Grok / OpenCode 的自动化使用临时程序 / 替身 / fake spawn，`agy` 仍为进程内 Mock；真实 E2E 只作为人工 / 独立验收项，不作为默认 CI 门槛。
 
 ### 8.3 发布检查建议
 
-- 合并 / 发布前由维护者在真实环境执行 §7.2 的人工 E2E 并附证据；`npm run release:check`（包含 guard-shortcuts、check-metadata、browser-check、release-check）按仓库既有流程执行；版本、CHANGELOG、`TESTING.md` / README 状态同步更新：v1.1.1 可写明 Codex / Grok 真实执行、仅 agy 为 Mock、升级警示与 Windows Grok 无强制隔离；不得把 PR 自述、测试方案记录与独立验收混写，也不得在 Grok 登录 E2E 未独立复核前写成“全部真机验证通过”；未完成项（全权限、运行中重启、未登录等）保留为残留风险。
-- v1.1.0 是 Mock 预览版本（历史）；v1.1.1 是真实 Codex / Grok 接入版本：CHANGELOG / README / TESTING / 本方案须保留 1.1.0→1.1.1 升级警示（原 `executor: codex` 将真实启动、消耗账号额度并写文件）、Windows Grok 无强制文件隔离说明；不得因默认自动化全绿把 Grok 登录 E2E / Windows 完整实跑 / agy 真实执行写成通过。
+- 合并 / 发布前由维护者在真实环境执行 §7.2 的人工 E2E 并附证据；`npm run release:check`（包含 guard-shortcuts、check-metadata、browser-check、release-check）按仓库既有流程执行；版本、CHANGELOG、`TESTING.md` / README 状态同步更新：v1.1.1 可写明 Codex / Grok 真实执行、仅 agy 为 Mock、升级警示与 Windows Grok 无强制隔离；v1.1.2 另须写明 OpenCode 2.6 真实执行器、保守权限默认与 `allowUnsandboxedOpencode`、**真实模型 smoke 未执行**、无 OS 沙箱；不得把 PR 自述、测试方案记录与独立验收混写，也不得在 Grok 登录 E2E 未独立复核前写成“全部真机验证通过”；未完成项（全权限、运行中重启、未登录、OpenCode 真实模型 smoke 等）保留为残留风险。
+- v1.1.0 是 Mock 预览版本（历史）；v1.1.1 是真实 Codex / Grok 接入版本；v1.1.2 是新增 OpenCode 2.6 真实执行器并收入 PR #5 的版本：CHANGELOG / README / TESTING / 本方案须保留 1.1.0→1.1.1 升级警示（原 `executor: codex` 将真实启动、消耗账号额度并写文件）、Windows Grok 无强制文件隔离说明与 OpenCode 无 OS 沙箱 / 需显式 `allowUnsandboxedOpencode` 说明；不得因默认自动化全绿把 Grok 登录 E2E / Windows 完整实跑 / agy 真实执行 / OpenCode 真实模型 smoke 写成通过。
 - 若 CLI 文档随 npm 包发布，需同步 `package.json files[]` 与 `npm pack --dry-run --ignore-scripts --json` 核对；若仅保留在 GitHub 文档，PR 中说明即可。
-- 发布门槛建议：P0 自动化全绿 + 两个真实 CLI（Codex / Grok）的最小闭环 E2E 证据（PR 测试方案记录 Windows；独立验收复核）+ 取消 / 重启 / 权限至少各一项真实证据（运行中重启与全权限仍缺）；任一 CLI 未完成 E2E 或未被独立复核时，发布说明不得声称其全部已验证，并把限制写入 README / CHANGELOG；agy 仍 Mock 须写明。
+- 发布门槛建议：P0 自动化全绿 + 真实 CLI（Codex / Grok 已有 PR 记录的 Windows 闭环；OpenCode 真实模型 smoke 待用户授权后补）的最小闭环 E2E 证据（PR 测试方案记录 Windows；独立验收复核）+ 取消 / 重启 / 权限至少各一项真实证据（运行中重启与全权限仍缺）；任一 CLI 未完成 E2E 或未被独立复核时，发布说明不得声称其全部已验证，并把限制写入 README / CHANGELOG；agy 仍 Mock 须写明。
 
 ---
 
@@ -631,9 +635,9 @@ E2E 记录：
 
 ---
 
-## 10. 基线补测清单（1.1.0 立项；v1.1.1 现状）
+## 10. 基线补测清单（1.1.0 立项；v1.1.2 现状）
 
-> 按优先级排列；P0 为真实 CLI 接入 / 发布前必须完成，P1 为正式可用前应完成，P2 可后续迭代。每项完成后把证据（命令、结果、环境、commit、板号）回填本方案 §1.0 / §4.7 对应状态。以下「现状」为 v1.1.1 收尾时点更新：PR 测试方案记录的 Windows 真机结果、PR 描述自述与独立验收状态分开标注，未独立复核前不写成已独立通过。
+> 按优先级排列；P0 为真实 CLI 接入 / 发布前必须完成，P1 为正式可用前应完成，P2 可后续迭代。每项完成后把证据（命令、结果、环境、commit、板号）回填本方案 §1.0 / §4.7 对应状态。以下「现状」为 v1.1.2 收尾时点更新（1.1.1 记录保留在各项历史描述中）：PR 测试方案记录的 Windows 真机结果、PR 描述自述与独立验收状态分开标注，未独立复核前不写成已独立通过。新增 F-14 覆盖 OpenCode 2.6。
 
 | 编号 | 项 | 现状 | 优先级 | 前置条件 | 退出标准 |
 | --- | --- | --- | --- | --- | --- |
@@ -642,14 +646,15 @@ E2E 记录：
 | F-03 | 登录 / 未登录 / 认证失效与权限不足（T-E2E-09、T-E2E-06、T-RT-08） | **部分完成 / 部分 blocked**：真实 Codex / Grok 的权限边界已在 PR Windows 记录中验证（Codex 只读 / 工作区写入；Grok 只读被插件拦截、工作区写入需确认且可越界）；非零退出 / 超时 / 坏输出暂停不伪造已由自动化与真机取消 / 超时覆盖；**未登录 / 认证失效真机路径**与完整权限不足路径仍 blocked；全权限未实跑 | P0 | 真实 adapter；安全的隔离用户配置 / 临时 HOME，严禁改动用户真实认证文件 | 未登录 / 认证失败 / 权限拒绝均明确报错 → 成员 `paused` + notice，不自动登录、不提权、不写报告；不挂死（超时兜底） |
 | F-04 | 权限三档设置与映射（T-CFG-13、T-UI-OPT-04、T-E2E-07） | **已实现（v1.1.1）**：`cliPermission` 三档、`cliTimeoutMs`、`allowUnsandboxedGrok` 已进入 Config / 设置页，全权限二次确认有组件测试；Codex 映射 `-s read-only\|workspace-write\|danger-full-access`（Windows 非全权限加 `-c windows.sandbox=unelevated`）；Grok 映射 `--sandbox read-only\|workspace\|off`（非只读加 `--permission-mode auto`）；PR 测试方案记录 Windows Codex 只读 / 工作区写入边界有效；**Grok Windows 无强制隔离**（只读被插件拦截，工作区写入需显式确认 `allowUnsandboxedGrok` 且可写父目录）；`danger-full-access` 真机未实跑；agy 仍 Mock | P0 | index.js Config + 设置页控件 + 危险二次确认 + Codex / Grok 参数校准（已满足） | 默认 `workspace-write`；三档可保存 / 读回；`read-only` 真机阻止写入（Codex 已记录）；`danger-full-access` 仅显式确认后生效、默认与普通任务不带危险参数；隔离目录验证；Windows Grok 无强制隔离须披露 |
 | F-05 | 真实超时 / 取消 / 进程树 / Windows wrapper / agy exit0 部分输出（T-CLI-RUN-07/08/09/16/17、T-E2E-08/11） | **已实现 / 部分真机验证**：`src/cli-runner.js` 实现 spawn、env 限制、stdin / 临时文件、16 MiB 缓冲上限、超时 / 取消杀进程树；自动化（`test/cli-codex.test.mjs` / `test/cli-grok.test.mjs`）覆盖进程树、`.cmd` 包装、长中文 stdin、超时；PR 测试方案记录两种真实 CLI 实测运行中取消与 500 ms 超时、父子进程清理自动化；**agy `exit 0` 部分输出未验证（仍 Mock）**；运行中重启真实宿主未测 | P0 | 真实 runner（spawn、stdin、cwd、env allowlist、缓冲上限、超时计时器、`taskkill /T /F` / POSIX 进程组）；按安装 help 校准 agy | 超时 / 取消后主进程与孙进程均终止、无孤儿、无迟到写板；`.cmd` / 含空格路径可启动；中文 / emoji / CRLF 正确；agy `exit 0` 但信封不完整 / 非 `SUCCESS` 判失败不写板 |
-| F-06 | 真实 DSH / Edge 设置页挂载与浏览器回归（T-UI-OPT-10、T-REG-05、T-E2E-10） | **部分覆盖（v1.1.1）**：1.1.1 的 VM 组件 / 配置回写 / 客户端测试扩展（CLI 权限、超时、Windows Grok 确认、模型选择）；PR 描述自述 macOS Chrome `SWARM_PREVIEW_BROWSER_TEST=1 npm test` 672 通过 / 0 失败 / 1 跳过（Windows 专用）；默认 `npm test` 的 30 个真实 Edge 用例按既有 opt-in 门控 skipped（不是失败）；**1.1.1 的 Windows 完整 Edge / 真实宿主页面挂载与 `npm run release:check` 尚未由独立验收在合并线复跑**（1.1.0 历史记录 Edge 43/43） | P1 | 真实 DSH 0.4.x 宿主加载本地插件；Windows 完整 Edge / 真实浏览器实跑 | 设置页实际渲染执行方式（普通模型（DSH）/ Codex CLI / Grok CLI / agy CLI（Mock））、选择后隐藏 DSH 字段、保存读回 `{executor}`、narrator 无 CLI 选项、中英文案、窄屏无溢出；0.3.x 宿主降级记录（DSH 路由照常） |
+| F-06 | 真实 DSH / Edge 设置页挂载与浏览器回归（T-UI-OPT-10、T-REG-05、T-E2E-10） | **部分覆盖（v1.1.1）**：1.1.1 的 VM 组件 / 配置回写 / 客户端测试扩展（CLI 权限、超时、Windows Grok 确认、模型选择）；PR 描述自述 macOS Chrome `SWARM_PREVIEW_BROWSER_TEST=1 npm test` 672 通过 / 0 失败 / 1 跳过（Windows 专用）；默认 `npm test` 的 30 个真实 Edge 用例按既有 opt-in 门控 skipped（不是失败）；**1.1.1 的 Windows 完整 Edge / 真实宿主页面挂载与 `npm run release:check` 尚未由独立验收在合并线复跑**（1.1.0 历史记录 Edge 43/43）；1.1.2 收尾本工作树实跑 `release:check` 的真实 Edge 44/44 通过与全量 `npm test` 854/854/0/0（含真实 Edge）见 §1.0，真实宿主页面挂载仍待独立验收 | P1 | 真实 DSH 0.4.x 宿主加载本地插件；Windows 完整 Edge / 真实浏览器实跑 | 设置页实际渲染执行方式（普通模型（DSH）/ Codex CLI / Grok CLI / agy CLI（Mock））、选择后隐藏 DSH 字段、保存读回 `{executor}`、narrator 无 CLI 选项、中英文案、窄屏无溢出；0.3.x 宿主降级记录（DSH 路由照常） |
 | F-07 | 真实宿主 `apply()` / Config 全量校验 / 外部 provider 契约（T-REG-08、§4.3） | **部分完成**：`index.js` Config 新增 `cliPermission` / `cliTimeoutMs` / `allowUnsandboxedGrok` 与规则 / 路由的 `executor` / `cliModel` / `cliReasoningEffort`；`test/apply.test.js` 覆盖 apply 形状；`options.executors` 按 probe 返回真实 codex / grok `available` / `reason` 与 agy `mock:true`；**未注册外部 provider**（实际走 runtime `cliRuns` 进程表，不依赖 `ctx.subagents.registerProvider`）；真实 DSH 0.4.x apply 与 0.3.x 降级尚无独立实机记录 | P1 | DSH 0.4.x 宿主源码 / 类型核对；0.3.x 环境；真实宿主可加载验收 | 真实宿主加载不抛错；Config 接受规则 / 角色路由 executor 并拒绝非法值（沿用 normalize）；`options.executors` 按真实可用性返回 `available` / `reason`；0.3.x 降级不崩、DSH 路径不变 |
 | F-08 | Mock 结果模式 / 失败注入完整矩阵与补充断言（T-RT-08、T-OUT、T-UI-OPT-02） | **部分覆盖（仅 agy Mock 与测试替身）**：`src/cli-mock.js` 保留 7 种 Mock 结果模式与延迟 / gate 取消（供 agy 默认 Mock 与测试）；`test/cli-mock.test.mjs` 等覆盖；Codex / Grok 已走真实 adapter（失败由 fake spawn 覆盖）；`WHALE_CLI_MOCK_RESULT` / `WHALE_CLI_MOCK_DELAY_MS` 不会把 Codex / Grok 切回 Mock；`post`、大输出截断、提示词有界、并发公开帖排队仍未补齐 | P1 | 基于现有 `createCliMock` 与 runtime fixture | `success` / `fail` / `timeout` / `throw` / `invalid-json` / `schema-error` / `empty` × worker / auditor / verifier 均有断言；延迟 / gate 取消覆盖；`WHALE_CLI_MOCK_DELAY_MS` 并发隔离；`options.executors` 不可用原因（codex / grok probe 的 `available:false`）；`proposalText` 标签有仓库内断言；未知模式配置错误提示 |
 | F-09 | 移除或替换 `runtime-cli.test.js` 的 projection shim | **已完成（v1.1.1）**：`test/runtime-cli.test.js` 已移除旧 projection shim，直接回放原生讨论板事件（据 PR 测试方案文首与 PR diff）；全量 `npm test` 通过（§1.0） | P1 | 确认合并线 `src/board.js` 为唯一基线 | 删除 `cliProjection()` 后 `test/runtime-cli.test.js` 用真实 `src/board.js` projection 全绿；或记录保留理由并锁定 board schema 回归用例 |
-| F-10 | Mock → 真实 CLI 的契约 / 回归切换 | **部分完成**：Codex / Grok 已切到真实执行（`options.executors` 的 `mock:false`，`proposalText` 不再标 mock；`parseCliResult` / `board.report()` / `review()` 严格校验保持）；**agy 仍为 Mock**（`mock:true`、`agy CLI（Mock）` 标签），待接真实 adapter；DSH 缺省路径保持不变；1.1.1 全量 `npm test` 673 项通过（§1.0） | P0 | Codex / Grok 已完成；agy 待接真实 adapter（F-02 / F-04 / F-05 的 agy 部分） | 真实路径不再输出 `[mock-cli]` / `not_run` 占位；真实 report / review 仍经 `parseCliResult` 严格校验与 `board.report()` / `review()` 门；`npm test` 全量回归与 DSH 缺省路径不变；UI / Remote 去掉 agy Mock 标签（或按真实 available 显示）；失败 / 取消 / 重启语义与 Mock 一致或更严格 |
-| F-11 | 发布验证（版本 / 打包 / 安装 / 真机） | **进行中（1.1.1 发布准备）**：版本 1.1.1 / lockfile 1.1.1 / CHANGELOG / README 致谢 / TESTING 与两份 CLI 文档已收尾；隔离工作树 `release-120-docs` 实跑 `npm test` 673（643 pass / 0 fail / 30 skipped）、`npm run check` exit 0、`guard-shortcuts --base v1.0.3` GUARD PASS、`npm pack --dry-run --json`（version 1.1.1，包含 README / CHANGELOG / TESTING / 两份 CLI 文档 / `src/cli-mock.js` / `src/cli-codex.js` / `src/cli-grok.js` / `src/cli-runner.js`，不含 `docs/google/` 与 `test/`）、`git diff --check` 通过；**本轮收尾未跑 `npm run release:check` 与 1.1.1 真实 Edge 套件**；尚未 `npm publish` / 安装到隔离 profile（由协调者 / 发布者执行）；Grok 登录 E2E 与 Windows 完整实跑待独立验收 | P0 | 协调者合并本版本分支 → 发布者执行 push / publish / 隔离 profile 验收；独立验收在合并线复跑真实 Edge / release:check | `npm run release:check` 复跑通过（真实 Edge、lockfile、Host 通道结果如实记录）、`npm pack --dry-run --ignore-scripts --json` 含两份 CLI 文档与 `src/cli-mock.js` / `src/cli-codex.js` / `src/cli-grok.js` / `src/cli-runner.js` 且不含 `docs/google/` / `test/`、隔离 profile 安装 1.1.1 后设置页显示真实 Codex / Grok 与 Mock agy 选项并能跑通配置 / 模型目录 / agy Mock 闭环；README / TESTING / CHANGELOG / 两文档一致；真实 E2E 未独立复核项在发布说明如实披露，不夸大 |
+| F-10 | Mock → 真实 CLI 的契约 / 回归切换 | **部分完成**：Codex / Grok 已切到真实执行（`options.executors` 的 `mock:false`，`proposalText` 不再标 mock；`parseCliResult` / `board.report()` / `review()` 严格校验保持）；1.1.2 新增 OpenCode 真实执行器（`mock:false`）；**agy 仍为 Mock**（`mock:true`、`agy CLI（Mock）` 标签），待接真实 adapter；DSH 缺省路径保持不变；1.1.1 全量 `npm test` 673 项、1.1.2 全量 `npm test` 854 项通过（§1.0） | P0 | Codex / Grok 已完成；agy 待接真实 adapter（F-02 / F-04 / F-05 的 agy 部分） | 真实路径不再输出 `[mock-cli]` / `not_run` 占位；真实 report / review 仍经 `parseCliResult` 严格校验与 `board.report()` / `review()` 门；`npm test` 全量回归与 DSH 缺省路径不变；UI / Remote 去掉 agy Mock 标签（或按真实 available 显示）；失败 / 取消 / 重启语义与 Mock 一致或更严格 |
+| F-11 | 发布验证（版本 / 打包 / 安装 / 真机） | **已实现并随 1.1.2 收尾（发布由协调者执行）**：版本 1.1.2 / lockfile 1.1.2 / CHANGELOG / README / TESTING 与两份 CLI 文档已收尾；隔离工作树 `opencode-docs`（基于 `3f51c31`）实跑 `npm run check` exit 0、`SWARM_PREVIEW_BROWSER_TEST=1 npm test` 854（854 pass / 0 fail / 0 skipped）、`GUARD_BASE=v1.1.1 npm run release:check` exit 0（GUARD PASS vs v1.1.1、真实 Edge 44/44、lockfile 1.1.2、Host rc 通道 SKIP 并报告 `host matrix is INCOMPLETE`）、`npm pack --dry-run --json`（version 1.1.2，76 files，含 README / CHANGELOG / TESTING / 两份 CLI 文档 / `src/cli-opencode.js`，不含 `docs/google/` 与 `test/`；`src` 整目录随包）、`git diff --check` exit 0；**仍未完成**：OpenCode 真实模型 smoke（需用户授权登录或凭据）、`npm publish` / tag / GitHub release / 隔离 profile 安装（由协调者 / 发布者执行）；各 CLI 真机的独立复核 | P0 | 协调者合并本版本分支 → 发布者执行 push / publish / 隔离 profile 验收；用户授权后补 OpenCode 真实模型 smoke | `npm run release:check` 复跑通过（真实 Edge、lockfile、Host 通道结果如实记录）、`npm pack --dry-run --json` 含两份 CLI 文档与 `src/cli-opencode.js` 且不含 `docs/google/` / `test/`、隔离 profile 安装 1.1.2 后设置页显示真实 Codex / Grok / OpenCode 与 Mock agy 选项并能跑通配置 / 模型目录 / agy Mock 闭环；README / TESTING / CHANGELOG / 两文档一致；真实 E2E 未独立复核项在发布说明如实披露，不夸大 |
 | F-12 | 真实 CLI 的后续能力（`post` 输出、多轮 / 续聊 / 流式 / 会话恢复、并发上限、额外参数、诊断文件策略、共享 `config-policy.js`） | **部分实现**：按成员 `cliModel` / `cliReasoningEffort`、共享 `src/config-policy.js` 已落地；**未实现 / 待决定**：`post` 输出、多轮 / 续聊 / 流式 / 会话恢复、并发上限 `cliMaxConcurrency`、额外参数、诊断文件策略；`agy` 真实执行 | P2 | 用户确认 MVP 边界与方案 §8.5 open questions；真实 adapter 基础可用 | 按决定补契约与测试；若不在近期范围，在 README / 方案中保持明确的「不支持」说明，不静默回退或伪造 |
 | F-13 | GROK CLI 契约、adapter 与最小闭环（T-E2E-13 / T-E2E-14 / §11） | **部分完成（v1.1.1）**：`src/cli-grok.js` + runner 已实现真实执行，`test/cli-grok.test.mjs` fake spawn 覆盖参数 / prompt 文件 / JSON 信封 / 失败终态 / 超时；PR 测试方案记录 Windows T-E2E-13 环境预检通过、T-E2E-14 worker 闭环通过（report `#9` / review `#10` / finish `#11`）、T-E2E-15 verifier 通过（报告 `#4` / 验收 `#6` / 收队 `#8`），取消 / 500 ms 超时已实测；**PR 描述注明最终 macOS 复测未验证 Grok 登录 E2E（自动化替身）**；Windows 沙箱强制失败（无强制文件隔离，只读档拦截，工作区写入需 `allowUnsandboxedGrok` 显式确认）；`danger-full-access` 未实跑；待独立验收复核 Windows 记录并补 Grok 登录 E2E | P1 | 独立验收复核 Windows 记录并补 Grok 登录 E2E；其余 P1 真机项按环境补测（全权限；Windows 沙箱强制仍受限） | 配置 / 派工接受 `{executor:'grok'}`；fake 覆盖 prompt 文件、JSON 信封、失败终态；真机最小闭环通过并记录版本 / 板号；Windows 沙箱强制无法满足时在发布说明中以“无强制文件隔离、需显式确认”如实披露，不得宣称已隔离 |
+| F-14 | OpenCode 2.6 真实执行器、权限与模型 `#variant` | **已实现（v1.1.2），真实模型 smoke 未执行**：`src/cli-opencode.js` 探测 `WHALE_OPENCODE_BIN` / PATH `opencode`（`.exe` / `.cmd` / `.bat`），调用 `opencode run --standalone --archived --format json --agent whale-pod`（stdin prompt，可选 `--model provider/model#variant`），NDJSON 解析取**最后一条含非空文本的 assistant message（同一 `messageID`）内全部 `text` part 按顺序拼接后的完整文本**（忽略更早 `messageID` 的中间叙述，不是只取最后一段 text part）；`read-only` 不需要 `allowUnsandboxedOpencode`，但启动前用同一 env 运行 `opencode --standalone debug agents` 做 fail-closed 预检：解析 `whale-pod` 有效 `permissions`，断言通配/显式 deny（edit / shell / subagent / execute / external_directory / MCP 等）、只读 allow 生效且 `.env` / `.env.local` 不被允许，预检失败 / 超时 / 解析失败 / 规则不符即拒绝运行（不降级为 allow-all）；通过后注入 `update: 'disable'`、顶层 `permissions` 与 `agents['whale-pod']` 双份规则（allow `read *` 之后再列 `*.env` / `*.env.*` ask、`*.env.example` allow，按 last-match-wins 保住 env ask），不传 `--auto`；`workspace-write` / `danger-full-access` 需 `allowUnsandboxedOpencode === true`（默认 false，设置页二次确认，runtime 与 executor 双重拒绝），仅 `danger-full-access` 传 `--auto`；env 透传 `XDG_*` / `OPENCODE_API_KEY` / `OPENCODE_DB`、剥离其他 `*_API_KEY` 与 `OTEL_*`（**有意限制**：其他 provider 的宿主环境密钥不可用，只能靠 OpenCode DB 登录或显式 `OPENCODE_API_KEY`）及 `OPENCODE_CONFIG*`，固定 `OPENCODE_DISABLE_AUTOUPDATE=1` / `OPENCODE_CONFIG_PROJECT_DISABLE=1` / `OPENCODE_DISABLE_PROJECT_CONFIG=1`；`cliReasoningEffort` 拒绝；`test/cli-opencode.test.mjs`、`test/cli-models.test.mjs`、`test/cli-ui.test.mjs`、`test/cli-config.test.mjs` 自动化覆盖 | P0 | 真实模型 smoke 需要用户授权登录或提供 `OPENCODE_API_KEY`；本机安装 `@opencode/cli` 2.6.x（2.6 线最后稳定版 2.6.7，当前 latest 2.7.0，2027-01-01 时点；Windows x64 支持） | 用户授权后：真实 `opencode` 在 `read-only` 下拒绝写入 / shell；显式开启 `allowUnsandboxedOpencode` 后 `workspace-write` 可完成极小 worker 闭环（report → verifier pass → finish）且不传 `--auto`；`danger-full-access` 仅在隔离目录验证并传 `--auto`；记录版本 / 模型 / 板号；未完成前不得宣称真实模型已验证 |
 
 ---
 
@@ -676,7 +681,7 @@ E2E 记录：
 | T-GROK-04 | JSON 信封解析 | 成功取 `text` 或 `structured_output`；`type:error`、截断、缺终态、非正常 `stopReason` 均失败 | 自动 | P0 | 已覆盖 |
 | T-GROK-05 | 临时 prompt 文件 | 长中文 prompt 完整传入；结束后删除；路径与内容不写板 | 自动 | P0 | 已覆盖 |
 | T-GROK-06 | 未安装 / 不可用预检 | 保存配置只做形状校验；派工拒绝并给原因；不回退到 DSH / Codex / agy。仅有 `grok-build` 或 `agent` 时仍视为 `grok` 不可用 | 自动 | P0 | 已覆盖 |
-| T-GROK-07 | 设置页选项 | 显示 Grok 真实选项（`mock:false`，无 Mock 标签）及 Windows 无沙箱风险确认 `allowUnsandboxedGrok`；Mock 阶段标签要求已不适用 | 自动 + Edge | P1 | 设置页组件已测；1.1.1 Windows 真实 Edge / 宿主完整实跑待独立验收 |
+| T-GROK-07 | 设置页选项 | 显示 Grok 真实选项（`mock:false`，无 Mock 标签）及 Windows 无沙箱风险确认 `allowUnsandboxedGrok`；Mock 阶段标签要求已不适用 | 自动 + Edge | P1 | 设置页组件已测；1.1.2 收尾 `release:check` 真实 Edge 44/44 通过（本工作树）；真实宿主页面挂载待独立验收 |
 
 Grok 的超时、取消、进程树、环境清洗复用 T-CLI-RUN 共享 runner 用例，但 fake 可执行名必须是 `grok` / `grok.cmd`。
 
@@ -686,3 +691,40 @@ Grok 的超时、取消、进程树、环境清洗复用 T-CLI-RUN 共享 runner
 - 用安装后的 `grok --help` 校准 §10.4 模板，把差异回写方案文档。不要用 `grok-build --help` 或 `agent --help` 代替。
 - Windows 上必须单独记录 `--sandbox` 是否实际限制写入；本机 Grok 2.0.31 未能强制限制写入，详见文首。
 - 最小闭环剧本同 §6.2，把 executor 换成 `grok`。
+
+---
+
+## 12. OpenCode 2.6 CLI 测试
+
+> 参见[接入方案 §11](./CLI-MODE-PLAN.zh.md#11-opencode-26-支持)。v1.1.2 实现；**真实模型 smoke 尚未执行**。
+
+### 12.1 当前状态
+
+| 项 | 状态 |
+| --- | --- |
+| 代码 / 设置页 | `src/cli-opencode.js` 已接入真实 OpenCode CLI；`read-only` 经 `OPENCODE_CONFIG_CONTENT` 注入 `update:'disable'`、顶层 `permissions` 与 `agents['whale-pod']` 双份规则（`read *` 之后列 `*.env` ask，last-match-wins 保住 env ask），且启动前用同一 env 运行 `opencode --standalone debug agents` 做 fail-closed 预检；最终回答取最后一条含非空文本的 assistant message 内全部 `text` part 顺序拼接；设置页新增 OpenCode CLI 选项、可输入 `provider/model#variant` + datalist（无 effort 下拉）、`allowUnsandboxedOpencode` 复选框（二次确认，文案明确宿主机全权限 / 非 OS 沙箱）；Codex / Grok 不变；agy 仍为 Mock |
+| 上游 / 本机 | 官方 npm `@opencode/cli`，2.6 线最后稳定版 2.6.7（2026-12-22），当前 latest 2.7.0（2027-01-01 时点）；Windows x64 支持；本机需安装 2.6.x；**真实模型 smoke 未执行**（需用户授权登录 / 凭据） |
+| 自动化 | `test/cli-opencode.test.mjs`、`test/cli-models.test.mjs`、`test/cli-ui.test.mjs`、`test/cli-config.test.mjs` 等（fake spawn / 临时程序 / VM 组件），见 §1.0 全量实跑 |
+| 真机 E2E | T-E2E-16 / T-E2E-17 **blocked / not_run**（真实模型 smoke 未做）；不得把 fake 自动化写成真实模型已验证 |
+
+### 12.2 自动化用例
+
+| ID | 场景 | 预期 | 方式 | 优先级 | 当前状态 |
+| --- | --- | --- | --- | --- | --- |
+| T-OPENCODE-01 | 探测与 `WHALE_OPENCODE_BIN` | PATH / `.exe` / `.cmd` / `.bat` 解析；显式覆盖优先；缺失给明确 reason；`options.executors` 中 `mock:false` | 自动 | P0 | 已覆盖 |
+| T-OPENCODE-02 | 参数构造 | `opencode run --standalone --archived --format json --agent whale-pod`；prompt 走 stdin；cwd 继承；仅显式 `cliModel` 时传 `--model provider/model#variant`；仅 `danger-full-access` 传 `--auto` | 自动 | P0 | 已覆盖 |
+| T-OPENCODE-03 | 只读注入与规则顺序 | `OPENCODE_CONFIG_CONTENT` 含 `update:'disable'`，同时含顶层 `permissions` 与 `agents['whale-pod'].permissions`；通配 deny + 显式 deny edit / shell / subagent / execute / external_directory；allow `read *` 之后依次 `*.env` ask、`*.env.*` ask、`*.env.example` allow，再 allow glob / grep / webfetch / websearch / skill / todowrite / question（last-match-wins 下 `.env` 为 ask、`.env.example` 为 allow）；不传 `--auto` | 自动 | P0 | 已覆盖 |
+| T-OPENCODE-04 | 保守权限门禁 | `workspace-write` / `danger-full-access` 无 `allowUnsandboxedOpencode` 时 executor 抛错；runtime 在派工前亦拒绝；`workspace-write` 不传 `--auto`；`danger-full-access` 传 `--auto`；不静默降级 | 自动 | P0 | 已覆盖 |
+| T-OPENCODE-05 | NDJSON 解析 | `text` 增量按 `messageID` + `part.id` 拼接；最终回答取**最后一条含非空文本的 assistant message（同一 `messageID`）内全部 `text` part 按顺序拼接后的完整文本**，忽略更早 `messageID` 的中间叙述，不是只取最后一段 text part；`reasoning` / `tool_use` / `step_*` / 未知事件不破坏；坏行容忍但无有效事件失败；`error` 事件、空输出、空答案失败 | 自动 | P0 | 已覆盖 |
+| T-OPENCODE-06 | 环境与认证 | 透传 `HOME` / `USERPROFILE` / `APPDATA` / `LOCALAPPDATA` / `XDG_*` / `OPENCODE_API_KEY` / `OPENCODE_DB`；剥离其他 `*_API_KEY` 与 `OTEL_*` 以及 `OPENCODE_CONFIG` / `OPENCODE_CONFIG_DIR`（其他 provider 的宿主环境密钥有意不可用）；固定 `OPENCODE_DISABLE_AUTOUPDATE=1`、`OPENCODE_CONFIG_PROJECT_DISABLE=1`、`OPENCODE_DISABLE_PROJECT_CONFIG=1` | 自动 | P0 | 已覆盖 |
+| T-OPENCODE-07 | fake `opencode` 执行 | 用临时 fake 可执行文件完成 stdin / cwd / 模型 / 注入 env 的真实 spawn；错误事件 / 非零退出 / 空或坏输出 / 取消 / 超时均失败且不伪造报告 | 自动 | P0 | 已覆盖 |
+| T-OPENCODE-08 | 模型 `#variant` | `provider/model#variant` 合法；无 `/` 等非法格式拒绝；`cliReasoningEffort` 对 OpenCode 拒绝；`opencode --standalone models` 纯文本解析（剥 ANSI / 去重 / 忽略噪声）；设置页输入框 + datalist、无 effort 下拉 | 自动 | P0 | 已覆盖 |
+| T-OPENCODE-09 | 设置页二次确认 | 勾选 `allowUnsandboxedOpencode` 与选择 `danger-full-access` 均需确认；取消不生效；保存读回；文案含宿主机全权限 / 非 OS 沙箱含义；中英文案成对 | 自动 | P1 | 已覆盖（组件 / 字典测试；真实 Edge 由 release:check 44/44 覆盖现有设置页） |
+| T-OPENCODE-10 | read-only fail-closed 预检 | 同一 env 运行 `opencode --standalone debug agents`；解析 `whale-pod` 有效 `permissions`，断言通配/显式 deny（edit / shell / subagent / execute / external_directory / MCP 等）、只读 allow 生效且 `.env` / `.env.local` 不被允许；缺少 agent、permissions 缺失/错误、解析失败、命令失败、超时均拒绝启动（不降级为 allow-all）；预检通过才执行真实 run | 自动 | P0 | 已覆盖（fake `opencode` 覆盖通过与各类失败拒绝；真实 CLI 的 `debug agents` 行为已在 schema 探针确认真实 2.6.7 接受配置） |
+| T-OPENCODE-11 | 真实模型 smoke / 权限实测 | 真实登录或 `OPENCODE_API_KEY` 后：只读预检通过并拒绝写入 / shell；开启开关后工作区写入完成 worker → report → verifier pass → finish；全权限仅在隔离目录验证 | 手测 | P0 | **blocked / not_run**（需用户授权登录或凭据） |
+
+### 12.3 真机注意
+
+- 必须使用官方 `@opencode/cli` 2.6.x 并记录 `opencode --version` / `--help` / `opencode --standalone models` 输出摘要（不贴凭据）。
+- 不把 OpenCode 的权限规则写成 OS 沙箱：`read-only` 也只是 CLI 工具级规则；`workspace-write` / `danger-full-access` 都以宿主机用户权限运行。
+- 登录由用户本人完成（本机 OpenCode 账号或显式 `OPENCODE_API_KEY`）；插件不登录，不把密钥写入配置 / 日志 / 讨论板。

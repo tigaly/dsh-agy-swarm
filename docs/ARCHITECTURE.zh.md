@@ -76,6 +76,8 @@ flowchart LR
 | `src/config-policy.js` · `src/alias.js` | 两端共用的字段上限、默认值、路线组合、禁用模型键和别名规则。 |
 | `src/service.js` | `dsh-whale-pod` 行本地 Cordis Service 薄封装；npm 包名是 `@tigaly/dsh-whale-pod`，合法 RPC `serviceKey` / `namespace` 则是独立的 `dsh-whale-pod`，构造时冻结 `typertRemote`。 |
 | `src/typert.js` / `lib/typert.host.js` | 宿主编解码器和自动生成的描述符。修改源模块后运行 `node tools/sync-wire.mjs --write`。 |
+| `src/cli-runner.js` · `src/cli-codex.js` · `src/cli-grok.js` · `src/cli-opencode.js` | 本机 CLI 真实一次性执行器：可执行文件探测（`WHALE_CODEX_BIN` / `WHALE_GROK_BIN` / `WHALE_OPENCODE_BIN` 或 PATH，支持 Windows `.cmd` / `.bat`）、环境清洗、stdin / 临时文件与 JSON / NDJSON 解析、超时 / 取消杀进程树。`opencode` 为 1.1.2 新增（OpenCode 2.6）：`opencode run --standalone --archived --format json --agent whale-pod`，NDJSON 最终回答取最后一条含非空文本的 assistant message 内全部 `text` part 顺序拼接；权限规则经 `OPENCODE_CONFIG_CONTENT` 注入（`update:'disable'`），`read-only` 不需 `allowUnsandboxedOpencode` 但启动前用同一 env 运行 `opencode --standalone debug agents` 做 fail-closed 预检，规则不符 / 解析失败 / 超时即拒绝运行；`workspace-write` / `danger-full-access` 需显式 `allowUnsandboxedOpencode`，仅 `danger-full-access` 传 `--auto`。 |
+| `src/cli-models.js` · `src/cli-catalog.js` · `src/cli-mock.js` | 按成员 CLI 模型 / 强度校验与目录读取（`codex debug models`、`grok models`、`opencode --standalone models`）；OpenCode 模型为 `provider/model[#variant]` 且拒绝 `cliReasoningEffort`。`cli-mock.js` 现在只服务 `agy` 的进程内 Mock 与测试替身；真实 `codex` / `grok` / `opencode` 结果 `mock:false`。 |
 
 ### 2.2 Client 与资源
 
@@ -244,7 +246,7 @@ SwarmRuntime.startConfigured
 
 Host 返回容量或关闭中的错误时，公开任务保留在 outbox，等下一次子会话结束释放容量后重试。进程在“对端接受”和“cursor 提交”之间退出时允许同帖号重投；消费者必须按帖号与交付版本去重，不能把恢复语义当作严格 exactly-once。
 
-模型或生命周期错误把成员置为 `paused`。新的定向 post/report/review 会让暂停收件人回到 `waiting`；换模只接受 waiting/paused 且当前无 in-flight 请求的 worker/verifier。PR #5（未发布）起：重复的相同暂停（含限流类自动重试）不重复发通知；成员自己发的帖子不计入待收与暂停唤醒；已暂停成员忽略 start 事件；暂停前在途运行晚到的 end 事件只消费、不复活成员；无积压时恢复提示以 `@system` 帖发出。
+模型或生命周期错误把成员置为 `paused`。新的定向 post/report/review 会让暂停收件人回到 `waiting`；换模只接受 waiting/paused 且当前无 in-flight 请求的 worker/verifier。PR #5（1.1.2）起：重复的相同暂停（含限流类自动重试）不重复发通知；成员自己发的帖子不计入待收与暂停唤醒；已暂停成员忽略 start 事件；暂停前在途运行晚到的 end 事件只消费、不复活成员；无积压时恢复提示以 `@system` 帖发出。
 
 ### 5.2 交付状态机
 
@@ -270,7 +272,7 @@ coordinator swarm_finish
 
 旧帖号、非当前 pending report、非指定 verifier 都不能签收。移除 verifier 时创建新身份并转移其 worker；待审 report 会重新发给接替者。
 
-0.9.70 起报告可携带结构化自测证据：`changes`（改动/提交摘要）、`checks`（每条 `{ command, result: pass|fail|not_run, output?, evidenceRef? }`）与 `notRun`（未执行项及原因），字段摊进报告原帖正文（完整命令、输出与逐条核验留在报告/验收帖，可按帖号查看）；0.9.72 起 UI 证据卡只显示简短、能看懂的人话摘要，不在卡片上展开长命令与整段输出。PR #5（未发布）起，`swarm_report` 与 CLI 报告路径要求 `changes` / `checks` / `notRun` 至少一项非空，`checks[].result` 必填；直接调用 DSH `board.report()` 的旧 evidence-only 路径保持兼容。签收必须携带非空 `verification` 数组（`{ claim, method: rerun|inspect, command?, observed, outcome: confirmed|refuted|unverified }`），每条 `method` / `outcome` 必填，`method: rerun` 必须带非空 `command`，`residualRisk` 至少 8 字符；`pass` 至少需要一条 `confirmed`，且 worker 声明了 `acceptance` 时，每条 `acceptance[].command` 都必须被一条 `method: rerun`、`outcome: confirmed`、命令去首尾空白后匹配的核验覆盖（在 `board.review` 共享门禁执行，DSH 工具与 CLI verifier 同样适用；`changes` 不受此限）。报告 / 验收的 `mock` 以实际执行结果为准，缺省仅 agy 视为模拟：模拟 report / review 记可选 `fact.mock: true`，真实 `codex` / `grok` 与 DSH 不写该键；`swarm_finish` 遇到 mock 报告或 mock 验收的当前 pass 时必须显式传 `mock_preview: true`，并在 finish 事实记 `mock: true`。结构化字段与 `mock` 都挂在 v1 事件外壳内，`mock` 为可选，旧板回放照常，证据卡对缺失显示「未记录」而不反推。
+0.9.70 起报告可携带结构化自测证据：`changes`（改动/提交摘要）、`checks`（每条 `{ command, result: pass|fail|not_run, output?, evidenceRef? }`）与 `notRun`（未执行项及原因），字段摊进报告原帖正文（完整命令、输出与逐条核验留在报告/验收帖，可按帖号查看）；0.9.72 起 UI 证据卡只显示简短、能看懂的人话摘要，不在卡片上展开长命令与整段输出。PR #5（1.1.2）起，`swarm_report` 与 CLI 报告路径要求 `changes` / `checks` / `notRun` 至少一项非空，`checks[].result` 必填；直接调用 DSH `board.report()` 的旧 evidence-only 路径保持兼容。签收必须携带非空 `verification` 数组（`{ claim, method: rerun|inspect, command?, observed, outcome: confirmed|refuted|unverified }`），每条 `method` / `outcome` 必填，`method: rerun` 必须带非空 `command`，`residualRisk` 至少 8 字符；`pass` 至少需要一条 `confirmed`，且 worker 声明了 `acceptance` 时，每条 `acceptance[].command` 都必须被一条 `method: rerun`、`outcome: confirmed`、命令去首尾空白后匹配的核验覆盖（在 `board.review` 共享门禁执行，DSH 工具与 CLI verifier 同样适用；`changes` 不受此限）。报告 / 验收的 `mock` 以实际执行结果为准，缺省仅 agy 视为模拟：模拟 report / review 记可选 `fact.mock: true`，真实 `codex` / `grok` / `opencode` 与 DSH 不写该键；`swarm_finish` 遇到 mock 报告或 mock 验收的当前 pass 时必须显式传 `mock_preview: true`，并在 finish 事实记 `mock: true`。结构化字段与 `mock` 都挂在 v1 事件外壳内，`mock` 为可选，旧板回放照常，证据卡对缺失显示「未记录」而不反推。
 
 解读助理是 0.9.70 的一等只读角色：配置 `narrator`（schema 默认 true，`normalizeConfig` 缺省关闭以保护直接构造 runtime 的旧测试）开启时由 `runtime.open()` 在 openBoard 后自动加入，不经 `plan()/swarm_assign`、不占 `maxWorkersPerRound`、不需要简报/报告/验收，也不进入 `finish()` 的交付统计与空轮判定。0.9.72 起可配置 `narratorRoute`；配置后成员带显式路由，启动/恢复/唤醒都校验并套用该路由，未授权或命中 `blockedModels` 时明确报错/暂停，不回退其他模型。它在首次 `startActivation` 时传 `agentPreset: 'whale-assistant'`（cordis.patch.yml 声明的 preset，只挂 persona、不带任何工具插件）；preset 不可用或启动失败时该成员暂停，不回退继承父会话工具。工具层双门：`swarm_board` 之外的全部鲸群工具对它不可见，`ctx.tools.guard` 再拒绝除 `swarm_board` 外的一切工具调用。
 
@@ -286,7 +288,7 @@ coordinator swarm_finish
 | `swarm_report` | worker / auditor | `evidence` 必填；新简报及每次修订后必须传 `brief=<已收到的简报帖号>`。`changes/checks/notRun` 至少一项非空（字符串去空白后非空、`checks` 为非空数组才算）；`checks[]` 的 `command`、`result`（`pass|fail|not_run`）必填，可带 `output` / `evidenceRef`。CLI 结果契约与 CLI 写板路径同样校验，直接调用 DSH `board.report()` 的旧 evidence-only 路径保持兼容。只有旧版留下、已收件且从未修订的唯一首次简报允许省略 brief，以兼容升级中的旧调用。 |
 | `swarm_review` | verifier / coordinator（无独立验收员时自验收） | `worker`（可带 `@`）、`report`、`verdict`、`evidence`、`verification`（逐条核验数组）、`residualRisk`（至少 8 字符）均必填；`verification[]` 每项 `claim`、`method`（`rerun|inspect`）、`observed`、`outcome`（`confirmed|refuted|unverified`）必填，`method: rerun` 时 `command` 必填非空；`pass` 至少一条 `confirmed`，且 worker 有 `acceptance` 时每条 `acceptance[].command` 都要被一条 `rerun` + `confirmed` 且命令匹配的条目覆盖（`changes` 不受限）。只能由指定 verifier（或无独立验收员时的协调者）对当前 pending 报告记录 `changes` 或 `pass`；覆盖校验在 `board.review` 共享门禁执行，DSH 工具与 CLI verifier 共用。 |
 | `swarm_manage` | coordinator | `action`（`revise` / `remove` / `model` / `recover`）与 `member`（可带 `@`）必填；`revise` 需要完整 `brief`，可选 `owns`（同样规范化；`[]` 清除独占归属）、`acceptance`；`remove` 可带 `void_reports`；`model` 需要 `route`，仅接受等待/暂停且当前无在途请求的 worker/verifier；`recover` 原地恢复暂停的成员，或等待中仍有未送达积压的成员（支持 worker / verifier / auditor），CLI 成员仍不可原地恢复，需公开点名重新派工或改用 DSH。 |
-| `swarm_finish` | coordinator | `summary` 必填，`seam_*` / `no_repo_reason` / `rewrite_reason` 等既有门禁保持；全部未移除 worker 都有与当前简报、报告和指定 verifier 相符的有效 pass 后才收尾。任一未移除 worker 的当前 pass 来自 mock 报告（`report.fact.mock === true`）或 mock 验收（`review.fact.mock === true`）时，必须显式传 `mock_preview: true`，并在 finish 事实记 `mock: true`；真实 codex/grok 与 DSH 路径无需该参数。 |
+| `swarm_finish` | coordinator | `summary` 必填，`seam_*` / `no_repo_reason` / `rewrite_reason` 等既有门禁保持；全部未移除 worker 都有与当前简报、报告和指定 verifier 相符的有效 pass 后才收尾。任一未移除 worker 的当前 pass 来自 mock 报告（`report.fact.mock === true`）或 mock 验收（`review.fact.mock === true`）时，必须显式传 `mock_preview: true`，并在 finish 事实记 `mock: true`；真实 codex/grok/opencode 与 DSH 路径无需该参数。 |
 
 `/swarm` 另提供用户命令：`board [编号] [@成员]`（省略编号时返回最新一页）、`status`、`post`、`tell`、`revise`、`model`、`remove`、`stop`、`help`。`tell` 走 DSH 子会话用户消息，不把正文复制到公开板。命令控制词开头有歧义时，用 `/swarm start <完整任务>` 强制按任务处理。
 
@@ -372,11 +374,13 @@ hypot(avatarCenter) + avatarRadius <= nodeRadius - 3px
 
 Host 配置上限以 `src/config.js` 为准：50 条规则、每规则 32 个 worker、全部规则合计 128 个 worker；每规则最多 16 个 taskTypes 和 32 个关键词；简报 10,000 字符，序列化配置 262,144 UTF-8 字节，`quietMs` 为 0–3,600,000 毫秒整数。别名必须匹配 `[a-z][a-z0-9-]{0,31}`，保留角色、组名和 `verifier*` 不能占用。
 
-顶层可选角色默认路由 `narratorRoute` / `verifierRoute` / `auditorRoute` 规范化后含 trim 的 provider、model 与非空 reasoningEffort，未设置时不出现在配置对象里。`saveConfig` 未带 baseline 时以 `{ ...latest, ...requested }` 合并：旧客户端不提交这些字段则保留现值，显式 null / 空对象 / 空串或空 provider+model 视为清空。带 baseline 时按规范化后的键集合比较，某字段从 baseline 有值变为无值按删除处理，同时保留同字段并发冲突拒绝。PR #5（未发布）起，清空这三个字段会从持久化配置中删除对应键，不再把旧路由合并回来。
+顶层可选角色默认路由 `narratorRoute` / `verifierRoute` / `auditorRoute` 规范化后含 trim 的 provider、model 与非空 reasoningEffort，未设置时不出现在配置对象里。`saveConfig` 未带 baseline 时以 `{ ...latest, ...requested }` 合并：旧客户端不提交这些字段则保留现值，显式 null / 空对象 / 空串或空 provider+model 视为清空。带 baseline 时按规范化后的键集合比较，某字段从 baseline 有值变为无值按删除处理，同时保留同字段并发冲突拒绝。PR #5（1.1.2）起，清空这三个字段会从持久化配置中删除对应键，不再把旧路由合并回来。
 
 这些数字是**持久化自动分派配置**的限制，不是 DSH Host 的并发承诺。实际同时运行的子会话数由 Host 容量决定，超出容量会排队。
 
 所有 Remote 参数先经过 plain-object 与字段白名单检查；board 数据经 zod schema 折叠；工具注册和执行都检查调用者角色、活动 board、成员状态和真实子会话树。模型路由还经过 DSH 授权策略、Provider catalog 和 call config 校验。
+
+CLI 执行器（`codex` / `grok` / `opencode`）路由必须与 DSH 的 `provider` / `model` / `reasoningEffort` 互斥，不经过 DSH Provider 校验，由 runtime 的 `cliRuns` 进程表直接管理真实一次性进程（未注册外部 provider）；失败、超时、取消、坏输出、旧简报与板面不一致一律暂停成员且不伪造报告 / 验收。`options.executors` 按可执行文件探测返回 `available` / `reason`，`agy` 是唯一 `mock:true` 的执行器。OpenCode 另有安全边界：没有 OS 沙箱，权限是 CLI 工具级规则；`workspace-write` / `danger-full-access` 同时需要显式 `allowUnsandboxedOpencode`（Config schema、`src/config.js`、设置页二次确认），runtime 与 executor 双重拒绝且不静默降级；`read-only` 通过 `OPENCODE_CONFIG_CONTENT` 同时注入顶层 `permissions` 与 `agents['whale-pod']` 双份 deny/allow 规则。详细接入说明见 [CLI 模式接入方案 §11](CLI-MODE-PLAN.zh.md#11-opencode-26-支持)。
 
 ## 9. 扩展点与改动清单
 

@@ -5,10 +5,10 @@ import { validAlias } from './alias.js'
 import { DEFAULT_MAX_WORKERS_PER_ROUND, DEFAULT_QUIET_MS, LIMITS, blockedModelKey,
   missingRouteField, sanitizeDisplayName } from './config-policy.js'
 
-// CLI 执行方式（executor）维度：dsh 是缺省执行路径，不写入路由；codex/agy/grok 是 CLI 路由。
+// CLI 执行方式（executor）维度：dsh 是缺省执行路径，不写入路由；codex/agy/grok/opencode 是 CLI 路由。
 // 注意：不要把这些判定放进 config-policy.js —— 它会被 tools/sync-wire.mjs 原样内嵌进
 // lib/client.js，改动会让未同步的 client 在 npm run check 里报 stale；那不属于本切片。
-const CLI_EXECUTORS = Object.freeze(['codex', 'agy', 'grok'])
+const CLI_EXECUTORS = Object.freeze(['codex', 'agy', 'grok', 'opencode'])
 const isCliExecutor = value => typeof value === 'string' && CLI_EXECUTORS.includes(value)
 const isCliRoute = route => route !== null && typeof route === 'object' && isCliExecutor(route.executor)
 export const WORKER_PRESET_LIMITS = Object.freeze({ owns: 32, ownsPath: 512, acceptance: 16, command: 2000, expect: 2000 })
@@ -54,10 +54,10 @@ function optionalText(target, key, value, field, max) {
  */
 function executorField(value, field) {
   if (value === undefined || value === null) return ''
-  if (typeof value !== 'string') fail(`${field} must be one of dsh, codex, agy or grok.`)
+  if (typeof value !== 'string') fail(`${field} must be one of dsh, codex, agy, grok or opencode.`)
   const executor = value.trim()
   if (!executor || executor === 'dsh') return ''
-  if (!isCliExecutor(executor)) fail(`${field} must be one of dsh, codex, agy or grok.`)
+  if (!isCliExecutor(executor)) fail(`${field} must be one of dsh, codex, agy, grok or opencode.`)
   return executor
 }
 
@@ -257,6 +257,10 @@ export function normalizeConfig(input) {
   if (input.allowUnsandboxedGrok !== undefined) {
     if (typeof input.allowUnsandboxedGrok !== 'boolean') fail('allowUnsandboxedGrok must be boolean.')
     config.allowUnsandboxedGrok = input.allowUnsandboxedGrok
+  }
+  if (input.allowUnsandboxedOpencode !== undefined) {
+    if (typeof input.allowUnsandboxedOpencode !== 'boolean') fail('allowUnsandboxedOpencode must be boolean.')
+    config.allowUnsandboxedOpencode = input.allowUnsandboxedOpencode
   }
   for (const field of ['narratorRoute', 'verifierRoute', 'auditorRoute']) {
     const route = normalizeRoleRoute(input[field], field, blockedModels)

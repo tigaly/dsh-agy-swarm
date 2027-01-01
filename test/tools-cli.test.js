@@ -122,7 +122,7 @@ test('mixed, unknown and missing route fields are rejected before any publish', 
   await assert.rejects(mixed.execute('swarm_assign', { workers: [worker({ route: { executor: 'agy', reasoningEffort: 'high' } })] }),
     /executor=agy cannot be combined with provider\/model\/reasoningEffort/)
   await assert.rejects(mixed.execute('swarm_assign', { workers: [worker({ route: { executor: 'gpt' } })] }),
-    /must be one of (\['dsh', 'codex', 'agy', 'grok'\]|-?)|Unknown CLI executor/)
+    /must be one of (\['dsh', 'codex', 'agy', 'grok', 'opencode'\]|-?)|Unknown CLI executor/)
   await assert.rejects(mixed.execute('swarm_assign', { workers: [worker({ route: { executor: 'Codex' } })] }),
     /must be one of|Unknown CLI executor/)
   await assert.rejects(mixed.execute('swarm_assign', { workers: [worker({ route: { reasoningEffort: 'high' } })] }),

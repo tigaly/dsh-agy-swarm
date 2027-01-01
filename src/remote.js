@@ -5,6 +5,7 @@ import { LIMITS, copyConfig, normalizeConfig } from './config.js'
 import { configurationOptions } from './options.js'
 import { probeCodex } from './cli-codex.js'
 import { probeGrok } from './cli-grok.js'
+import { probeOpencode } from './cli-opencode.js'
 import { waitWithSignal } from './abort.js'
 
 const isPlainObject = value => {
@@ -19,10 +20,12 @@ const snapshot = board => ({ board: structuredClone(board) })
 function cliExecutors() {
   const codex = probeCodex()
   const grok = probeGrok()
+  const opencode = probeOpencode()
   return [
     { id: 'codex', label: 'Codex CLI', available: codex.available, mock: false, reason: codex.reason || undefined },
     { id: 'agy', label: 'agy CLI（Mock）', available: true, mock: true },
     { id: 'grok', label: 'Grok CLI', windows: process.platform === 'win32', available: grok.available, mock: false, reason: grok.reason || undefined },
+    { id: 'opencode', label: 'OpenCode CLI', available: opencode.available, mock: false, reason: opencode.reason || undefined },
   ]
 }
 
@@ -165,7 +168,9 @@ export class SwarmRemote {
     argsOf(args, ['provider', 'executor'])
     if ('executor' in args) {
       if ('provider' in args) throw new Error('Choose either provider or executor.')
-      if (args.executor !== 'codex' && args.executor !== 'grok') throw new Error('Expected a codex or grok executor.')
+      if (args.executor !== 'codex' && args.executor !== 'grok' && args.executor !== 'opencode') {
+        throw new Error('Expected a codex, grok or opencode executor.')
+      }
       return structuredClone(await this.rt.cliCatalog(args.executor))
     }
     const provider = text(args.provider, 'provider', 128)

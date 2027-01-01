@@ -59,6 +59,7 @@ export const Config = z.transform(z.object({
   cliPermission: z.union(['read-only', 'workspace-write', 'danger-full-access'].map(value => z.const(value))),
   cliTimeoutMs: z.natural().min(1).max(86400000),
   allowUnsandboxedGrok: z.boolean(),
+  allowUnsandboxedOpencode: z.boolean(),
   quietMs: z.natural().max(LIMITS.quietMs).default(DEFAULT_QUIET_MS),
   autoAssign: z.boolean().default(true),
   // 一等只读「解读助理」角色：默认开启。normalizeConfig 对缺省保持关闭（保护直接构造

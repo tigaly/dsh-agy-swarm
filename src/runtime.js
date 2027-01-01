@@ -17,6 +17,7 @@ import {
   DEFAULT_CLI_PERMISSION, assertCliAvailable, assertCliRouteShape, cliRunIsMock, createCliMock, isCliRoute, normalizeMemberRoute, parseCliResult, pendingVerificationTarget,
 } from './cli-mock.js'
 import { createGrokExecutor, probeGrok } from './cli-grok.js'
+import { assertOpencodePermissionAllowed, createOpencodeExecutor, probeOpencode } from './cli-opencode.js'
 
 // DSH parses user messages for slash commands. Tag injected guidance as a
 // plugin notice and strip the command so it cannot re-enter this plugin.
@@ -233,6 +234,7 @@ export class SwarmRuntime {
     this.cliExecutors = {
       codex: options.cliMock ?? createCodexExecutor(),
       grok: options.cliMock ?? createGrokExecutor(),
+      opencode: options.cliMock ?? createOpencodeExecutor(),
       agy: options.cliMock ?? createCliMock(),
     }
     // In-flight one-shot runs have no DSH child session.
@@ -603,7 +605,7 @@ export class SwarmRuntime {
     if (!route) return
     if (isCliRoute(route)) throw new Error('Only worker, verifier and auditor can use a CLI executor.')
     if (declaresCliExecutor(route)) {
-      throw new Error(`Unknown CLI executor "${String(route.executor)}". Supported executors: codex, agy, grok.`)
+      throw new Error(`Unknown CLI executor "${String(route.executor)}". Supported executors: codex, agy, grok, opencode.`)
     }
     const target = route.executor === 'dsh' ? normalizeMemberRoute(route) : route
     this.assertRouteAuthorized(root, target)
@@ -619,7 +621,7 @@ export class SwarmRuntime {
    */
   assertCliReady(executor) {
     if (this.cliMockInjected || executor === 'agy') return
-    const probe = executor === 'codex' ? probeCodex() : probeGrok()
+    const probe = executor === 'codex' ? probeCodex() : executor === 'grok' ? probeGrok() : probeOpencode()
     if (!probe.available) throw new Error(probe.reason)
     if (executor === 'grok' && process.platform === 'win32') {
       const { cliPermission = DEFAULT_CLI_PERMISSION, allowUnsandboxedGrok } = this.policy()
@@ -627,6 +629,10 @@ export class SwarmRuntime {
       if (cliPermission === 'workspace-write' && !allowUnsandboxedGrok) {
         throw new Error('Grok may write outside the workspace on Windows. Confirm this risk in Whale Pod settings before use (allowUnsandboxedGrok).')
       }
+    }
+    if (executor === 'opencode') {
+      const { cliPermission = DEFAULT_CLI_PERMISSION, allowUnsandboxedOpencode } = this.policy()
+      assertOpencodePermissionAllowed(cliPermission, allowUnsandboxedOpencode === true)
     }
   }
 
@@ -1025,6 +1031,7 @@ export class SwarmRuntime {
     const sessionDir = this.ctx.get?.('workingDirectory')?.get(root.session) || process.cwd()
     const request = {
       executor, ...cliSelection(executor, member.route), role: member.role, permission: policy.cliPermission ?? DEFAULT_CLI_PERMISSION,
+      allowUnsandboxedOpencode: policy.allowUnsandboxedOpencode === true,
       timeoutMs: policy.cliTimeoutMs, cwd: resolve(sessionDir, member.cwd || target?.cwd || '.'), prompt, member, board,
     }
     this.cliRuns.set(member.id, run)

@@ -123,7 +123,7 @@ test('DSH worker report() does not write a mock key', () => {
 })
 
 test('CLI worker report() rejects missing changes/checks/notRun before any board write', () => {
-  for (const executor of ['codex', 'grok', 'agy']) {
+  for (const executor of ['codex', 'grok', 'opencode', 'agy']) {
     const j = journal()
     j.append(plan(j.board, { workers: [{ name: 'ada', brief: 'CLI task', route: { executor } }] }))
     const w = byName(j.board, 'ada')
@@ -136,8 +136,8 @@ test('CLI worker report() rejects missing changes/checks/notRun before any board
   }
 })
 
-test('real codex and grok worker reports omit the mock key unless the run result is mock', () => {
-  for (const executor of ['codex', 'grok']) {
+test('real codex, grok and opencode worker reports omit the mock key unless the run result is mock', () => {
+  for (const executor of ['codex', 'grok', 'opencode']) {
     for (const details of [{ changes: 'delivered' }, { changes: 'delivered', mock: false }]) {
       const j = journal()
       j.append(plan(j.board, { workers: [{ name: 'ada', brief: 'CLI task', route: { executor } }] }))
@@ -152,7 +152,7 @@ test('real codex and grok worker reports omit the mock key unless the run result
 })
 
 test('run-result mock flags are honored: mock:true marks a codex report and mock:false unmarks an agy report', () => {
-  for (const [executor, mock, expected] of [['codex', true, true], ['grok', true, true], ['agy', false, false]]) {
+  for (const [executor, mock, expected] of [['codex', true, true], ['grok', true, true], ['opencode', true, true], ['agy', false, false]]) {
     const j = journal()
     j.append(plan(j.board, { workers: [{ name: 'ada', brief: 'CLI task', route: { executor } }] }))
     const w = byName(j.board, 'ada')
@@ -210,8 +210,8 @@ test('board.review pass requires rerun + confirmed coverage for every declared a
   assert.equal(delta.posts[0].fact.verdict, 'pass')
 })
 
-test('real codex and grok verifier reviews omit the mock key unless the run result is mock', () => {
-  for (const executor of ['codex', 'grok']) {
+test('real codex, grok and opencode verifier reviews omit the mock key unless the run result is mock', () => {
+  for (const executor of ['codex', 'grok', 'opencode']) {
     for (const mock of [undefined, false]) {
       const j = journal()
       j.append(plan(j.board, { workers: [{ name: 'ada', brief: 'Build the parser module' }], verifier_route: { executor } }))
@@ -243,7 +243,7 @@ test('boardText roster labels a mock-reviewed pass as mock pass, and never label
   const realLine = boardText(realJ.board).split('\n').find(l => l.startsWith('@ada  '))
   assert.match(realLine, /#\d+ pass/)
   assert.doesNotMatch(realLine, /mock pass/)
-  for (const executor of ['codex', 'grok']) {
+  for (const executor of ['codex', 'grok', 'opencode']) {
     const { j } = setupReviewedWorker({ workerRoute: { executor }, verifierRoute: { executor }, verdict: 'pass' })
     const line = boardText(j.board).split('\n').find(l => l.startsWith('@ada  '))
     assert.match(line, /#\d+ pass/, `${executor} real pass is recorded`)

@@ -534,9 +534,11 @@ test('swarm_manage description and schema document recover, paused members, audi
 
   const assign = f.tools.get('swarm_assign')
   const workerRoute = assign.parameters.properties.workers.items.properties.route
-  assert.deepEqual(workerRoute.properties.executor.enum, ['dsh', 'codex', 'agy', 'grok'])
-  assert.deepEqual(assign.parameters.properties.verifier_route.properties.executor.enum, ['dsh', 'codex', 'agy', 'grok'])
+  assert.deepEqual(workerRoute.properties.executor.enum, ['dsh', 'codex', 'agy', 'grok', 'opencode'])
+  assert.deepEqual(assign.parameters.properties.verifier_route.properties.executor.enum, ['dsh', 'codex', 'agy', 'grok', 'opencode'])
   assert.match(workerRoute.description, /codex and grok launch real local CLIs/i)
+  assert.match(workerRoute.description, /opencode also launches the real local OpenCode CLI/i)
+  assert.match(workerRoute.description, /allowUnsandboxedOpencode/)
   assert.match(workerRoute.description, /only agy is simulated/i)
   assert.match(assign.parameters.properties.verifier_route.description, /optional dsh or cli route/i)
   assert.doesNotMatch(workerRoute.description, /mock preview executor/i)
@@ -686,8 +688,8 @@ test('swarm_finish mixed round names only the mock-verified workers in its error
   assert.equal(f.closed[0].posts.find(p => p.fact?.type === 'finish').fact.mock, true)
 })
 
-test('real codex and grok reports and reviews carry no mock marker and close without mock_preview', async t => {
-  for (const [workerExecutor, verifierExecutor] of [['codex', 'grok'], ['grok', 'codex'], ['codex', 'codex'], ['grok', 'grok']]) {
+test('real codex, grok and opencode reports and reviews carry no mock marker and close without mock_preview', async t => {
+  for (const [workerExecutor, verifierExecutor] of [['codex', 'grok'], ['grok', 'codex'], ['codex', 'codex'], ['grok', 'grok'], ['opencode', 'codex'], ['codex', 'opencode'], ['opencode', 'opencode']]) {
     const f = harnessWithRoutes(t, { workerRoute: { executor: workerExecutor }, verifierRoute: { executor: verifierExecutor } })
     const { reportPost, reviewPost } = signPassAsRoute(f)
     assert.equal('mock' in reportPost.fact, false, `${workerExecutor} worker report must not be marked mock`)

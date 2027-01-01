@@ -18,6 +18,7 @@ test('route helpers accept only the frozen CLI route shape and keep DSH routes u
   assert.equal(isCliExecutor('codex'), true)
   assert.equal(isCliExecutor('agy'), true)
   assert.equal(isCliExecutor('grok'), true)
+  assert.equal(isCliExecutor('opencode'), true)
   assert.equal(isCliExecutor('Codex'), false, 'executor ids are case-sensitive')
   assert.equal(isCliExecutor('dsh'), false)
   assert.equal(isCliRoute({ executor: 'codex' }), true)
@@ -49,7 +50,10 @@ test('route helpers accept only the frozen CLI route shape and keep DSH routes u
   assert.throws(() => assertCliRouteShape(null), /must be an object/)
   assert.deepEqual(assertCliAvailable('codex'), { executor: 'codex', available: true, mock: false })
   assert.deepEqual(assertCliAvailable('grok'), { executor: 'grok', available: true, mock: false })
+  assert.deepEqual(assertCliAvailable('opencode'), { executor: 'opencode', available: true, mock: false })
   assert.throws(() => assertCliAvailable('nope'), /Unknown CLI executor/)
+  assert.deepEqual(normalizeMemberRoute({ executor: 'opencode', cliModel: 'provider/model#high' }),
+    { executor: 'opencode', cliModel: 'provider/model#high' })
 })
 
 test('mock worker success is asynchronous, clearly marked and parses into a valid report contract', async () => {

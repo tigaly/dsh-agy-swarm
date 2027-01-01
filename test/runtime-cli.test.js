@@ -228,8 +228,8 @@ test('a CLI verifier is woken by a DSH worker report, records a mock pass review
   assert.equal(f.read().phase, 'complete')
 })
 
-test('real codex and grok CLI results (mock:false) write no mock marker on report or review', { timeout: 15000 }, async t => {
-  for (const [workerExecutor, verifierExecutor] of [['codex', 'grok'], ['grok', 'codex'], ['codex', 'codex'], ['grok', 'grok']]) {
+test('real codex, grok and opencode CLI results (mock:false) write no mock marker on report or review', { timeout: 15000 }, async t => {
+  for (const [workerExecutor, verifierExecutor] of [['codex', 'grok'], ['grok', 'codex'], ['codex', 'codex'], ['grok', 'grok'], ['opencode', 'codex'], ['codex', 'opencode'], ['opencode', 'opencode']]) {
     const inner = createCliMock({ result: 'success' })
     const cliMock = { id: 'mock', async invoke(request, signal) {
       return { ...(await inner.invoke(request, signal)), mock: false }

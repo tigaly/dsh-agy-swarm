@@ -1,10 +1,10 @@
 import { cliSelection } from './cli-models.js'
 
-// Deterministic, in-process mock for the CLI executors (codex / agy / grok).
+// Deterministic, in-process mock for the CLI executors (codex / agy / grok / opencode).
 //
 // Nothing in this module spawns a process, touches the network, reads the
 // workspace or requires a login: it is the replaceable "invoke" layer behind
-// the runtime's CLI-member branch. Grok and Codex use the same contract:
+// the runtime's CLI-member branch. Grok, Codex and OpenCode use the same contract:
 //
 //   executor.invoke(request, signal) -> Promise<{ ok, finalText, exitCode, ... }>
 //
@@ -12,7 +12,7 @@ import { cliSelection } from './cli-models.js'
 // validates that text with parseCliResult() and writes the board only through
 // the existing board.js gates.
 
-export const CLI_EXECUTORS = Object.freeze(['codex', 'agy', 'grok'])
+export const CLI_EXECUTORS = Object.freeze(['codex', 'agy', 'grok', 'opencode'])
 export const CLI_MOCK_MARKER = '[mock-cli]'
 export const CLI_PERMISSIONS = Object.freeze(['read-only', 'workspace-write', 'danger-full-access'])
 export const DEFAULT_CLI_PERMISSION = 'workspace-write'
@@ -24,10 +24,10 @@ const CHECK_KEYS = new Set(['command', 'result', 'output', 'evidenceRef'])
 const VERIFICATION_KEYS = new Set(['claim', 'method', 'command', 'observed', 'outcome'])
 
 export function isCliExecutor(value) {
-  return value === 'codex' || value === 'agy' || value === 'grok'
+  return value === 'codex' || value === 'agy' || value === 'grok' || value === 'opencode'
 }
 
-/** True only for the frozen CLI route shape { executor: 'codex' | 'agy' | 'grok', ... }. */
+/** True only for the frozen CLI route shape { executor: 'codex' | 'agy' | 'grok' | 'opencode', ... }. */
 export function isCliRoute(route) {
   return route !== null && typeof route === 'object' && !Array.isArray(route) && isCliExecutor(route.executor)
 }
@@ -44,7 +44,7 @@ export function assertCliRouteShape(route) {
   }
   const executor = route.executor
   if (!isCliExecutor(executor)) {
-    throw new Error(`Unknown CLI executor "${String(executor)}". Supported executors: codex, agy, grok.`)
+    throw new Error(`Unknown CLI executor "${String(executor)}". Supported executors: codex, agy, grok, opencode.`)
   }
   const mixed = ['provider', 'model', 'reasoningEffort'].filter(key =>
     typeof route[key] === 'string' ? route[key].trim() !== '' : route[key] !== undefined && route[key] !== null)
@@ -75,7 +75,7 @@ export function normalizeMemberRoute(route) {
   if (typeof route.reasoningEffort === 'string' && route.reasoningEffort.trim() !== '') out.reasoningEffort = route.reasoningEffort
   if (!out.provider || !out.model) {
     if (out.reasoningEffort) throw new Error('reasoningEffort requires an explicit provider and model.')
-    throw new Error('Supply provider and model for a DSH route, or executor "codex"/"agy"/"grok" for a CLI route.')
+    throw new Error('Supply provider and model for a DSH route, or executor "codex"/"agy"/"grok"/"opencode" for a CLI route.')
   }
   return out
 }
@@ -85,19 +85,19 @@ export function normalizeMemberRoute(route) {
  */
 export function assertCliAvailable(executor) {
   if (!isCliExecutor(executor)) {
-    throw new Error(`Unknown CLI executor "${String(executor)}". Supported executors: codex, agy, grok.`)
+    throw new Error(`Unknown CLI executor "${String(executor)}". Supported executors: codex, agy, grok, opencode.`)
   }
   return { executor, available: true, mock: isMockCliExecutor(executor) }
 }
 
-/** True only for the built-in simulated executor. Codex and Grok run real local CLIs. */
+/** True only for the built-in simulated executor. Codex, Grok and OpenCode run real local CLIs. */
 export function isMockCliExecutor(executor) {
   return executor === 'agy'
 }
 
 /**
  * Whether one settled CLI run was simulated. The executor's own result flag wins
- * (real Codex/Grok return mock:false; the Mock factory returns mock:true), with agy
+ * (real Codex/Grok/OpenCode return mock:false; the Mock factory returns mock:true), with agy
  * treated as mock even if a test stub omits the flag.
  */
 export function cliRunIsMock(result, executor) {

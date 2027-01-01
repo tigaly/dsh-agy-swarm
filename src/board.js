@@ -14,7 +14,7 @@ export const LEAD = 'coordinator'
 export const MONITOR = 'monitor'
 const nameSchema = z.string().regex(namePattern)
 // 路由既可以是旧 DSH 形状 { provider, model, reasoningEffort? }，也可以是 CLI 形状
-// { executor: 'codex' | 'agy' | 'grok' }。旧板没有 executor 字段照常回放；混用字段/未知 executor
+// { executor: 'codex' | 'agy' | 'grok' | 'opencode' }。旧板没有 executor 字段照常回放；混用字段/未知 executor
 // 在这里同样被拒绝，避免投影把非法路由悄悄当成 DSH。
 const routeSchema = z.object({
   provider: z.string().optional(),
@@ -22,7 +22,7 @@ const routeSchema = z.object({
   reasoningEffort: z.string().optional(),
   cliModel: z.string().optional(),
   cliReasoningEffort: z.string().optional(),
-  executor: z.enum(['dsh', 'codex', 'agy', 'grok']).optional(),
+  executor: z.enum(['dsh', 'codex', 'agy', 'grok', 'opencode']).optional(),
 }).superRefine((route, ctx) => {
   try { cliSelection(route.executor, route) }
   catch (error) { ctx.addIssue({ code: 'custom', message: error.message }) }
@@ -58,7 +58,7 @@ const factSchema = z.discriminatedUnion('type', [
       // 旧板的 review 没有这一栏（可选），但新签收必须有；门禁在 finish() 里拦。
       residualRisk: z.string().optional(),
       // 模拟执行（agy Mock 或运行结果标记 mock:true）的验收打 mock=true，与真实独立验收区分；
-      // 真实 codex/grok 与 DSH 验收不写该键。
+      // 真实 codex/grok/opencode 与 DSH 验收不写该键。
       mock: z.boolean().optional(),
       // 0.9.70 逐条独立核验记录：主张、核验方式（重跑/检查）、命令、观察结果与结论。
       // 旧板没有（可选），新 review() 必须传非空数组。
@@ -237,7 +237,7 @@ function copyRoute(route) {
     return rest
   }
   if (!isCliExecutor(executor)) {
-    throw new Error(`Invalid route executor "${String(executor)}": expected dsh, codex, agy or grok.`)
+    throw new Error(`Invalid route executor "${String(executor)}": expected dsh, codex, agy, grok or opencode.`)
   }
   const mixed = ['provider', 'model', 'reasoningEffort'].some(key => {
     const value = route[key]

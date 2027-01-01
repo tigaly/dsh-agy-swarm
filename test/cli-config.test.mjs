@@ -97,8 +97,8 @@ test('CLI executor routes normalize and round-trip while legacy DSH output stays
   }
   assert.deepEqual(normalizeConfig(JSON.parse(JSON.stringify(legacy))), legacy)
 
-  for (const executor of ['codex', 'agy', 'grok']) {
-    const other = executor === 'codex' ? 'agy' : executor === 'agy' ? 'grok' : 'codex'
+  for (const executor of ['codex', 'agy', 'grok', 'opencode']) {
+    const other = executor === 'codex' ? 'agy' : executor === 'agy' ? 'grok' : executor === 'grok' ? 'codex' : 'opencode'
     const config = normalizeConfig({
       verifierRoute: { executor },
       auditorRoute: { executor: other },
@@ -185,15 +185,15 @@ test('CLI executor routes reject mixed DSH fields, unknown executors and CLI nar
 
   for (const executor of ['claude', 'CODEX', 'Codex', 42, true, {}]) {
     assert.throws(() => normalizeConfig({ verifierRoute: { executor } }),
-      /verifierRoute\.executor must be one of dsh, codex, agy or grok/)
+      /verifierRoute\.executor must be one of dsh, codex, agy, grok or opencode/)
     assert.throws(() => normalizeConfig({ auditorRoute: { executor } }),
-      /auditorRoute\.executor must be one of dsh, codex, agy or grok/)
+      /auditorRoute\.executor must be one of dsh, codex, agy, grok or opencode/)
     assert.throws(() => normalizeConfig({ rules: [{ id: 'bad', name: 'Bad', keywords: ['k'], workers: [
       { name: 'bad-worker', brief: 'b', executor },
-    ] }] }), /workers\[0\]\.executor must be one of dsh, codex, agy or grok/)
+    ] }] }), /workers\[0\]\.executor must be one of dsh, codex, agy, grok or opencode/)
   }
 
-  for (const executor of ['codex', 'agy', 'grok']) {
+  for (const executor of ['codex', 'agy', 'grok', 'opencode']) {
     assert.throws(() => normalizeConfig({ narratorRoute: { executor } }),
       /narratorRoute: Only worker, verifier and auditor can use a CLI executor; narratorRoute only accepts a DSH route/)
     assert.throws(() => normalizeConfig({ narratorRoute: { executor, provider: 'test', model: 'base' } }),
@@ -306,7 +306,7 @@ test('plan() rejects mixed or unknown executor routes fail-closed', () => {
   ] }), /Invalid route: executor "codex" cannot be combined with provider, model or reasoningEffort/)
   assert.throws(() => plan(j.board, { workers: [
     { name: 'unknown', brief: 'Unknown', route: { executor: 'claude' } },
-  ] }), /Invalid route executor "claude": expected dsh, codex, agy or grok/)
+  ] }), /Invalid route executor "claude": expected dsh, codex, agy, grok or opencode/)
   assert.throws(() => plan(j.board, { workers: [
     { name: 'narrator-cli', brief: 'Narrator', route: { executor: 'codex' } },
   ], verifier_route: { executor: 'unknown' } }), /Invalid route executor/)
@@ -371,14 +371,16 @@ test('Remote saveConfig persists CLI executor routes and rejects invalid ones wi
 test('Remote options exposes real and mock CLI executors without dropping existing fields', async t => {
   const f = remoteFixture(t, { config: { autoAssign: false, rules: [] } })
   const options = await f.remote.options({})
-  assert.deepEqual(options.executors.map(item => item.id), ['codex', 'agy', 'grok'])
-  assert.deepEqual(options.executors.map(item => item.label), ['Codex CLI', 'agy CLI（Mock）', 'Grok CLI'])
+  assert.deepEqual(options.executors.map(item => item.id), ['codex', 'agy', 'grok', 'opencode'])
+  assert.deepEqual(options.executors.map(item => item.label), ['Codex CLI', 'agy CLI（Mock）', 'Grok CLI', 'OpenCode CLI'])
   for (const item of options.executors.filter(entry => entry.id === 'agy')) {
     assert.equal(item.available, true)
     assert.equal(item.mock, true)
   }
   assert.equal(options.executors[2].mock, false)
   assert.equal(typeof options.executors[2].available, 'boolean')
+  assert.equal(options.executors[3].mock, false)
+  assert.equal(typeof options.executors[3].available, 'boolean')
   assert.deepEqual(options.providers, [{ id: 'test', name: 'Test provider' }])
   assert.equal(options.providerError, '')
   assert.equal(options.taskTypes.length, 8)
@@ -398,7 +400,7 @@ test('Remote options exposes real and mock CLI executors without dropping existi
   options.executors[0].available = false
   options.executors.push({ id: 'evil' })
   const again = await f.remote.options({})
-  assert.deepEqual(again.executors.map(item => item.id), ['codex', 'agy', 'grok'])
+  assert.deepEqual(again.executors.map(item => item.id), ['codex', 'agy', 'grok', 'opencode'])
   assert.equal(again.executors[0].label, 'Codex CLI')
   assert.equal(again.executors[0].available, codexAvailable)
   await assert.rejects(f.remote.options({ extra: true }), /Unexpected endpoint argument/)
@@ -409,9 +411,10 @@ test('Remote options keeps executors when the provider catalog is unavailable', 
   const options = await offline.remote.options({})
   assert.deepEqual(options.providers, [])
   assert.equal(options.providerError, 'Provider directory offline')
-  assert.deepEqual(options.executors.map(item => item.id), ['codex', 'agy', 'grok'])
+  assert.deepEqual(options.executors.map(item => item.id), ['codex', 'agy', 'grok', 'opencode'])
   assert.ok(options.executors.filter(item => item.id === 'agy').every(item => item.available === true && item.mock === true))
   assert.equal(options.executors.find(item => item.id === 'grok').mock, false)
+  assert.equal(options.executors.find(item => item.id === 'opencode').mock, false)
   assert.equal(options.taskTypes.length, 8)
   assert.equal(options.roles.length, 10)
   assert.equal(options.teamTemplates.length, 6)
@@ -420,12 +423,13 @@ test('Remote options keeps executors when the provider catalog is unavailable', 
 test('CLI policy round-trips through remote editing without changing omitted defaults', async t => {
   const f = remoteFixture(t)
   for (const cliPermission of ['read-only', 'workspace-write', 'danger-full-access']) {
-    const config = { cliPermission, cliTimeoutMs: 19000, allowUnsandboxedGrok: false }
+    const config = { cliPermission, cliTimeoutMs: 19000, allowUnsandboxedGrok: false, allowUnsandboxedOpencode: true }
     const saved = await f.remote.saveConfig({ config })
     for (const key of Object.keys(config)) assert.equal(saved.config[key], config[key])
   }
   assert.throws(() => normalizeConfig({ cliPermission: 'off' }), /cliPermission/)
   assert.throws(() => normalizeConfig({ allowUnsandboxedGrok: 'yes' }), /allowUnsandboxedGrok/)
+  assert.throws(() => normalizeConfig({ allowUnsandboxedOpencode: 'yes' }), /allowUnsandboxedOpencode/)
   for (const cliTimeoutMs of [-1, 0, 1.5, '3', 86400001]) {
     assert.throws(() => normalizeConfig({ cliTimeoutMs }), /cliTimeoutMs/)
   }
@@ -434,15 +438,17 @@ test('CLI policy round-trips through remote editing without changing omitted def
 test('real CLI preflight blocks missing binaries before any assignment, including Grok on Windows', t => {
   const f = remoteFixture(t)
   const rt = f.rt
-  for (const name of ['WHALE_CODEX_BIN', 'WHALE_GROK_BIN']) {
+  for (const name of ['WHALE_CODEX_BIN', 'WHALE_GROK_BIN', 'WHALE_OPENCODE_BIN']) {
     const before = process.env[name]
     t.after(() => { if (before === undefined) delete process.env[name]; else process.env[name] = before })
     process.env[name] = process.cwd()
   }
   assert.throws(() => rt.assertCliReady('codex'), /Codex CLI/)
   assert.throws(() => rt.assertCliReady('grok'), /Grok CLI/)
+  assert.throws(() => rt.assertCliReady('opencode'), /OpenCode CLI/)
   process.env.WHALE_CODEX_BIN = process.execPath
   process.env.WHALE_GROK_BIN = process.execPath
+  process.env.WHALE_OPENCODE_BIN = process.execPath
   rt.assertCliReady('codex')
   if (process.platform === 'win32') {
     assert.throws(() => rt.assertCliReady('grok'), /allowUnsandboxedGrok/)
@@ -451,6 +457,17 @@ test('real CLI preflight blocks missing binaries before any assignment, includin
     rt.getConfig = () => ({ allowUnsandboxedGrok: true, cliPermission: 'read-only' })
     assert.throws(() => rt.assertCliReady('grok'), /read-only/)
   }
+  // OpenCode: default configuration (workspace-write, no opt-in) refuses to run.
+  rt.getConfig = () => ({})
+  assert.throws(() => rt.assertCliReady('opencode'), /allowUnsandboxedOpencode/)
+  rt.getConfig = () => ({ cliPermission: 'read-only' })
+  rt.assertCliReady('opencode')
+  rt.getConfig = () => ({ cliPermission: 'danger-full-access' })
+  assert.throws(() => rt.assertCliReady('opencode'), /allowUnsandboxedOpencode/)
+  rt.getConfig = () => ({ allowUnsandboxedOpencode: true })
+  rt.assertCliReady('opencode')
+  rt.getConfig = () => ({ allowUnsandboxedOpencode: true, cliPermission: 'danger-full-access' })
+  rt.assertCliReady('opencode')
 })
 
 test('remote save, assignment, projection and role defaults preserve separate CLI overrides', async t => {
@@ -475,7 +492,7 @@ test('remote save, assignment, projection and role defaults preserve separate CL
   await f.remote.saveConfig({ config: { ...saved, verifierRoute: { executor: 'grok', cliModel: '', cliReasoningEffort: '' } } })
   assert.deepEqual(f.remote.config({}).config.verifierRoute, { executor: 'grok' })
   await assert.rejects(f.remote.models({ executor: 'codex', provider: 'test' }), /either provider or executor/)
-  await assert.rejects(f.remote.models({ executor: 'agy' }), /codex or grok/)
+  await assert.rejects(f.remote.models({ executor: 'agy' }), /codex, grok or opencode/)
   const mock = { executor: 'codex', models: [{ id: 'sol', efforts: ['high'] }], efforts: ['high'] }
   f.rt.cliCatalog = async () => mock
   const listed = await f.remote.models({ executor: 'codex' })

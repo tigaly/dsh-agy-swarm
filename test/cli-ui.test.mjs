@@ -249,12 +249,13 @@ test('mixed CLI/DSH fields and narrator CLI routes are rejected by client valida
 test('options prefer Host executors, localize Mock labels, and fall back for old hosts', () => {
   const base = configurationOptions()
   const fallbackZh = pure.prepareOptions({ ...base }, 'zh')
-  assert.deepEqual(Array.from(fallbackZh.executors, item => item.id), ['codex', 'agy', 'grok'])
-  assert.deepEqual(Array.from(fallbackZh.executors, item => item.label), ['Codex CLI', 'agy CLI（Mock）', 'Grok CLI'])
+  assert.deepEqual(Array.from(fallbackZh.executors, item => item.id), ['codex', 'agy', 'grok', 'opencode'])
+  assert.deepEqual(Array.from(fallbackZh.executors, item => item.label), ['Codex CLI', 'agy CLI（Mock）', 'Grok CLI', 'OpenCode CLI'])
   assert.ok(fallbackZh.executors.filter(item => item.id === 'agy').every(item => item.available === true && item.mock === true))
   assert.equal(fallbackZh.executors.find(item => item.id === 'grok').mock, false)
+  assert.equal(fallbackZh.executors.find(item => item.id === 'opencode').mock, false)
   const fallbackEn = pure.prepareOptions({ ...base }, 'en')
-  assert.deepEqual(Array.from(fallbackEn.executors, item => item.label), ['Codex CLI', 'agy CLI (mock)', 'Grok CLI'])
+  assert.deepEqual(Array.from(fallbackEn.executors, item => item.label), ['Codex CLI', 'agy CLI (mock)', 'Grok CLI', 'OpenCode CLI'])
 
   const custom = pure.prepareOptions({ ...base, executors: [
     { id: 'codex', available: false, mock: true, label: 'Codex CLI（Mock）' },
@@ -338,7 +339,7 @@ test('RouteFields shows Mock CLI options, emits executor-only routes, hides DSH 
   const executorSelect = select('verifierRoute.executor')
   assert.ok(executorSelect, 'execution-mode selector is rendered')
   assert.equal(executorSelect.props.value, '')
-  assert.deepEqual(optionLabels(executorSelect), ['普通模型（DSH）', 'Codex CLI', 'agy CLI（Mock）', 'Grok CLI'])
+  assert.deepEqual(optionLabels(executorSelect), ['普通模型（DSH）', 'Codex CLI', 'agy CLI（Mock）', 'Grok CLI', 'OpenCode CLI'])
 
   // Choose Codex CLI: emitted value is { executor } only, and DSH inputs disappear.
   executorSelect.props.onChange('codex')
@@ -381,7 +382,7 @@ test('RouteFields shows Mock CLI options, emits executor-only routes, hides DSH 
   const narratorExecutor = narrator.findAll(narratorTree, node => node.type?.name === 'RouteSelect' && node.props.path === 'narratorRoute.executor')[0]
   assert.equal(narratorExecutor, undefined, 'narrator shows no CLI executor selector')
   assert.equal(narrator.findAll(narratorTree, node => node.type?.name === 'RouteSelect' && Array.isArray(node.props.children) &&
-    node.props.children.some(child => child?.type === 'option' && (child.props.value === 'codex' || child.props.value === 'agy' || child.props.value === 'grok'))).length, 0)
+    node.props.children.some(child => child?.type === 'option' && ['codex', 'agy', 'grok', 'opencode'].includes(child.props.value))).length, 0)
   // A stale/illegal CLI narrator route stays visible as unavailable and can be switched back to DSH.
   narratorValue = { executor: 'codex' }
   narratorTree = narrator.renderWith(narrator.components.RouteFields, narratorProps())
@@ -399,7 +400,7 @@ test('RouteFields shows Mock CLI options, emits executor-only routes, hides DSH 
     loadModels() {}, loadModelInfo() {}, executors: undefined,
   }, true)
   const fallbackSelect = fallback.findAll(fallbackTree, node => node.type?.name === 'RouteSelect' && node.props.path === 'executor')[0]
-  assert.deepEqual(optionLabels(fallbackSelect), ['Standard model (DSH)', 'Codex CLI', 'agy CLI (mock)', 'Grok CLI'])
+  assert.deepEqual(optionLabels(fallbackSelect), ['Standard model (DSH)', 'Codex CLI', 'agy CLI (mock)', 'Grok CLI', 'OpenCode CLI'])
   fallback.unmount()
 })
 
@@ -420,8 +421,8 @@ test('settings page saves CLI role routes as {executor}, keeps DSH narrator, and
   assert.equal(narrator.props.allowCli, false)
   assert.equal(verifier.props.allowCli, true)
   assert.equal(auditor.props.allowCli, true)
-  assert.deepEqual(Array.from(verifier.props.executors, item => item.id), ['codex', 'agy', 'grok'], 'old options fall back to known CLI executors')
-  assert.deepEqual(Array.from(verifier.props.executors, item => item.label), ['Codex CLI', 'agy CLI（Mock）', 'Grok CLI'])
+  assert.deepEqual(Array.from(verifier.props.executors, item => item.id), ['codex', 'agy', 'grok', 'opencode'], 'old options fall back to known CLI executors')
+  assert.deepEqual(Array.from(verifier.props.executors, item => item.label), ['Codex CLI', 'agy CLI（Mock）', 'Grok CLI', 'OpenCode CLI'])
 
   verifier.props.onChange({ executor: 'codex' }); ui.renderWith(ui.components.SettingsPage, {})
   auditor.props.onChange({ executor: 'agy' }); ui.renderWith(ui.components.SettingsPage, {})
@@ -468,13 +469,13 @@ test('rule editor applies a CLI team route to workers and saves executor-only wo
   const ruleElement = ui.component('RuleEditor')
   assert.ok(ruleElement, 'settings page renders the configured rule')
   const ruleProps = ruleElement.props
-  assert.deepEqual(Array.from(ruleProps.options.executors, item => item.id), ['codex', 'agy', 'grok'], 'rule editor receives fallback executors')
+  assert.deepEqual(Array.from(ruleProps.options.executors, item => item.id), ['codex', 'agy', 'grok', 'opencode'], 'rule editor receives fallback executors')
 
   const editor = createHarness(remote, 'zh')
   let tree = editor.renderWith(editor.components.RuleEditor, ruleProps, true)
   const teamFields = () => editor.findAll(editor.tree, node => node.type?.name === 'RouteFields' && !node.props?.pathPrefix)[0]
   assert.deepEqual({ ...teamFields().props.value }, { provider: 'gateway', model: 'fast', reasoningEffort: 'max' })
-  assert.deepEqual(Array.from(teamFields().props.executors, item => item.id), ['codex', 'agy', 'grok'])
+  assert.deepEqual(Array.from(teamFields().props.executors, item => item.id), ['codex', 'agy', 'grok', 'opencode'])
 
   teamFields().props.onChange({ executor: 'codex' })
   tree = editor.renderWith(editor.components.RuleEditor, ruleProps)
@@ -522,7 +523,7 @@ test('WorkerCard renders CLI routes as CLI: <executor> and switching routes clea
   assert.equal(harness.text(modelLine), 'CLI: agy')
   const workerFields = harness.findAll(tree, node => node.type?.name === 'RouteFields')[0]
   assert.equal(workerFields.props.value.executor, 'agy')
-  assert.deepEqual(Array.from(workerFields.props.executors, item => item.id), ['codex', 'agy', 'grok'])
+  assert.deepEqual(Array.from(workerFields.props.executors, item => item.id), ['codex', 'agy', 'grok', 'opencode'])
 
   // A DSH worker switched to CLI drops its old DSH fields in the emitted worker.
   let nextWorker = null
@@ -632,4 +633,86 @@ test('saved CLI choices survive catalog failures and can be cleared or retried',
   retry.props.onClick()
   assert.equal(calls.at(-1)[0].executor, 'codex')
   assert.equal(calls.at(-1)[1], true)
+})
+
+test('OpenCode uses a variant-capable model input, validates provider/model#variant and hides effort', () => {
+  const harness = createHarness(async () => { throw new Error('unused') }, 'zh')
+  const options = pure.prepareOptions(configurationOptions(), 'zh')
+  assert.ok(options.executors.some(item => item.id === 'opencode'))
+  let value = { executor: 'opencode', cliModel: 'provider/model#high' }
+  const emitted = []
+  const catalog = {
+    models: { [pure.cliCatalogKey('opencode')]: { status: 'ready', data: [{ id: 'provider/model', efforts: [] }], efforts: [] } },
+    info: {},
+  }
+  const props = () => ({
+    value, onChange: next => { emitted.push(next); value = next }, providers: [], catalog,
+    loadModels() {}, loadModelInfo() {}, pathPrefix: 'verifierRoute.', executors: options.executors,
+  })
+  harness.renderWith(harness.components.RouteFields, props(), true)
+  const input = harness.findAll(harness.tree, node => node.props?.['data-field-path'] === 'verifierRoute.cliModel')[0]
+  assert.ok(input, 'opencode model input is rendered')
+  assert.equal(input.props.value, 'provider/model#high')
+  assert.match(input.props.list, /list$/)
+  const datalist = harness.findAll(harness.tree, node => node.type === 'datalist')[0]
+  assert.deepEqual(Array.from(datalist.props.children, child => child.props.value), ['provider/model'])
+  assert.equal(harness.findAll(harness.tree, node => node.type?.name === 'RouteSelect'
+    && node.props.path === 'verifierRoute.cliReasoningEffort').length, 0, 'opencode has no effort selector')
+  const executorSelect = harness.findAll(harness.tree, node => node.type?.name === 'RouteSelect' && node.props.path === 'verifierRoute.executor')[0]
+  assert.match(executorSelect.props.hint, /OpenCode CLI/)
+  assert.match(executorSelect.props.hint, /没有 OS 沙箱/)
+  assert.match(executorSelect.props.hint, /宿主机/)
+  input.props.onChange({ target: { value: 'provider/other#max' } })
+  assert.deepEqual({ ...emitted.at(-1) }, { executor: 'opencode', cliModel: 'provider/other#max' })
+  assert.equal(emitted.at(-1).cliReasoningEffort, undefined)
+  harness.unmount()
+
+  const bad = { ...cliConfig(), verifierRoute: { executor: 'opencode', cliModel: 'not-a-provider-model' } }
+  assert.ok(pure.validateConfig(bad).some(issue => issue.path === 'verifierRoute.cliModel' && issue.code === 'opencodeModel'))
+  const good = { ...cliConfig(), verifierRoute: { executor: 'opencode', cliModel: 'provider/model#high' } }
+  assert.equal(pure.validateConfig(good).some(issue => issue.code === 'opencodeModel'), false)
+  const badWorker = {
+    ...cliConfig(),
+    rules: [{ ...cliConfig().rules[0], workers: [{ name: 'frontend', brief: 'Build', executor: 'opencode', cliModel: 'bad' }] }],
+  }
+  assert.ok(pure.validateConfig(badWorker).some(issue => issue.path === 'rules.0.workers.0.cliModel' && issue.code === 'opencodeModel'))
+})
+
+test('OpenCode opt-in requires explicit confirmation and round-trips allowUnsandboxedOpencode', async () => {
+  let accepted = false, saved
+  const config = { ...legacyConfig(), cliPermission: 'read-only' }
+  const ui = createHarness(async (key, args) => {
+    if (key === 'options') return { ...configurationOptions(), executors: [
+      { id: 'codex', available: true, mock: false },
+      { id: 'grok', windows: false, available: true, mock: false },
+      { id: 'opencode', available: true, mock: false },
+    ] }
+    if (key === 'config') return { config }
+    if (key === 'saveConfig') { saved = structuredClone(args.config); return { config: saved } }
+  }, 'zh', () => accepted)
+  ui.renderSettings()
+  const refresh = () => ui.flush(ui.components.SettingsPage, {})
+  await refresh()
+  const control = key => ui.findAll(ui.tree, node => node.props?.path === key)[0]
+  const checkbox = () => control('allowUnsandboxedOpencode').props.children[0]
+  assert.ok(control('allowUnsandboxedOpencode'), 'opencode opt-in is rendered')
+  assert.equal(checkbox().props.checked, false)
+  checkbox().props.onChange({ target: { checked: true } })
+  await refresh()
+  assert.equal(checkbox().props.checked, false, 'refused without confirmation')
+  accepted = true
+  checkbox().props.onChange({ target: { checked: true } })
+  await refresh()
+  assert.equal(checkbox().props.checked, true)
+  assert.match(control('allowUnsandboxedOpencode').props.label, /OpenCode/)
+  assert.match(control('allowUnsandboxedOpencode').props.hint, /宿主机|沙箱/)
+  await ui.button('保存配置').props.onClick()
+  await refresh()
+  assert.equal(saved.allowUnsandboxedOpencode, true)
+  assert.equal(saved.cliPermission, 'read-only')
+  checkbox().props.onChange({ target: { checked: false } })
+  await refresh()
+  await ui.button('保存配置').props.onClick()
+  assert.equal(saved.allowUnsandboxedOpencode, false)
+  ui.unmount()
 })

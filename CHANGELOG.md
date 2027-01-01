@@ -2,6 +2,20 @@
 
 > 关系图节点自 0.5.2 起为圆形；本文件 0.5.2 之前的条目只记录当时的实现，不代表现状。
 
+## 未发布
+
+**社区贡献 [PR #5](https://github.com/tigaly/dsh-agy-swarm/pull/5)（提交 `25bbce00`，作者 [@starrimly](https://github.com/starrimly)）：加严工具护栏与报告 / 验收证据门禁，新增讨论板筛选、分页与成员原地恢复，补齐 Mock 预览的收队语义，并打磨讨论板与设置界面。经集成分支 `3060904` 合并及 `a6226bc`（仅模拟执行标 mock）、`795ba01`（mock 收队、验收覆盖与报告证据门禁）修复后收入本线；本次不发布新版本，`package.json` / `package-lock.json` 仍为 1.1.1；PR #5 与 OpenCode 无关。**
+
+> **升级警示 / 行为变化**：`swarm_board` 工具在未指定分页参数时，默认由返回最早 40 条改为返回最新 20 条匹配帖；需要全量或更早历史时请显式传 `after` / `latest`（给出 `after` 后默认从该帖之后向后翻页，仍受 `limit` 限制）。`/swarm board` 无起始编号时同样改为返回最新一页（沿用 40 条上限）。依赖旧默认顺序的既有提示词或调用方需相应调整。旧板仍可读（`fact.mock` 为可选字段）；旧版插件读取新板时会忽略 `mock` 标识，但不阻塞回放。
+
+- **报告与验收证据门禁（PR #5）**：`swarm_report` 的 `changes` / `checks` / `notRun` 至少一项非空（字符串去空白后非空、`checks` 为非空数组才算）；`checks[]` 的 `result` 与 `verification[]` 的 `method` / `outcome` 在 schema 中必填，`method: rerun` 必须带非空 `command`，`residualRisk` 至少 8 字符。CLI 结果契约与 CLI 写板路径同样校验报告证据；直接调用 DSH `board.report()` 的旧 evidence-only 路径保持兼容。`swarm_review` 的 `pass` 必须覆盖 worker 声明的每条 `acceptance[].command`：对应 `verification` 项须为 `method: rerun`、`outcome: confirmed` 且命令去首尾空白后匹配；校验放在 `board.review` 共享门禁中，DSH 工具验收与 CLI verifier 共用，`changes` 不受此限。
+- **归属与成员恢复**：`swarm_assign` / `swarm_manage revise` 的 `owns` 规范化为仓库相对 POSIX 路径（反斜杠、`./`、内部 `..`、仓库内绝对路径均可归一，去重；越界绝对路径或经 `..` 逃逸仓库根的路径拒绝），`owns: []` 可清除独占归属，`revise` 可替换 `owns` / `acceptance`。`swarm_manage` 新增 `recover`：原地恢复暂停的 worker / verifier / auditor，或等待中仍有未送达积压的成员；CLI 成员仍不可原地恢复，需公开点名重新派工或改用 DSH。成员与 worker handle 接受前导 `@`。规则模板的 worker 预设也支持 `owns` / `acceptance`（受 `WORKER_PRESET_LIMITS` 约束），候选名单会列出预设值。
+- **Mock 与收队语义**：报告 / 验收的 `fact.mock` 以实际执行结果为准——只有 `agy` 模拟执行（或运行结果带 `mock: true`）才标 mock，真实 `codex` / `grok` 与 DSH 不标；`swarm_finish` 在任一未移除 worker 的当前有效 pass 来自 mock 报告（`report.fact.mock === true`）或 mock 验收（`review.fact.mock === true`）时，要求显式 `mock_preview: true`，并在 finish 事实记 `mock: true`；混合轮次的错误只点名 mock 验收的 worker。`swarm_board` roster 的 `mock pass` 提示同样识别 mock 报告或 mock 验收。
+- **看板过滤与分页**：`swarm_board` 新增 `kind`（按帖类型：`brief` / `post` / `report` / `review` / `notice` / `goal` / `finish` 等）与 `query`（正文大小写不敏感子串）过滤、`limit`（正整数，默认 20）与 `latest`（未给 `after` 时默认 true，给出 `after` 时默认 false），`member` 可带 `@`；过滤只作用于帖子与分页，roster 的验收结论仍按完整历史计算。翻页尾注区分工具路径（提示 `Call swarm_board with after: N` 并保留当前过滤条件）与命令路径；roster 增加 `queued` / `hold` / `can resume` / 未启动验收员提示。
+- **运行期与配置护栏（PR #5）**：重复的相同暂停（含限流类自动重试）不再重复发通知；成员自己发的帖子不计入待收与暂停唤醒；已暂停成员忽略 start 事件；暂停前在途运行晚到的 end 事件只消费、不复活成员；恢复提示改为 `@system` 帖。设置持久化清空 `narratorRoute` / `verifierRoute` / `auditorRoute` 时删除存储键，不再把旧路由合并回来。
+- **界面（PR #5）**：讨论板新增帖类型筛选 chips（全部 / 动态 / 报告 / 验收 / 通知，`aria-pressed`），接入过滤、计数、清除筛选与滚到最新；成员卡为修改 / 移除提供内联成功 / 错误反馈，编辑器关闭后焦点归还触发按钮；回放控件补齐可见 label、`role=status` 位置文案（N / N）、自定义滑杆焦点环，Esc 收起展开面板并归还焦点到运行中 dock 触发按钮；同步提升对比度 / 焦点环 / 信息图标（非文本对比度 ≥ 3:1）与侧栏筛选、帖子元数据等宽数字等细节。Mock「模拟验收 / Mock preview」徽标仅在 `report` / `review` 且 `fact.mock === true` 时显示，与后端 mock 语义一致。
+- **测试与文档**：新增 `test/tools-guardrails.test.mjs`、`test/board-mock-and-filters.test.mjs`、`test/owns-normalize.test.mjs`、`test/swarm-recover.test.mjs`、`test/config-worker-evidence.test.mjs`、`test/runtime-pause-guard.test.mjs`、`test/board-delivery-hints.test.mjs`、`test/ui-enhance.test.mjs`、`test/visual/ui-enhance-browser.test.mjs`；扩展 `test/runtime-cli.test.js`、`test/cli-mock.test.mjs` 与 `test/visual/preview-harness.test.mjs`。README、CHANGELOG 与 `docs/ARCHITECTURE.zh.md`、`docs/CLI-MODE-PLAN.zh.md`、`docs/CLI-MODE-TEST-PLAN.zh.md` 同步；`package.json` / `package-lock.json` 未改版本。
+
 ## 1.1.1 · 2027-01-01 · 正式版
 
 **社区贡献 [PR #4](https://github.com/tigaly/dsh-agy-swarm/pull/4)（主提交 `76cca0d`，作者 [@HanselGretel](https://github.com/HanselGretel)；后续提交 `88e9826`，作者 [@hansen111](https://github.com/hansen111)）：CLI 执行方式从 Mock 预览升级为真实本机执行——Codex CLI 与 Grok CLI 接入真实一次性进程、结构化报告与验收，支持按成员选择模型与推理强度；仅 agy 仍为 Mock。**

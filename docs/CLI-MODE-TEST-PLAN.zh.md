@@ -283,11 +283,11 @@ agent --version                 # 旧版 agent CLI；有输出也不代表 grok 
 | T-OUT-03 | 无围栏噪声 + CRLF/BOM/空白 | 前后普通文字 + 一个 JSON 对象；`\r\n` 行尾；首 BOM | 提取成功；规范化正确 | 自动 | P1 |
 | T-OUT-04 | 多个候选 JSON（内容不同） | 回答里有两个可解析且通过 schema 的不同对象 | 判定歧义 → 拒绝；paused + notice；不写报告（不猜最后一个） | 自动 | P0 |
 | T-OUT-05 | 非法 JSON | 截断的 JSON、单引号 JSON、纯文本 | 解析失败；paused + notice 含截断错误摘要；不写假报告 | 自动 | P0 |
-| T-OUT-06 | 缺必填字段 | worker 缺 `evidence`/`brief`/`type`；verifier 缺 `verification`/`residualRisk` | 拒绝；错误指出字段名；不写板 | 自动 | P0 |
+| T-OUT-06 | 缺必填字段 / 缺证据 | worker 缺 `evidence`/`brief`/`type`，或 `changes`/`checks`/`notRun` 全空 / 仅空白 / `checks: []`、`checks[]` 缺 `result`；verifier 缺 `verification`/`residualRisk` | 拒绝；错误指出字段名或缺少 changes/checks/notRun 证据；不写板；CLI 契约、`board.report()` CLI 路径与 `swarm_report` 工具一致 | 自动 | P0 |
 | T-OUT-07 | 未知顶层字段 | report 带 `verdict:'pass'`、`foo` 等未知字段 | 严格模式拒绝（方案 §5.5 策略）；不写板；错误指出未知字段 | 自动 | P0 |
 | T-OUT-08 | 类型错误 | `brief` 为字符串、`checks` 非数组、`verification` 元素缺 `outcome` | 拒绝；不写板 | 自动 | P0 |
 | T-OUT-09 | worker 引用错误 brief | report.brief 与 prompt 给出的简报帖号不一致（如旧号/未来号） | 拒绝；paused + notice；不写报告 | 自动 | P0 |
-| T-OUT-10 | verifier 越权/伪造 pass | verifier 输出 `pass` 但 `verification` 为空或没有 `confirmed`；或输出 `type:'report'` | 拒绝；不写 pass/report；成员 paused；绝不伪造通过 | 自动 | P0 |
+| T-OUT-10 | verifier 越权/伪造 pass | verifier 输出 `pass` 但 `verification` 为空或没有 `confirmed`，或 `method: rerun` 缺非空 `command`，或未覆盖 worker 声明的验收命令（需 `rerun` + `confirmed` 且命令匹配）；或输出 `type:'report'` | 拒绝；不写 pass/report；成员 paused；绝不伪造通过；覆盖校验在 `board.review` 共享门禁，DSH 工具与 CLI verifier 一致 | 自动 | P0 |
 | T-OUT-11 | verifier 指向错误对象 | `worker` 非本组、`report` 非当前 pending 报告号 | 拒绝；不写 review；paused + notice | 自动 | P0 |
 | T-OUT-12 | 枚举外取值 | `checks[].result:'ok'`；`verification[].method:'run'`；`outcome:'yes'`；`verdict:'ok'` | 拒绝；错误指出合法枚举；不写板 | 自动 | P0 |
 | T-OUT-13 | 错误信息截断入 notice（不泄密/不刷屏） | fake 在 stdout/stderr 输出 1MB 文本并含敏感标记 | notice 只包含 ≤ 约定上限的截断摘要；板面长度受控；敏感标记按脱敏策略不落板；原日志不写入 board | 自动 | P1 |
@@ -306,7 +306,7 @@ agent --version                 # 旧版 agent CLI；有输出也不代表 grok 
 | T-RT-02 | `verifier_route` 指定 CLI | `verifier_route:{executor:'codex'}` 或 `{executor:'grok'}`；`{executor:'agy'}` 仍为 Mock | 分配独立 verifier 且 route 带 executor；按被验成员目录优先启动；首次报告前不启动；启动时经 runtime `cliRuns` / 对应 executor（codex / grok 真实进程，agy Mock） | 自动 | P0 |
 | T-RT-03 | drain 组装 prompt 并启动 | worker 有 pending brief；记录实际调用请求（fake executor / spawn） | 请求包含 objective、完整 brief（owns/acceptance）、成员名/角色、cwd、权限档、输出 schema 说明；经 runtime `cliRuns` 进程表启动（未注册 / 不依赖外部 provider，无宿主子会话）；**不含** `childId`/`agentOptions`/`agentPreset`/`maxDepth`；成员 `working`；cursor 在请求被接受后推进到最后 pending 帖号 | 自动 | P0 |
 | T-RT-04 | CLI worker 报告写板 | fake 返回合法 report JSON（brief 正确） | 板面新增 report 帖，作者为该成员，含 evidence/changes/checks/notRun；成员 verdict=pending、回到 `waiting`；协调者收到投递；若有未启动 verifier，按现有流程在报告后触发 | 自动 | P0 |
-| T-RT-05 | CLI verifier 通过 | worker 报告后，fake agy verifier 返回合法 pass review（含 confirmed） | 板面新增 review 帖，verdict=pass；协调者收到投递；`swarm_finish` 门禁满足（所有 worker 有当前 pass） | 自动 | P0 |
+| T-RT-05 | CLI verifier 通过（模拟） | worker 报告后，fake agy verifier 返回合法 pass review（含 confirmed） | 板面新增 review 帖，verdict=pass；协调者收到投递；该验收为模拟执行（`review.fact.mock === true`；若 worker 报告也来自模拟则为 `report.fact.mock === true`），`swarm_finish` 不带 `mock_preview: true` 时被门禁拒绝，显式传 `mock_preview: true` 才能收队并在 finish 事实记 `mock: true`；真实 codex / grok 的 report / review 不标 mock，无需该参数 | 自动 | P0 |
 | T-RT-06 | CLI verifier 退回 → 新一次 one-shot | review `changes` 后 worker 有新 pending | worker 被唤醒并**启动新的** CLI 运行；prompt 含上一份报告与 review 发现；旧报告不再是当前有效交付；新 report 落板后重新送验 | 自动 | P0 |
 | T-RT-07 | CLI auditor | `role:'auditor'` + `route:{executor:'codex'}`；返回合法 report | 不配 verifier；报告落板后协调者可 `finish`（沿用现有 auditor 规则） | 自动 | P0 |
 | T-RT-08 | CLI 运行失败（各失败类型参数化） | fake 分别返回非零退出、超时、坏 JSON、不完整 exit 0、认证错误样式 stderr | 成员 `paused` + fault/notice；无 report/review 生成；协调者可看到原因；不自动重试/提权/换执行器；其他成员不受影响 | 自动 | P0 |
@@ -442,8 +442,8 @@ Windows 包装器注意：`.cmd` 中路径加引号并转义；Codex 测试 prom
 
 ### 5.4 样例数据
 
-- worker report 样例字段：`type/report/brief/evidence/changes/checks/notRun`；至少准备一份“全部字段都有”和一份“只有必填（evidence+brief+type）”的合法样例。
-- verifier review 样例：`type/review/worker/report/verdict/evidence/verification/residualRisk`；pass 档至少一条 `confirmed`；changes 档可含 `refuted` 与 `unverified`。
+- worker report 样例字段：`type/report/brief/evidence/changes/checks/notRun`；至少准备一份“全部字段都有”和一份“changes / checks / notRun 至少一项非空”的最小合法样例（只有 `evidence+brief+type` 而无这三项会被证据门禁拒绝）。
+- verifier review 样例：`type/review/worker/report/verdict/evidence/verification/residualRisk`；每项 `verification` 带 `method` 与 `outcome`，`rerun` 带非空 `command`；pass 档至少一条 `confirmed`，若 worker 声明了 `acceptance` 则每条验收命令都需被一条 `rerun` + `confirmed` 条目覆盖；changes 档可含 `refuted` 与 `unverified`。
 - post 样例：`type/post/text/to`（`to` 为空表示只发不唤醒；`to:['coordinator']` 合法唤醒）。
 - 坏样例：截断 JSON、单引号 JSON、尾随逗号、未知字段、缺必填、枚举错误、超长 `evidence`、两个候选对象、仅空白。
 - 超时/大输出样例由 fake 模式生成，避免把大文件提交入库。

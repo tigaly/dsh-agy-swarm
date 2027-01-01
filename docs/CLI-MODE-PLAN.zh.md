@@ -14,6 +14,8 @@
 - `src/cli-runner.js` 限制环境变量和输出，支持 Windows 原生程序与 .cmd/.bat 包装器，关闭时终止进程树。PATH 以外可设置宿主环境变量 `WHALE_CODEX_BIN` 或 `WHALE_GROK_BIN`。Windows 也检查用户的 `.grok/bin/grok.exe`。可用性只检测文件，不验证登录或模型额度。
 - Codex 使用 `codex exec --json --ephemeral --skip-git-repo-check -C <cwd> -s <permission> -c approval_policy=never --output-last-message <file> -`。提示经 stdin 输入，只读取隔离临时目录中的最终回答文件（上限 256 KiB），结束后清除。不会从工具事件中提取报告。Windows 沙箱档指定 `-c windows.sandbox=unelevated`，本机仅传 `-s workspace-write` 曾退回只读。未添加 `--trust` 或绕过审批和沙箱的参数。
 - Grok 使用临时提示文件与 JSON 信封，详见 §10。两个 CLI 使用各自的本机账号，插件不登录，不注入宿主 API 密钥。CLI 自身配置和工具可影响行为，请使用可信环境。
+- **证据与收队（PR #5，未发布）**：CLI worker / auditor 的报告与 `swarm_report` 共用证据门禁，`changes` / `checks` / `notRun` 至少一项非空；verifier 的 `pass` 须覆盖 worker 声明的每条 `acceptance[].command`（`verification` 条目为 `method: rerun`、`outcome: confirmed` 且命令匹配），校验在 `board.review` 共享门禁，DSH 与 CLI 验收一致。报告 / 验收的 `mock` 以实际运行结果为准（缺省仅 agy 视为模拟），真实 codex / grok 不标 mock；`swarm_finish` 在 mock 报告或 mock 验收的当前 pass 上必须显式 `mock_preview: true`，并在 finish 事实记 `mock: true`。
+- **成员恢复（PR #5，未发布）**：`swarm_manage { action: "recover" }` 可原地恢复暂停的 DSH worker / verifier / auditor，或等待中仍有未送达积压的成员；CLI 成员仍不可原地恢复（一次性进程不可续跑），暂停后通过讨论板公开点名重新派工或改用 DSH。
 
 ### 按成员选择模型与推理强度
 

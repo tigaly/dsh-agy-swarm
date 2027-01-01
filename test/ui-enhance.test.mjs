@@ -845,9 +845,10 @@ test('RunningSubagentsDock：文档级 Esc（焦点在 BODY）关闭面板、移
   ui.unmount();
 });
 
-test('preview-harness 同步：全屏竞态 waitUntil 含退出按钮双向确认，回放期望值与 i18n 一致且未减少强断言', () => {
+test('preview-harness 同步：全屏竞态依次等待全屏元素与退出按钮，回放期望值与 i18n 一致且未减少强断言', () => {
   const harnessSource = readFileSync(new URL('./visual/preview-harness.test.mjs', import.meta.url), 'utf8');
-  assert.ok(harnessSource.includes(`(document.querySelector('.agy-graph-card.is-fullscreen') || document.fullscreenElement) && Boolean(document.querySelector('[aria-label="退出全屏"]'))`), 'enter fullscreen waits for exit button');
+  assert.ok(harnessSource.includes(`await waitUntil(\`document.querySelector('.agy-graph-card.is-fullscreen') || document.fullscreenElement\`);`), 'enter fullscreen waits for fullscreen class or element');
+  assert.ok(harnessSource.includes(`await waitUntil(\`Boolean(document.querySelector('[aria-label="退出全屏"]'))\`);`), 'enter fullscreen then waits for exit button');
   assert.ok(harnessSource.includes(`!document.querySelector('.agy-graph-card.is-fullscreen') && !document.fullscreenElement && !document.querySelector('[aria-label="退出全屏"]')`), 'exit fullscreen waits for exit button removal');
   for (const expectation of ['15 \\/ 15', '14 / 15', '14 / 16', '16 / 16']) {
     assert.ok(harnessSource.includes(expectation), `preview-harness contains updated replay expectation ${expectation}`);

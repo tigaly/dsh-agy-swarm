@@ -495,7 +495,7 @@ test('swarm_board passes kind and query arguments without tool-layer parameter e
   assert.match(text, /Guardrail test board \[active\]/)
 })
 
-test('swarm_manage description and schema document recover, paused members, auditor and mock verifiers', t => {
+test('swarm_manage description and schema document recover, paused members, auditor and current CLI facts', t => {
   const f = makeHarness(t)
   const manage = f.tools.get('swarm_manage')
   assert.deepEqual(manage.parameters.properties.action.enum, ['revise', 'remove', 'model', 'recover'])
@@ -505,9 +505,14 @@ test('swarm_manage description and schema document recover, paused members, audi
   assert.match(manage.parameters.properties.member.description, /@/)
 
   const assign = f.tools.get('swarm_assign')
-  assert.match(assign.parameters.properties.verifier_route.description, /mock preview executor/i)
-  assert.match(assign.parameters.properties.verifier_route.description, /mock_preview: true/)
-  assert.match(assign.parameters.properties.workers.items.properties.route.description, /mock preview executor/i)
+  const workerRoute = assign.parameters.properties.workers.items.properties.route
+  assert.deepEqual(workerRoute.properties.executor.enum, ['dsh', 'codex', 'agy', 'grok'])
+  assert.deepEqual(assign.parameters.properties.verifier_route.properties.executor.enum, ['dsh', 'codex', 'agy', 'grok'])
+  assert.match(workerRoute.description, /codex and grok launch real local CLIs/i)
+  assert.match(workerRoute.description, /only agy is simulated/i)
+  assert.match(assign.parameters.properties.verifier_route.description, /optional dsh or cli route/i)
+  assert.doesNotMatch(workerRoute.description, /mock preview executor/i)
+  assert.doesNotMatch(assign.parameters.properties.verifier_route.description, /mock preview executor/i)
 })
 
 test('swarm_manage strips leading @ on member for remove and revise', async t => {
@@ -542,6 +547,30 @@ const finishBaseArgs = () => ({
   seam_skip_reason: 'Fixture module has no cross-module seam to smoke.',
   no_repo_reason: 'Fixture directory is a temporary non-git folder outside version control.',
 })
+
+function harnessWithRoutes(t, { workerRoute, verifierRoute } = {}) {
+  const f = makeHarness(t, { plan: false })
+  f.append(plan(f.live(), {
+    workers: [{ name: 'w1', brief: 'Routed CLI work.', ...(workerRoute ? { route: workerRoute } : {}) }],
+    ...(verifierRoute ? { verifier_route: verifierRoute } : {}),
+  }))
+  return f
+}
+
+function signPassAsRoute(f) {
+  const worker = byName(f.live(), 'w1')
+  f.append({ update: [{ id: worker.id, cursor: worker.briefNo, started: true }] })
+  f.append(report(f.live(), byName(f.live(), 'w1'), 'Delivered real CLI work.', worker.briefNo))
+  const reportPost = f.live().posts.find(p => p.kind === 'report')
+  const verifier = byName(f.live(), worker.reviewer)
+  f.append(review(f.live(), verifier, {
+    worker: 'w1', report: byName(f.live(), 'w1').report, verdict: 'pass',
+    evidence: 'Checked the delivered evidence line by line.',
+    residualRisk: 'Only the local fixture path was verified.',
+    verification: [{ claim: 'Delivered work matches brief.', method: 'inspect', observed: 'Matches brief.', outcome: 'confirmed' }],
+  }))
+  return { reportPost, reviewPost: f.live().posts.find(p => p.kind === 'review') }
+}
 
 test('swarm_finish schema exposes optional mock_preview boolean parameter', t => {
   const f = makeHarness(t)
@@ -623,6 +652,32 @@ test('swarm_finish mixed round names only the mock-verified workers in its error
   })
   assert.equal(f.closed.length, 0)
 
+  const result = await f.call('swarm_finish', { ...finishBaseArgs(), mock_preview: true })
+  assert.equal(result, 'Whale Pod complete. Deliver the verified summary to the user.')
+  assert.equal(f.closed[0].posts.find(p => p.fact?.type === 'finish').fact.mock, true)
+})
+
+test('real codex and grok reports and reviews carry no mock marker and close without mock_preview', async t => {
+  for (const [workerExecutor, verifierExecutor] of [['codex', 'grok'], ['grok', 'codex'], ['codex', 'codex'], ['grok', 'grok']]) {
+    const f = harnessWithRoutes(t, { workerRoute: { executor: workerExecutor }, verifierRoute: { executor: verifierExecutor } })
+    const { reportPost, reviewPost } = signPassAsRoute(f)
+    assert.equal('mock' in reportPost.fact, false, `${workerExecutor} worker report must not be marked mock`)
+    assert.equal('mock' in reviewPost.fact, false, `${verifierExecutor} verifier review must not be marked mock`)
+    const result = await f.call('swarm_finish', finishBaseArgs())
+    assert.equal(result, 'Whale Pod complete. Deliver the verified summary to the user.')
+    const fact = f.closed[0].posts.find(p => p.fact?.type === 'finish').fact
+    assert.equal('mock' in fact, false, `${workerExecutor}/${verifierExecutor} finish must not be marked mock`)
+  }
+})
+
+test('agy mock verifier review is marked mock:true and swarm_finish requires mock_preview:true', async t => {
+  const f = harnessWithRoutes(t, { verifierRoute: { executor: 'agy' } })
+  const { reportPost, reviewPost } = signPassAsRoute(f)
+  assert.equal('mock' in reportPost.fact, false, 'DSH worker report is not mock')
+  assert.equal(reviewPost.fact.mock, true)
+
+  await assert.rejects(f.call('swarm_finish', finishBaseArgs()), /@w1 has only mock preview verification/)
+  assert.equal(f.closed.length, 0)
   const result = await f.call('swarm_finish', { ...finishBaseArgs(), mock_preview: true })
   assert.equal(result, 'Whale Pod complete. Deliver the verified summary to the user.')
   assert.equal(f.closed[0].posts.find(p => p.fact?.type === 'finish').fact.mock, true)

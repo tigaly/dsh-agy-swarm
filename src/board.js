@@ -4,6 +4,7 @@ import { namePattern, validAlias } from './alias.js'
 import { briefOf, briefVersion, currentPass, currentReport, deliveryFacts, indexHistory, recordedVerdict, reviewOf, revisionPrefix } from './facts.js'
 import { cliRouteLabel, cliSelection } from './cli-models.js'
 import { isCliExecutor } from './config.js'
+import { isMockCliExecutor } from './cli-mock.js'
 import { canResume, pendingForMember } from './delivery.js'
 
 export const EVENT = 'plugin:dsh-agy-swarm/change'
@@ -56,7 +57,8 @@ const factSchema = z.discriminatedUnion('type', [
       briefNo: postNo, reportNo: postNo, verdict: decision, evidence: z.string(),
       // 旧板的 review 没有这一栏（可选），但新签收必须有；门禁在 finish() 里拦。
       residualRisk: z.string().optional(),
-      // CLI 预览执行的验收打 mock=true，与真实独立验收区分；DSH 验收不写该键。
+      // 模拟执行（agy Mock 或运行结果标记 mock:true）的验收打 mock=true，与真实独立验收区分；
+      // 真实 codex/grok 与 DSH 验收不写该键。
       mock: z.boolean().optional(),
       // 0.9.70 逐条独立核验记录：主张、核验方式（重跑/检查）、命令、观察结果与结论。
       // 旧板没有（可选），新 review() 必须传非空数组。
@@ -668,12 +670,15 @@ export function report(board, worker, evidence, briefNo, details = {}) {
   }
   // 先校验结构字段再写板：一条非法的 checks 数组不能只把错误吞进 free text。
   const structured = normalizeReportEvidence(details)
+  // The run result's mock flag is authoritative when the runtime supplies it; a
+  // direct call defaults to the executor's own nature (only agy is simulated).
+  const mock = typeof details.mock === 'boolean' ? details.mock : isMockCliExecutor(worker.route?.executor)
   let text = nonblank(evidence, 'evidence') + reportEvidenceText(structured)
   if (worker.checkout) text += '\nCheckout: ' + worker.checkout.path + '\nBranch: ' + worker.checkout.branch + '\nBase: ' + worker.checkout.baseCommit
   return { update: [{ id: worker.id, report: board.posts.length + 1, verdict: 'pending' }],
     posts: [{ ...note(worker.name, [worker.reviewer], 'report', text),
       fact: { type: 'report', memberId: worker.id, briefNo, reviewer: worker.reviewer, ...structured,
-        ...(isCliExecutor(worker.route?.executor) && { mock: true }) } }] }
+        ...(mock ? { mock: true } : {}) } }] }
 }
 
 export function review(board, verifier, args) {
@@ -730,12 +735,13 @@ export function review(board, verifier, args) {
   }
   const verificationText = '\nVerification:\n' + verification.map(entry =>
     `- [${entry.outcome}/${entry.method}] ${entry.claim} -> ${entry.observed}${entry.command ? ` (command: ${entry.command})` : ''}`).join('\n')
+  const mock = typeof args.mock === 'boolean' ? args.mock : isMockCliExecutor(verifier.route?.executor)
   return { update: [{ id: worker.id, verdict: args.verdict }],
     posts: [{ ...note(verifier.name, to, 'review',
       `@${worker.name} #${worker.report} [${args.verdict}] ${evidence}${verificationText}\nResidual risk: ${residualRisk}`),
       fact: { type: 'review', memberId: worker.id, workerName: worker.name, reviewerId: verifier.id,
         briefNo: current.briefNo, reportNo: worker.report, verdict: args.verdict, evidence, residualRisk, verification,
-        ...(isCliExecutor(verifier.route?.executor) && { mock: true }) } }] }
+        ...(mock ? { mock: true } : {}) } }] }
 }
 
 export function finish(board, summary, seam = null) {

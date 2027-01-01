@@ -14,7 +14,7 @@ import { repositoryOf } from './seam.js'
 import { canResume, narratorTrigger, pendingForMember, recoveryTicket } from './delivery.js'
 import { DEFAULT_MAX_WORKERS_PER_ROUND, assertRouteAllowed, resolveAutoAssignment } from './config.js'
 import {
-  DEFAULT_CLI_PERMISSION, assertCliAvailable, assertCliRouteShape, createCliMock, isCliRoute, normalizeMemberRoute, parseCliResult, pendingVerificationTarget,
+  DEFAULT_CLI_PERMISSION, assertCliAvailable, assertCliRouteShape, cliRunIsMock, createCliMock, isCliRoute, normalizeMemberRoute, parseCliResult, pendingVerificationTarget,
 } from './cli-mock.js'
 import { createGrokExecutor, probeGrok } from './cli-grok.js'
 
@@ -1071,6 +1071,7 @@ export class SwarmRuntime {
       return
     }
     const text = typeof result === 'string' ? result : (result.finalText ?? result.text ?? '')
+    const mock = cliRunIsMock(result, executor)
     let delta
     try {
       const contract = parseCliResult(text, { role: live.role, board, member: live })
@@ -1082,11 +1083,13 @@ export class SwarmRuntime {
           ...(contract.changes !== undefined && { changes: contract.changes }),
           ...(contract.checks !== undefined && { checks: contract.checks }),
           ...(contract.notRun !== undefined && { notRun: contract.notRun }),
+          mock,
         })
       } else {
         delta = review(board, live, {
           worker: contract.worker, report: contract.report, verdict: contract.verdict,
           evidence: contract.evidence, verification: contract.verification, residualRisk: contract.residualRisk,
+          mock,
         })
       }
     } catch (error) {

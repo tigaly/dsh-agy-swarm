@@ -61,7 +61,7 @@ function setupReviewedWorker({ workerRoute, verifierRoute, verdict = 'pass', ver
 }
 
 test('boardSchema (projection.wire.viewSchema) preserves mock:true on report, review and finish facts', () => {
-  const { j } = setupReviewedWorker({ workerRoute: { executor: 'codex' }, verifierRoute: { executor: 'agy' } })
+  const { j } = setupReviewedWorker({ workerRoute: { executor: 'agy' }, verifierRoute: { executor: 'agy' } })
   j.append(finish(j.board, 'Completed cleanly.'))
   const withMockFinish = {
     ...j.board,
@@ -93,11 +93,11 @@ test('boardSchema rejects non-boolean mock values on report facts', () => {
   assert.equal(result.success, false)
 })
 
-test('CLI worker report() stamps mock:true and keeps it through projection journal replay', () => {
+test('agy mock worker report() stamps mock:true and keeps it through projection journal replay', () => {
   const j = journal()
-  j.append(plan(j.board, { workers: [{ name: 'ada', brief: 'CLI task', route: { executor: 'codex' } }] }))
+  j.append(plan(j.board, { workers: [{ name: 'ada', brief: 'CLI task', route: { executor: 'agy' } }] }))
   const w = byName(j.board, 'ada')
-  assert.equal(w.route.executor, 'codex')
+  assert.equal(w.route.executor, 'agy')
   j.append({ update: [{ id: w.id, cursor: w.briefNo, started: true }] })
   const delta = report(j.board, byName(j.board, 'ada'), 'CLI preview output', byName(j.board, 'ada').briefNo)
   assert.equal(delta.posts[0].fact.mock, true)
@@ -120,7 +120,34 @@ test('DSH worker report() does not write a mock key', () => {
   assert.equal('mock' in stored.fact, false)
 })
 
-test('CLI verifier review() stamps mock:true on both changes and pass verdicts after journal replay', () => {
+test('real codex and grok worker reports omit the mock key unless the run result is mock', () => {
+  for (const executor of ['codex', 'grok']) {
+    for (const details of [{}, { mock: false }]) {
+      const j = journal()
+      j.append(plan(j.board, { workers: [{ name: 'ada', brief: 'CLI task', route: { executor } }] }))
+      const w = byName(j.board, 'ada')
+      j.append({ update: [{ id: w.id, cursor: w.briefNo, started: true }] })
+      const delta = report(j.board, byName(j.board, 'ada'), `${executor} output`, byName(j.board, 'ada').briefNo, details)
+      assert.equal('mock' in delta.posts[0].fact, false, `${executor} report with ${JSON.stringify(details)} must not be marked mock`)
+      j.append(delta)
+      assert.equal('mock' in j.board.posts.find(p => p.kind === 'report').fact, false)
+    }
+  }
+})
+
+test('run-result mock flags are honored: mock:true marks a codex report and mock:false unmarks an agy report', () => {
+  for (const [executor, mock, expected] of [['codex', true, true], ['grok', true, true], ['agy', false, false]]) {
+    const j = journal()
+    j.append(plan(j.board, { workers: [{ name: 'ada', brief: 'CLI task', route: { executor } }] }))
+    const w = byName(j.board, 'ada')
+    j.append({ update: [{ id: w.id, cursor: w.briefNo, started: true }] })
+    const delta = report(j.board, byName(j.board, 'ada'), `${executor} output`, byName(j.board, 'ada').briefNo, { mock })
+    if (expected) assert.equal(delta.posts[0].fact.mock, true)
+    else assert.equal('mock' in delta.posts[0].fact, false)
+  }
+})
+
+test('agy mock verifier review() stamps mock:true on both changes and pass verdicts after journal replay', () => {
   for (const verdict of ['changes', 'pass']) {
     const { j } = setupReviewedWorker({ verifierRoute: { executor: 'agy' }, verdict })
     const reviewPost = j.board.posts.find(p => p.kind === 'review')
@@ -131,16 +158,36 @@ test('CLI verifier review() stamps mock:true on both changes and pass verdicts a
   }
 })
 
-test('DSH verifier review() omits mock even when reviewing a CLI worker report', () => {
-  const { j } = setupReviewedWorker({ workerRoute: { executor: 'codex' }, verifierRoute: dshRoute })
+test('DSH verifier review() omits mock even when reviewing an agy mock worker report', () => {
+  const { j } = setupReviewedWorker({ workerRoute: { executor: 'agy' }, verifierRoute: dshRoute })
   const reportPost = j.board.posts.find(p => p.kind === 'report')
   const reviewPost = j.board.posts.find(p => p.kind === 'review')
   assert.equal(reportPost.fact.mock, true)
   assert.equal('mock' in reviewPost.fact, false)
 })
 
+test('real codex and grok verifier reviews omit the mock key unless the run result is mock', () => {
+  for (const executor of ['codex', 'grok']) {
+    for (const mock of [undefined, false]) {
+      const j = journal()
+      j.append(plan(j.board, { workers: [{ name: 'ada', brief: 'Build the parser module' }], verifier_route: { executor } }))
+      const w = byName(j.board, 'ada')
+      j.append({ update: [{ id: w.id, cursor: w.briefNo, started: true }] })
+      j.append(report(j.board, byName(j.board, 'ada'), 'Parser module implemented.', byName(j.board, 'ada').briefNo))
+      const delta = review(j.board, byName(j.board, 'verifier'), {
+        worker: 'ada', report: byName(j.board, 'ada').report, verdict: 'pass',
+        evidence: 'Checked parser output against sample inputs.',
+        residualRisk: 'Unicode edge cases outside fixtures.',
+        verification: verify(),
+        ...(mock === undefined ? {} : { mock }),
+      })
+      assert.equal('mock' in delta.posts[0].fact, false, `${executor} review with mock=${mock} must not be marked mock`)
+    }
+  }
+})
+
 test('boardText roster labels a mock-reviewed pass as mock pass, and never labels a real DSH pass as mock', () => {
-  const { j: mockJ } = setupReviewedWorker({ verifierRoute: { executor: 'codex' }, verdict: 'pass' })
+  const { j: mockJ } = setupReviewedWorker({ verifierRoute: { executor: 'agy' }, verdict: 'pass' })
   const mockLine = boardText(mockJ.board).split('\n').find(l => l.startsWith('@ada  '))
   assert.match(mockLine, /#\d+ pass/)
   assert.match(mockLine, / · mock pass(?: ·|$)/)
@@ -152,6 +199,12 @@ test('boardText roster labels a mock-reviewed pass as mock pass, and never label
   const realLine = boardText(realJ.board).split('\n').find(l => l.startsWith('@ada  '))
   assert.match(realLine, /#\d+ pass/)
   assert.doesNotMatch(realLine, /mock pass/)
+  for (const executor of ['codex', 'grok']) {
+    const { j } = setupReviewedWorker({ workerRoute: { executor }, verifierRoute: { executor }, verdict: 'pass' })
+    const line = boardText(j.board).split('\n').find(l => l.startsWith('@ada  '))
+    assert.match(line, /#\d+ pass/, `${executor} real pass is recorded`)
+    assert.doesNotMatch(line, /mock pass/, `${executor} real pass must not be labelled mock`)
+  }
 })
 
 test("review() requires non-empty command for method 'rerun' when command is undefined or null", () => {

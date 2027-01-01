@@ -87,7 +87,21 @@ export function assertCliAvailable(executor) {
   if (!isCliExecutor(executor)) {
     throw new Error(`Unknown CLI executor "${String(executor)}". Supported executors: codex, agy, grok.`)
   }
-  return { executor, available: true, mock: executor === 'agy' }
+  return { executor, available: true, mock: isMockCliExecutor(executor) }
+}
+
+/** True only for the built-in simulated executor. Codex and Grok run real local CLIs. */
+export function isMockCliExecutor(executor) {
+  return executor === 'agy'
+}
+
+/**
+ * Whether one settled CLI run was simulated. The executor's own result flag wins
+ * (real Codex/Grok return mock:false; the Mock factory returns mock:true), with agy
+ * treated as mock even if a test stub omits the flag.
+ */
+export function cliRunIsMock(result, executor) {
+  return typeof result?.mock === 'boolean' ? result.mock : isMockCliExecutor(executor)
 }
 
 function abortError(signal) {

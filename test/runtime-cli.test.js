@@ -137,6 +137,7 @@ test('a CLI worker runs only the mock, writes a real report, returns to waiting 
   assert.deepEqual(post.to, ['verifier'])
   assert.equal(post.fact.type, 'report')
   assert.equal(post.fact.briefNo, worker.briefNo)
+  assert.equal(post.fact.mock, true, 'a run whose result is mock:true is marked as mock even under the codex route')
   assert.match(post.text, /\[mock-cli\]\[codex\]/, 'the report body carries the explicit mock marker')
   assert.match(post.fact.changes, /no files changed/i)
   assert.equal(post.fact.checks.length, 1)
@@ -213,6 +214,7 @@ test('a CLI verifier is woken by a DSH worker report, records a mock pass review
   assert.equal(post.fact.verification.length, 1)
   assert.equal(post.fact.verification[0].outcome, 'confirmed')
   assert.ok(post.fact.residualRisk.length >= 8)
+  assert.equal(post.fact.mock, true, 'the agy mock verifier review is marked as mock')
   assert.match(post.text, /\[mock-cli\]\[agy\]/)
   assert.equal(byName(f.read(), 'dsh-worker').verdict, 'pass')
   assert.equal(byName(f.read(), 'verifier').state, 'waiting')
@@ -224,6 +226,25 @@ test('a CLI verifier is woken by a DSH worker report, records a mock pass review
 
   f.rt.close(f.root, f.read(), finish(f.read(), 'Verified mock review recorded.'))
   assert.equal(f.read().phase, 'complete')
+})
+
+test('real codex and grok CLI results (mock:false) write no mock marker on report or review', { timeout: 15000 }, async t => {
+  for (const [workerExecutor, verifierExecutor] of [['codex', 'grok'], ['grok', 'codex'], ['codex', 'codex'], ['grok', 'grok']]) {
+    const inner = createCliMock({ result: 'success' })
+    const cliMock = { id: 'mock', async invoke(request, signal) {
+      return { ...(await inner.invoke(request, signal)), mock: false }
+    } }
+    const f = fixture(t, { cliMock })
+    await f.publish(plan(f.read(), {
+      workers: [{ name: 'cli-worker', brief: 'Do the CLI work.', route: { executor: workerExecutor } }],
+      verifier_route: { executor: verifierExecutor },
+    }, defaultRoute, 'inherited'))
+    const reportPost = await waitFor(() => f.read().posts.find(item => item.kind === 'report' && item.fact?.type === 'report'), 'real report')
+    assert.equal('mock' in reportPost.fact, false, `${workerExecutor} real worker report must not be marked mock`)
+    const reviewPost = await waitFor(() => f.read().posts.find(item => item.kind === 'review' && item.fact?.type === 'review'), 'real review')
+    assert.equal('mock' in reviewPost.fact, false, `${verifierExecutor} real verifier review must not be marked mock`)
+    assert.equal(byName(f.read(), 'cli-worker').verdict, 'pass')
+  }
 })
 
 test('failed, timed-out, crashed and invalid CLI mock runs pause the member with a system notice and never forge a report', { timeout: 15000 }, async t => {

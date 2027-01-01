@@ -130,7 +130,12 @@ export class SwarmRemote {
     await editor.edit(entry, current => {
       const stored = isPlainObject(current) ? current : {}
       next = mergeConfig(this.getConfig(), stored, args.config, args.baseline)
-      return { ...stored, ...next }
+      const persisted = { ...stored, ...next }
+      // 设置页清空角色路由后 normalizeConfig 会省略该键；不能把 stored 里的旧路由再合并回来。
+      for (const field of ['narratorRoute', 'verifierRoute', 'auditorRoute']) {
+        if (!Object.hasOwn(next, field)) delete persisted[field]
+      }
+      return persisted
     })
     if (!next) throw new Error('Configuration was not saved.')
     this.setConfig(next)

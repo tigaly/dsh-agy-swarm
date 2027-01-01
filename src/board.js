@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { namePattern, validAlias } from './alias.js'
 import { briefOf, briefVersion, currentPass, currentReport, deliveryFacts, indexHistory, recordedVerdict, reviewOf, revisionPrefix } from './facts.js'
 import { isCliExecutor } from './config.js'
+import { canResume, pendingForMember } from './delivery.js'
 
 export const EVENT = 'plugin:dsh-agy-swarm/change'
 export const WORKTREE = 'plugin:worktree/created'
@@ -44,11 +45,13 @@ const factSchema = z.discriminatedUnion('type', [
     changes: z.string().optional(),
     checks: z.array(z.object({ command: z.string(), result: z.enum(['pass', 'fail', 'not_run']),
       output: z.string().optional(), evidenceRef: z.string().optional() })).optional(),
-    notRun: z.string().optional() }),
+    notRun: z.string().optional(), mock: z.boolean().optional() }),
     z.object({ type: z.literal('review'), memberId: z.string(), workerName: nameSchema, reviewerId: z.string(),
       briefNo: postNo, reportNo: postNo, verdict: decision, evidence: z.string(),
       // 旧板的 review 没有这一栏（可选），但新签收必须有；门禁在 finish() 里拦。
       residualRisk: z.string().optional(),
+      // CLI 预览执行的验收打 mock=true，与真实独立验收区分；DSH 验收不写该键。
+      mock: z.boolean().optional(),
       // 0.9.70 逐条独立核验记录：主张、核验方式（重跑/检查）、命令、观察结果与结论。
       // 旧板没有（可选），新 review() 必须传非空数组。
       verification: z.array(z.object({ claim: z.string(), method: z.enum(['rerun', 'inspect']),
@@ -65,7 +68,7 @@ const factSchema = z.discriminatedUnion('type', [
     // 会话工作目录不是 git 仓库时的显式交代：为什么这轮不需要版本控制。
     noRepoReason: z.string().optional(),
     // 这一轮确实改写过历史（reset/amend）时的说明，来自 reflog 检查。
-    rewriteReason: z.string().optional() }),
+    rewriteReason: z.string().optional(), mock: z.boolean().optional() }),
 ])
 const memberSchema = z.object({
   id: z.string(), name: nameSchema,
@@ -507,7 +510,7 @@ export function revise(board, from, worker, brief, expectedBriefNo, patch = {}) 
   brief = nonblank(brief, 'replacement brief')
   const update = { id: worker.id, brief, briefNo: board.posts.length + 1, report: 0, verdict: 'pending' }
   if (patch.owns !== undefined) {
-    if (!Array.isArray(patch.owns) || !patch.owns.length) throw new Error('owns must list the files this worker now owns.')
+    if (!Array.isArray(patch.owns)) throw new Error('owns must list the files this worker now owns.')
     assertOwnershipFree(board, [{ name: worker.name, id: worker.id, owns: patch.owns }])
     update.owns = patch.owns.map(path => nonblank(path, 'owns'))
   }
@@ -524,7 +527,9 @@ export function revise(board, from, worker, brief, expectedBriefNo, patch = {}) 
       + `run exactly them and compare the actual output: ${acceptanceLines(worker.name, update.acceptance).join('; ')}.`)
   }
   if (update.owns !== undefined) {
-    changed.push(`File ownership for @${worker.name} is now: ${update.owns.join(', ')}. Keep the diff inside it.`)
+    changed.push(update.owns.length
+      ? `File ownership for @${worker.name} is now: ${update.owns.join(', ')}. Keep the diff inside it.`
+      : `@${worker.name} no longer claims exclusive file ownership.`)
   }
   if (changed.length) posts.push({ ...note(from, [worker.reviewer || LEAD], 'post', changed.join(' ')) })
   return { update: [update], posts }
@@ -657,7 +662,8 @@ export function report(board, worker, evidence, briefNo, details = {}) {
   if (worker.checkout) text += '\nCheckout: ' + worker.checkout.path + '\nBranch: ' + worker.checkout.branch + '\nBase: ' + worker.checkout.baseCommit
   return { update: [{ id: worker.id, report: board.posts.length + 1, verdict: 'pending' }],
     posts: [{ ...note(worker.name, [worker.reviewer], 'report', text),
-      fact: { type: 'report', memberId: worker.id, briefNo, reviewer: worker.reviewer, ...structured } }] }
+      fact: { type: 'report', memberId: worker.id, briefNo, reviewer: worker.reviewer, ...structured,
+        ...(isCliExecutor(worker.route?.executor) && { mock: true }) } }] }
 }
 
 export function review(board, verifier, args) {
@@ -704,6 +710,9 @@ export function review(board, verifier, args) {
       throw new Error(`verification[${index}].outcome must be confirmed, refuted or unverified.`)
     }
     item.outcome = entry.outcome
+    if (entry.method === 'rerun' && entry.command == null) {
+      throw new Error(`verification[${index}].command is required when method is rerun.`)
+    }
     return item
   })
   if (args.verdict === 'pass' && !verification.some(entry => entry.outcome === 'confirmed')) {
@@ -715,7 +724,8 @@ export function review(board, verifier, args) {
     posts: [{ ...note(verifier.name, to, 'review',
       `@${worker.name} #${worker.report} [${args.verdict}] ${evidence}${verificationText}\nResidual risk: ${residualRisk}`),
       fact: { type: 'review', memberId: worker.id, workerName: worker.name, reviewerId: verifier.id,
-        briefNo: current.briefNo, reportNo: worker.report, verdict: args.verdict, evidence, residualRisk, verification } }] }
+        briefNo: current.briefNo, reportNo: worker.report, verdict: args.verdict, evidence, residualRisk, verification,
+        ...(isCliExecutor(verifier.route?.executor) && { mock: true }) } }] }
 }
 
 export function finish(board, summary, seam = null) {
@@ -778,18 +788,51 @@ export function line(p) {
   return `#${p.no} ${p.at} @${p.from}${to} [${p.kind}]${assignment} ${p.text}`
 }
 
-export function boardText(board, { after = 0, member: filter, limit = 40, latest = false } = {}) {
+function rosterDeliveryHints(board, m) {
+  if (m.state === 'killed') return []
+  const pending = pendingForMember(board, m)
+  const hints = []
+  if (m.role === 'verifier' && !m.started && pending.length === 0) {
+    const cursor = m.cursor ?? 0
+    if (board.posts.some(post => post.no > cursor && post.kind === 'brief' && post.to?.includes(m.name))) {
+      hints.push('starts on first report or @mention (not stuck)')
+    }
+  }
+  if (pending.length) hints.push(`queued:${pending.length}`)
+  if (m.deliveryHold) hints.push(`hold:${m.deliveryHold}`)
+  if (canResume(board, m, pending) && !isCliExecutor(m.route?.executor)) hints.push('can resume')
+  return hints
+}
+
+export function boardText(board, { after = 0, member: filter, limit = 40, latest = false, kind, query, footer = 'command' } = {}) {
   if (!Number.isSafeInteger(after) || after < 0) throw new Error('after must be a non-negative post number.')
-  const matching = board.posts.filter(p => p.no > after && (!filter || p.from === filter || p.to.includes(filter) || reviewOf(p)?.workerName === filter))
+  const memberFilter = typeof filter === 'string' && filter.startsWith('@') ? filter.slice(1) : filter
+  const kindFilter = typeof kind === 'string' && kind ? kind : undefined
+  const queryFilter = typeof query === 'string' && query ? query.toLowerCase() : undefined
+  // Filtering applies only to `matching` (posts and pagination); `history` below always indexes the full board.
+  const matching = board.posts.filter(p => p.no > after
+    && (!memberFilter || p.from === memberFilter || p.to.includes(memberFilter) || reviewOf(p)?.workerName === memberFilter)
+    && (!kindFilter || p.kind === kindFilter)
+    && (!queryFilter || p.text.toLowerCase().includes(queryFilter)))
   const page = latest ? matching.slice(-limit) : matching.slice(0, limit)
   const history = indexHistory(board)
   const roster = board.members.map(m => {
-    const verdict = m.report ? recordedVerdict(m, history.forMember(m)) : m.verdict
+    const facts = history.forMember(m)
+    const verdict = m.report ? recordedVerdict(m, facts) : m.verdict
     const routeLabel = isCliExecutor(m.route?.executor) ? 'CLI: ' + m.route.executor : m.route?.model
     const info = [m.role, m.state, routeLabel, m.reviewer && 'review @' + m.reviewer, m.briefNo && 'brief #' + m.briefNo,
       m.group && 'group @' + m.group, m.report && `#${m.report} ${verdict}`, m.fault, m.checkout?.path ?? m.cwd].filter(Boolean)
-    return `@${m.name}  ${info.join(' · ')}`
+    const hints = rosterDeliveryHints(board, m)
+    if (m.report && verdict === 'pass' && reviewOf(facts.review)?.mock === true) hints.push('mock pass')
+    return `@${m.name}  ${info.concat(hints).join(' · ')}`
   })
-  const more = !latest && matching.length > page.length ? `\n/swarm board ${page.at(-1).no}${filter ? ' @' + filter : ''}` : ''
+  const more = !latest && matching.length > page.length
+    ? footer === 'tool'
+      ? `\nMore posts available. Call swarm_board with after: ${page.at(-1).no}`
+        + (memberFilter ? `, member: "${memberFilter}"` : '')
+        + (kindFilter ? `, kind: "${kindFilter}"` : '')
+        + (queryFilter !== undefined ? `, query: "${query}"` : '') + ' to continue.'
+      : `\n/swarm board ${page.at(-1).no}${memberFilter ? ' @' + memberFilter : ''}`
+    : ''
   return [`${board.title} [${board.phase}] · ${board.posts.length} posts`, ...roster, '', ...page.map(line)].join('\n') + more
 }

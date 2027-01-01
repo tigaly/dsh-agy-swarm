@@ -16,13 +16,7 @@ import {
 // DSH parses user messages for slash commands. Tag injected guidance as a
 // plugin notice and strip the command so it cannot re-enter this plugin.
 export const GUIDANCE_SOURCE = Object.freeze({ kind: 'agy-swarm', form: 'notice', summary: 'Swarm guidance' })
-/**
- * 规则模板天生不带 acceptance/owns（见 config.js 的 normalizeWorker：schema 里没有这两个字段），
- * 所以按规则自动建出来的每一批，简报里都没有任何机器可检的东西。这不是错误——模板就是模板，
- * 它换来的是快速开局——但不能让它悄悄过去：把这件事写进协调者拿到的那段指引里，
- * 让它在需要真契约时用 swarm_manage revise 补，而不是以为这批交付是可验收的。
- * 不写成帖子：那会移动板上帖号，打乱所有按编号引用的地方。
- */
+/** Non-git workspace advisory appended to coordinator guidance; returns text only and never posts. */
 export function noRepoAdvisory(scope, root) {
   try {
     const cwd = scope?.get?.('workingDirectory')?.get(root?.session)
@@ -34,12 +28,32 @@ export function noRepoAdvisory(scope, root) {
   } catch { return '' }
 }
 
+/**
+ * Optional preset contract for candidates that still lack BOTH acceptance checks and file ownership.
+ * Rules may now preset owns/acceptance (see config.js normalizeWorker); only the bare candidates are
+ * named here so the coordinator knows which briefs still need a swarm_manage revise. Returned as text
+ * for the guidance/roster (not a board post, so post numbers stay stable).
+ */
 export function bareNotice(workers) {
   const bare = workers.filter(worker =>
     !(Array.isArray(worker.acceptance) && worker.acceptance.length)
     && !(Array.isArray(worker.owns) && worker.owns.length))
   if (!bare.length) return ''
   return ` These briefs came from role templates and carry no acceptance checks and no file ownership (${bare.map(worker => '@' + worker.name).join(', ')}), so nothing in them is machine-checkable. Starting is fine; when the round needs a real contract, revise them with swarm_manage before the work counts.`
+}
+
+const RATE_LIMIT_FAULT = /\bRATE_LIMIT\b|\b429\b|rate.?limit|too many requests|exceeded_current_quota/i
+
+function sameFault(left, right) {
+  const normalize = value => String(value ?? '')
+    .replace(/\s*\(auto-retry in [^)]*\)\s*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const a = normalize(left)
+  const b = normalize(right)
+  if (!a || !b) return false
+  if (a === b) return true
+  return RATE_LIMIT_FAULT.test(a) && RATE_LIMIT_FAULT.test(b)
 }
 
 /**
@@ -61,11 +75,27 @@ export function proposalText(assignment, defaultRoute) {
       ? `CLI: ${worker.route.executor} (mock)`
       : worker.route ? `${worker.route.provider}/${worker.route.model}` : `${inherited} (inherited)`
     const label = worker.displayName ? ` (${worker.displayName})` : ''
-    return `${index + 1}. @${worker.name}${label} · ${route}\n   ${worker.brief}`
+    const lines = [`${index + 1}. @${worker.name}${label} · ${route}`, `   ${worker.brief}`]
+    if (Array.isArray(worker.owns) && worker.owns.length) {
+      lines.push(`   - owns: ${worker.owns.join(', ')}`)
+    }
+    if (Array.isArray(worker.acceptance) && worker.acceptance.length) {
+      for (const item of worker.acceptance) {
+        lines.push(`   - acceptance: ${item.command} -> ${item.expect}`)
+      }
+    }
+    return lines.join('\n')
   })
+  const hasPreset = assignment.workers.some(worker =>
+    (Array.isArray(worker.owns) && worker.owns.length) || (Array.isArray(worker.acceptance) && worker.acceptance.length))
+  const header = hasPreset
+    ? `Candidate roster (${assignment.workers.length}); briefs and preset owns/acceptance come from the matched rule (pass them to swarm_assign, adjusted to the repo as needed):\n`
+    : `Candidate roster (${assignment.workers.length}); briefs come from the matched rule without owns/acceptance presets:\n`
+  const bare = bareNotice(assignment.workers)
   return `Staffing rule "${rules}" matched. This round was NOT staffed automatically — decide in this turn.\n`
-    + `Candidate roster (${assignment.workers.length}); briefs come from role templates and carry no owns/acceptance:\n`
+    + header
     + roster.join('\n')
+    + (bare ? '\n' + bare.trim() : '')
     + '\nThis candidate roster is only a suggestion. Whale Pod mode is on, so this message must be handled by a worker: '
     + 'use swarm_assign in this turn to staff at least one worker for it — even when it is a simple question, a status '
     + 'update, or a small task, do not answer it yourself and do not do the work yourself. Adjust the candidates, '
@@ -204,6 +234,8 @@ export class SwarmRuntime {
     this.epochs = new Map()
     // Consecutive Host interruptions per member id; cleared by a completed run or a real failure.
     this.interrupts = new Map()
+    // Repeat-pause bookkeeping per member id (dedupes identical pause notices across auto-retry churn).
+    this.pauseRepeats = new Map()
     // The last settled run per member id, so a duplicated end event is not counted twice.
     this.settledRuns = new Map()
     // Root session id → when the user cancelled its turn (see USER_CANCEL_WINDOW_MS).
@@ -282,9 +314,10 @@ export class SwarmRuntime {
       // 它的触发帖（简报、发给别人的报告/验收、退休通知）大多不写它的名字，按名字判定
       // 会让一次暂停（preset 启动失败、宿主中断耗尽）把它永久哑掉——所以按触发帖判定。
       const wakes = m.state === 'paused' && (m.role === 'narrator'
-        ? (delta.posts ?? []).some(post => narratorTrigger(post, m.name))
-        : delta.posts?.some(p => ['post', 'report', 'review'].includes(p.kind) && p.to.includes(m.name)))
+        ? (delta.posts ?? []).some(post => post.from !== m.name && narratorTrigger(post, m.name))
+        : delta.posts?.some(p => p.from !== m.name && ['post', 'report', 'review'].includes(p.kind) && p.to.includes(m.name)))
       if (wakes) {
+        this.pauseRepeats.delete(m.id)
         update.unshift({ id: m.id, state: 'waiting', fault: '' })
       }
     }
@@ -618,7 +651,8 @@ export class SwarmRuntime {
   }
 
   pending(board, member) {
-    return member?.state === 'paused' ? [] : pendingForMember(board, member)
+    if (!member || member.state === 'paused') return []
+    return pendingForMember(board, member).filter(post => post.from !== member.name)
   }
 
   async publish(root, id, delta) {
@@ -717,7 +751,7 @@ export class SwarmRuntime {
       // A failed model turn may already have accepted every original message.
       // Only this case needs a new wake-up. Its single target is explicit.
       through = board.posts.length + 1
-      const resume = note('user', [member.name], 'post',
+      const resume = note('system', [member.name], 'post',
         `@${member.name} Resume your existing assignment. Read the current brief and any outstanding review on the board before continuing.`)
       this.change(root, board.id, { posts: [resume] })
     } else if (member.state === 'paused') {
@@ -972,14 +1006,33 @@ export class SwarmRuntime {
   pause(root, id, member, reason) {
     const board = this.current(root, id)
     const latest = board?.members.find(m => m.id === member.id)
-    if (!latest || ['paused', 'killed'].includes(latest.state)) return
+    if (!latest || latest.state === 'killed') return
     // Parked means a human decides next; a stale interruption count must not shorten the next budget.
     this.interrupts.delete(member.id)
+    const fault = String(reason ?? '').trim() || String(latest.fault ?? '')
+    if (latest.state === 'paused') {
+      // Same pause cause repeating while parked (e.g. rate-limit auto-retry loops): refresh internal
+      // bookkeeping only — do not rewrite member state or spam the coordinator with another notice.
+      const previous = this.pauseRepeats.get(member.id)
+      this.pauseRepeats.set(member.id, {
+        fault: latest.fault || fault,
+        count: (previous?.count ?? 1) + 1,
+      })
+      if (sameFault(latest.fault, fault)) return
+      // A genuinely different fault replaces the visible reason without a second pause announcement.
+      this.change(root, id, { update: [{ id: member.id, fault }] })
+      return
+    }
+    const announced = board.posts.some(post => post.kind === 'notice' && post.text.startsWith(`@${latest.name} paused:`))
+    const repeatAfterRetry = Boolean(latest.fault) && sameFault(latest.fault, fault) && announced
+    this.pauseRepeats.set(member.id, { fault, count: 1 })
     this.change(root, id, {
-      update: [{ id: member.id, state: 'paused', fault: reason }],
-      posts: [note('system', member.role === 'coordinator' ? [] : [LEAD], 'notice', `@${member.name} paused: ${reason}`)],
+      update: [{ id: member.id, state: 'paused', fault }],
+      ...(repeatAfterRetry ? {} : {
+        posts: [note('system', member.role === 'coordinator' ? [] : [LEAD], 'notice', `@${member.name} paused: ${fault}`)],
+      }),
     })
-    if (member.role !== 'coordinator') this.later(() => this.deliver(root, id))
+    if (member.role !== 'coordinator' && !repeatAfterRetry) this.later(() => this.deliver(root, id))
   }
 
   /**
@@ -1069,7 +1122,7 @@ export class SwarmRuntime {
     const root = this.ctx.agents.get(info.parentSessionId)
     const board = root && this.board(root)
     const member = board?.members.find(m => m.id === info.id)
-    if (board?.phase !== 'active' || !member || member.state === 'killed') return
+    if (board?.phase !== 'active' || !member || member.state === 'killed' || member.state === 'paused') return
     // CLI members have no DSH child session: a foreign native start edge must not drive them.
     if (declaresCliExecutor(member.route)) return
     this.epochs.set(info.id, { runId: info.runId, root })
@@ -1091,7 +1144,17 @@ export class SwarmRuntime {
     if (m && declaresCliExecutor(m.route)) return
     // A duplicated end edge for a run already settled must not spend another retry.
     if (m && info.runId !== undefined && this.settledRuns.get(info.id) === info.runId) return
-    if (m && m.state !== 'killed' && (!epoch?.runId || epoch.runId === info.runId)) {
+    // A run that was still in flight when the member was paused settles late: consume its end edge
+    // without reviving the member. Only a distinct, later Host interruption after a user-cancel
+    // settlement is treated as a fresh retry trigger (see the host-interruption budget below).
+    const latePauseSettlement = m?.state === 'paused' && (m.fault !== 'user-cancelled'
+      || !HOST_INTERRUPTED.has(info.stopReason)
+      || info.runId === undefined
+      || info.runId === this.settledRuns.get(info.id))
+    if (latePauseSettlement) {
+      this.epochs.delete(info.id)
+      if (info.runId !== undefined) this.settledRuns.set(info.id, info.runId)
+    } else if (m && m.state !== 'killed' && (!epoch?.runId || epoch.runId === info.runId)) {
       this.epochs.delete(info.id)
       if (info.stopReason === 'completed') {
         this.interrupts.delete(m.id)
@@ -1463,6 +1526,7 @@ export class SwarmRuntime {
     this.cliRuns.clear()
     this.roundNotes.clear()
     this.userCancels.clear()
+    this.pauseRepeats.clear()
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.timers.clear()
     for (const timer of this.emptyTimers.values()) clearTimeout(timer)

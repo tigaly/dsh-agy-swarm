@@ -1,7 +1,10 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import path from 'node:path'
 import { LEAD, boardText, byName, finish, message, note, plan, report, review, revise } from './board.js'
 import { waitWithSignal } from './abort.js'
 import { assertCliAvailable, isCliRoute, normalizeMemberRoute } from './cli-mock.js'
+import { canResume, pendingForMember, recoveryTicket } from './delivery.js'
+import { currentPass, indexHistory, reviewOf } from './facts.js'
 import { repositoryOf, resolveSeamRepo, rewritesSince, verifySeamCommit } from './seam.js'
 
 const string = (description, required = false) => ({ type: 'string', description, ...(required && { required }) })
@@ -17,6 +20,43 @@ function workingDirectoryOf(scope, root) {
   return process.cwd()
 }
 
+/**
+ * Normalize `owns` entries to repository-relative POSIX paths.
+ * `undefined` keeps current ownership and `[]` is passed through unchanged; absolute
+ * paths must stay inside `repoRoot`, and relative paths may not escape it via `..`.
+ */
+export function normalizeOwnsList(owns, repoRoot) {
+  if (owns === undefined) return undefined
+  if (!Array.isArray(owns)) throw new Error('owns must be an array of file or directory paths.')
+  if (owns.length === 0) return []
+  const rootAbs = repoRoot ? path.resolve(repoRoot) : undefined
+  const normalized = owns.map(item => {
+    if (typeof item !== 'string' || !item.trim()) throw new Error('Each owns entry must be a non-empty path string.')
+    const raw = item.trim().replace(/\\/g, '/')
+    if (path.isAbsolute(raw) || /^[A-Za-z]:\//.test(raw)) {
+      if (!rootAbs) throw new Error(`Cannot normalize absolute owns path "${item}" without a repository root.`)
+      const abs = path.resolve(raw)
+      const rel = path.relative(rootAbs, abs).replace(/\\/g, '/')
+      if (!rel) return '.'
+      if (rel === '..' || rel.startsWith('../') || path.posix.isAbsolute(rel) || /^[A-Za-z]:/.test(rel)) {
+        throw new Error(`owns path "${item}" is outside the repository root (${rootAbs}).`)
+      }
+      return rel
+    }
+    const clean = path.posix.normalize(raw).replace(/^(?:\.\/)+/, '')
+    if (!clean) return '.'
+    if (clean === '..' || clean.startsWith('../')) {
+      throw new Error(`owns path "${item}" escapes the repository root.`)
+    }
+    return clean
+  })
+  return [...new Set(normalized)]
+}
+
+function repositoryRootOf(dir) {
+  return repositoryOf(dir) ?? dir
+}
+
 const dshRoute = { type: 'object',
   description: 'Optional DSH provider/model for this member. It must be one of the routes DSH authorizes for child agents (DSH Settings → 允许 Agent 为子智能体选择模型); call list_subagent_models to list them. Omit to use the configured child default or inherit the coordinator.',
   additionalProperties: false, properties: {
@@ -24,9 +64,9 @@ const dshRoute = { type: 'object',
   reasoningEffort: string('Optional effort supported by the selected model.'),
 } }
 const route = { type: 'object',
-  description: 'Optional route for this worker: either a DSH provider/model route (provider + model, optional reasoningEffort; must be one of the routes DSH authorizes for child agents), or a CLI executor route { "executor": "codex" | "agy" } (mock executor in this build). A CLI route cannot be combined with provider/model/reasoningEffort and does not support isolated worktrees. Omit to use the configured child default or inherit the coordinator.',
+  description: 'Optional route for this worker: either a DSH provider/model route (provider + model, optional reasoningEffort; must be one of the routes DSH authorizes for child agents), or a CLI executor route { "executor": "codex" | "agy" } (mock preview executor in this build: does not run real Codex/Agy and marks its reviews as mock preview verification). A CLI route cannot be combined with provider/model/reasoningEffort and does not support isolated worktrees. Omit to use the configured child default or inherit the coordinator.',
   additionalProperties: false, properties: {
-  executor: { type: 'string', enum: ['dsh', 'codex', 'agy'], description: 'CLI executor for this member (mock mode in this build). "dsh" is accepted as the explicit legacy DSH marker and stripped. codex/agy must be used alone: do not pass provider/model/reasoningEffort with them.' },
+  executor: { type: 'string', enum: ['dsh', 'codex', 'agy'], description: 'CLI executor for this member. codex/agy are mock preview executors in this build (simulated runs, mock preview verification marks, no real CLI agent execution). "dsh" is accepted as the explicit legacy DSH marker and stripped. codex/agy must be used alone: do not pass provider/model/reasoningEffort with them.' },
   provider: string('DSH provider id (DSH routes only).'), model: string('Exact model id (DSH routes only).'),
   reasoningEffort: string('Optional effort supported by the selected model (DSH routes only).'),
 } }
@@ -97,14 +137,14 @@ export function registerSwarmTools(ctx, rt, { mode, auto } = {}) {
         group: string('Optional shared handle, e.g. fixes.'), cwd: string('Optional existing checkout directory.'),
         isolated: { type: 'boolean', description: 'Have this worker create or enter a dedicated Git worktree with the native enter_worktree tool before working.' },
         owns: { type: 'array', items: { type: 'string' },
-          description: 'Files or directories this worker owns, e.g. ["src/board.js","test/board.test.js"]. Ownership must not overlap any other live member: the batch is rejected, so parallel workers never edit the same file. A path covers everything under it.' },
+          description: 'Files or directories this worker owns, e.g. ["src/board.js","test/board.test.js"]. Paths are normalized relative to the repository root (absolute paths inside the repository are also accepted). Ownership must not overlap any other live member: the batch is rejected, so parallel workers never edit the same file. A path covers everything under it.' },
         acceptance: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
           command: string('Exact command the verifier can run, including the absolute repo path (git -C <repo> … when relevant) and, if the result depends on it, the commit it is expected at.', true),
           expect: string('The output or exit condition that proves it, e.g. "gap: 17" or "exit 0".', true),
         } }, description: 'Executable acceptance checks. The verifier runs exactly these and compares output instead of inventing its own checks. Name the repo path explicitly: a bare "git diff" fails when the session cwd is not a repository. Prefer one or two that prove the behaviour; do not restate version strings or hashes.' },
         route,
       } } },
-      verifier_route: { ...route, description: 'Optional DSH provider/model for the independent verifier. It must be one of the routes DSH authorizes for child agents (DSH Settings → 允许 Agent 为子智能体选择模型); call list_subagent_models to list them. Omit to use the configured child default or inherit the coordinator.' },
+      verifier_route: { ...route, description: 'Optional provider/model for the independent verifier. A DSH route must be one of the routes DSH authorizes for child agents (DSH Settings → 允许 Agent 为子智能体选择模型); call list_subagent_models to list them. You may also pass a CLI executor route { "executor": "codex" | "agy" }: in this build executor codex/agy are mock preview executors, not real Codex/Agy runs, so their verdicts are mock preview verifications (review fact.mock = true) and swarm_finish requires mock_preview: true to close on them. Omit to use the configured child default or inherit the coordinator.' },
       verifier_display_name: string('Optional human label for the auto-assigned verifier, e.g. 体验验收. Defaults to "验收 · <first worker label>". Does not affect @mentions.'),
       verify: { type: 'string', enum: ['auto', 'self', 'separate'],
         description: 'Who verifies. auto (default) and separate assign one independent verifier per group of up to four workers; self lets the coordinator review reports directly without spawning a verifier.' },
@@ -112,8 +152,20 @@ export function registerSwarmTools(ctx, rt, { mode, auto } = {}) {
     }, async (args, { root, board }, signal) => {
       // Normalize explicit routes first: CLI routes become exactly { executor } and an
       // explicit-DSH marker is stripped before the batch is validated or planned.
-      const plannedWorkers = args.workers.map(worker => worker.route !== undefined
-        ? { ...worker, route: normalizeMemberRoute(worker.route) } : worker)
+      // Normalize owns paths against each worker's repository root for the same reason.
+      let fallbackOwnsRoot
+      const plannedWorkers = args.workers.map(worker => {
+        const next = worker.route !== undefined
+          ? { ...worker, route: normalizeMemberRoute(worker.route) } : { ...worker }
+        if (worker.owns !== undefined) {
+          if (worker.cwd) next.owns = normalizeOwnsList(worker.owns, repositoryRootOf(worker.cwd))
+          else {
+            if (!fallbackOwnsRoot) fallbackOwnsRoot = repositoryRootOf(workingDirectoryOf(ctx, root))
+            next.owns = normalizeOwnsList(worker.owns, fallbackOwnsRoot)
+          }
+        }
+        return next
+      })
       const explicitVerifierRoute = args.verifier_route !== undefined ? normalizeMemberRoute(args.verifier_route) : undefined
       // CLI members and isolated worktrees are mutually exclusive; reject the whole batch
       // before the worktree-tool check or any board write / activation.
@@ -195,10 +247,28 @@ export function registerSwarmTools(ctx, rt, { mode, auto } = {}) {
           ? ' Isolated worktrees are based on the session cwd. If the session cwd is not a Git repository, reassign with cwd=<checkout path>.' : '')
     })
 
-  register('swarm_board', 'Read the public roster, review status and ordered posts. Use after to continue a page.',
+  register('swarm_board', 'Read the public roster, review status and ordered posts. By default returns the latest 20 matching posts; pass after (and optional limit) to page forward from a post number.',
     boardRoles, { after: { type: 'integer', description: 'Read posts after this number, starting at 0.' },
-      member: string('Optional member filter, without @.') },
-    (args, { board }) => boardText(board, args))
+      member: string('Optional member filter, with or without leading @.'),
+      limit: { type: 'integer', description: 'Maximum number of posts to return (positive integer, default 20).' },
+      latest: { type: 'boolean', description: 'Return the newest matching posts instead of the oldest. Defaults to true when after is omitted, false when after is given.' },
+      kind: string('Optional filter by post kind, e.g. "brief", "post", "report", "review", "notice", "goal", "finish".'),
+      query: string('Optional case-insensitive substring match on post text.') },
+    (args, { board }) => {
+      if (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit <= 0)) {
+        throw new Error('limit must be a positive integer.')
+      }
+      const cleanMember = String(args.member ?? '').replace(/^@+/, '')
+      return boardText(board, {
+        after: args.after,
+        member: cleanMember || undefined,
+        limit: args.limit ?? 20,
+        latest: args.latest ?? (args.after === undefined),
+        ...(args.kind !== undefined ? { kind: args.kind } : {}),
+        ...(args.query !== undefined ? { query: args.query } : {}),
+        footer: 'tool',
+      })
+    })
 
   register('swarm_post', 'Post publicly. @name, @group and @all wake recipients. Set to explicitly when the message quotes a literal @handle.',
     allRoles, { text: string('Public message.', true), to: { type: 'array', items: { type: 'string' },
@@ -209,46 +279,69 @@ export function registerSwarmTools(ctx, rt, { mode, auto } = {}) {
       return 'Posted #' + n
     })
 
-  register('swarm_report', 'Submit work completed for the exact numbered assignment you received. After a revision, complete the replacement brief before reporting. Fill changes/checks/notRun so the board records what you actually ran and with what outcome.',
+  register('swarm_report', 'Submit work completed for the exact numbered assignment you received. After a revision, complete the replacement brief before reporting. Fill changes/checks/notRun so the board records what you actually ran and with what outcome (at least one of the three must be non-empty).',
     ['worker', 'auditor'], { brief: { type: 'integer', description: 'Required for new assignments and every revision. Use the post number of the assignment you completed.' },
       evidence: string('Result and reproducible verification evidence.', true),
-      changes: string('Optional summary of what changed: the commits you made, the files touched, or the shape of the diff.'),
+      changes: string('Summary of what changed: the commits you made, the files touched, or the shape of the diff. At least one of changes, checks or notRun is required.'),
       checks: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
         command: string('The exact command you actually ran, including the repo path it ran in.', true),
-        result: { type: 'string', enum: ['pass', 'fail', 'not_run'], description: 'What that command actually produced. Use not_run when you intended to run it but could not, and say why in notRun.' },
+        result: { type: 'string', enum: ['pass', 'fail', 'not_run'], required: true, description: 'What that command actually produced. Use not_run when you intended to run it but could not, and say why in notRun.' },
         output: string('Optional short excerpt of the output, or the value you compared against the expectation.'),
         evidenceRef: string('Optional where the full evidence lives: a file path, a post number or a link. Quote the line that matters instead of the whole log.'),
-      } }, description: 'Structured self-checks: the commands you actually ran, their real outcome, and where the evidence is. At least one entry; leave the whole field out only when nothing was run, and then say why in notRun.' },
-      notRun: string('Optional: what you did not run and why (environment, scope, time). Silence here reads as "all done" when it is not.') },
+      } }, description: 'Structured self-checks: the commands you actually ran, their real outcome (result is required per entry), and where the evidence is. Provide a non-empty array when you ran checks; leave the field out only when you explain in notRun what was not run.' },
+      notRun: string('What you did not run and why (environment, scope, time). Required when both changes and checks are omitted — at least one of changes, checks or notRun must be non-empty, and omitting all three silently claims everything was done.') },
     async (args, { root, board, member }) => {
+      const hasChanges = typeof args.changes === 'string' && args.changes.trim().length > 0
+      const hasChecks = Array.isArray(args.checks) && args.checks.length > 0
+      const hasNotRun = typeof args.notRun === 'string' && args.notRun.trim().length > 0
+      if (!hasChanges && !hasChecks && !hasNotRun) {
+        throw new Error('swarm_report requires at least one non-empty field among changes, checks, or notRun: state what changed, which checks you ran, or why nothing was run.')
+      }
       const n = board.posts.length + 1
       await rt.publish(root, board.id, report(board, member, args.evidence, args.brief,
         { changes: args.changes, checks: args.checks, notRun: args.notRun }))
       return `Report #${n} submitted to @${member.reviewer}. End this turn to wait for feedback.`
     })
 
-  register('swarm_review', 'Record your independent check of one exact report. changes wakes the author; pass updates the coordinator. Every verdict carries a verification array: one entry per claim you checked.',
-      ['verifier', 'coordinator'], { worker: string('Worker handle without @.', true), report: { type: 'integer', required: true,
+  register('swarm_review', 'Record your independent check of one exact report. changes wakes the author; pass updates the coordinator and (for workers with acceptance checks) requires every acceptance command to be covered in verification commands. Every verdict carries a verification array: one entry per claim you checked.',
+      ['verifier', 'coordinator'], { worker: string('Worker handle, with or without leading @.', true), report: { type: 'integer', required: true,
       description: 'Current numbered report checked.' }, verdict: { type: 'string', enum: ['changes', 'pass'], required: true },
       evidence: string('What you inspected or ran, actual outcome, and specific defects if any. A verdict with no substance ("ok", "done") cannot be told apart from a rubber stamp.', true),
       verification: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
         claim: string('One claim from the report that this verdict actually depends on.', true),
-        method: { type: 'string', enum: ['rerun', 'inspect'], description: 'rerun: you executed the command or check again; inspect: you read the artifact and reasoned about it.' },
-        command: string('Optional: the exact command when method is rerun, including the repo path and the commit it ran at.'),
+        method: { type: 'string', enum: ['rerun', 'inspect'], required: true, description: 'rerun: you executed the command or check again (command is then required and non-empty); inspect: you read the artifact and reasoned about it.' },
+        command: string('The exact command when method is "rerun" — required non-empty string in that case, including the repo path and the commit it ran at. Optional when method is "inspect".'),
         observed: string('What you actually saw — the output, the line, the behaviour. Not what the report promised.', true),
-        outcome: { type: 'string', enum: ['confirmed', 'refuted', 'unverified'], description: 'confirmed: you saw it hold; refuted: you saw it fail; unverified: you could not check it. A pass verdict needs at least one confirmed entry.' },
-      } }, description: 'Required. One entry per claim you checked: claim, method, command, observed, outcome. This is what makes a pass auditable; an empty or missing array is rejected.' },
-      residualRisk: string('Required. The one risk you did NOT cover — what a reader should still doubt after your pass. Naming it is what keeps a pass honest.', true) },
+        outcome: { type: 'string', enum: ['confirmed', 'refuted', 'unverified'], required: true, description: 'confirmed: you saw it hold; refuted: you saw it fail; unverified: you could not check it. A pass verdict needs at least one confirmed entry.' },
+      } }, description: 'Required. One entry per claim you checked: claim, method, observed and outcome are required on every entry, and command is required when method is rerun. This is what makes a pass auditable; an empty or missing array is rejected.' },
+      residualRisk: string('Required (at least 8 characters). The one risk you did NOT cover — what a reader should still doubt after your pass. Naming it is what keeps a pass honest.', true) },
       async (args, { root, board, member }) => {
-      await rt.publish(root, board.id, review(board, member, args))
+      const cleanWorker = String(args.worker ?? '').replace(/^@+/, '')
+      const target = byName(board, cleanWorker)
+      const delta = review(board, member, { ...args, worker: cleanWorker })
+      if (args.verdict === 'pass' && Array.isArray(target.acceptance) && target.acceptance.length > 0) {
+        const verifiedCommands = new Set((Array.isArray(args.verification) ? args.verification : [])
+          .filter(entry => entry && typeof entry === 'object' && typeof entry.command === 'string')
+          .map(entry => entry.command.trim())
+          .filter(Boolean))
+        const missing = target.acceptance
+          .map(item => String(item?.command ?? '').trim())
+          .filter(command => command && !verifiedCommands.has(command))
+        if (missing.length) {
+          throw new Error('A pass verdict must cover every declared acceptance command in verification commands '
+            + '(method: "rerun", non-empty command matching the acceptance command). Missing acceptance command(s): '
+            + missing.join(' | '))
+        }
+      }
+      await rt.publish(root, board.id, delta)
       return 'Recorded ' + args.verdict + ' for #' + args.report
     })
 
-  register('swarm_manage', 'Replace a worker’s brief (revise invalidates prior approval), retire a member, or change a waiting member’s authorized DSH model.',
-    lead, { action: { type: 'string', enum: ['revise', 'remove', 'model'], required: true }, member: string('Member handle without @.', true),
+  register('swarm_manage', 'Replace a member’s brief, file ownership or acceptance checks (revise invalidates prior approval; supports workers and auditors), retire a member (remove), change a waiting member’s authorized DSH model (model), or resume a paused member in place (recover). recover also accepts a waiting member with queued undelivered work and supports worker, verifier and auditor members; CLI mock executor members cannot be resumed in place.',
+    lead, { action: { type: 'string', enum: ['revise', 'remove', 'model', 'recover'], required: true }, member: string('Member handle, with or without leading @.', true),
       brief: string('Complete replacement brief for revise.'),
       owns: { type: 'array', items: { type: 'string' },
-        description: 'For revise: replace this worker’s file ownership. Rejected when it collides with another live member. Omit to keep the current ownership.' },
+        description: 'For revise: replace this worker’s file ownership. Paths are normalized relative to the repository root. Rejected when it collides with another live member. Omit to keep the current ownership.' },
       acceptance: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
         command: string('Exact command the verifier can run, including the absolute repo path.', true),
         expect: string('The output or exit condition that proves it.', true),
@@ -257,13 +350,32 @@ export function registerSwarmTools(ctx, rt, { mode, auto } = {}) {
         description: 'For remove: retire even though this worker still has an unreviewed report. The report is voided explicitly and recorded on the board — review it first when you can.' },
       route: dshRoute },
     async (args, { root, board }, signal) => {
+      const cleanMember = String(args.member ?? '').replace(/^@+/, '')
       if (args.action === 'revise') {
-        await rt.publish(root, board.id, revise(board, LEAD, byName(board, args.member), args.brief, undefined,
-          { owns: args.owns, acceptance: args.acceptance }))
+        const target = byName(board, cleanMember)
+        let owns
+        if (args.owns !== undefined) {
+          const dir = target.checkout?.path ?? target.cwd ?? workingDirectoryOf(ctx, root)
+          owns = normalizeOwnsList(args.owns, repositoryRootOf(dir))
+        }
+        await rt.publish(root, board.id, revise(board, LEAD, target, args.brief, undefined,
+          { owns, acceptance: args.acceptance }))
       }
-      else if (args.action === 'remove') await rt.remove(root, board, args.member, { voidReports: args.void_reports === true })
-      else await switchModel(rt, root, board, args.member, args.route, signal, false)
-      return 'Updated @' + args.member
+      else if (args.action === 'remove') await rt.remove(root, board, cleanMember, { voidReports: args.void_reports === true })
+      else if (args.action === 'recover') {
+        const target = byName(board, cleanMember)
+        const currentBoard = typeof rt.board === 'function' ? rt.board(root) : board
+        const liveMember = currentBoard.members.find(item => item.id === target.id) ?? target
+        const pending = pendingForMember(currentBoard, liveMember)
+        if (!canResume(currentBoard, liveMember, pending)) {
+          throw new Error(`Cannot recover @${target.name} in place (state: ${liveMember.state}): only a paused member, `
+            + 'or a waiting member with queued undelivered work, can be recovered.')
+        }
+        const result = await rt.recoverMember(root, currentBoard, liveMember, recoveryTicket(liveMember, pending))
+        return `Recovered @${target.name} (${result.status}).`
+      }
+      else await switchModel(rt, root, board, cleanMember, args.route, signal, false)
+      return 'Updated @' + cleanMember
     })
 
   register('swarm_finish', 'Close the Whale Pod after independent verification of each current worker report. Then present the result to the user.',
@@ -278,7 +390,21 @@ export function registerSwarmTools(ctx, rt, { mode, auto } = {}) {
       seam_repo: string('Absolute path of the repository the merge commit lives in. Needed when the round happened outside the session cwd; the commit is checked against it.'),
       no_repo_reason: string('Required when the session working directory is not a git repository: why this round needs no version control. Recorded on the board. If omitted, the reason recorded by swarm_assign is reused.'),
       rewrite_reason: string('Required when this round reset or amended commits: why that was deliberate. Recorded on the board.'),
+      mock_preview: { type: 'boolean',
+        description: 'Set true to close a simulation round whose passing reviews are mock preview verifications (review fact.mock === true, e.g. CLI mock executors). Marked on the finish fact; never set for a real verified delivery.' },
     }, (args, { root, board }) => {
+      const history = indexHistory(board)
+      const mockPassed = board.members
+        .filter(item => item.role === 'worker' && item.state !== 'killed')
+        .filter(item => {
+          const facts = history.forMember(item)
+          return currentPass(item, facts) && reviewOf(facts.review)?.mock === true
+        })
+        .map(item => '@' + item.name)
+      if (mockPassed.length && args.mock_preview !== true) {
+        throw new Error(`Worker ${mockPassed.join(', ')} has only mock preview verification, not a real verified pass. `
+          + 'Run real verification, or pass mock_preview: true to close a simulation round.')
+      }
       // 没有仓库时，「worker 必须提交」「合并线冒烟」「owns 冲突检测」全都无处落地——
       // 一整夜的项目开发可以就这么裸奔过去（真实发生过）。这里不猜「像不像项目开发」，
       // 而是要求显式交代：工作目录不是 git 仓库时，收队必须说明为什么不需要版本控制，
@@ -327,7 +453,13 @@ export function registerSwarmTools(ctx, rt, { mode, auto } = {}) {
         repo: args.seam_repo, ...(noRepoReason ? { noRepoReason } : {}),
         ...(rewriteReason ? { rewriteReason } : {}),
       }, resolveSeamRepo(board.members, args.seam_repo, repo))
-      rt.close(root, board, finish(board, args.summary, seam))
+      const delta = finish(board, args.summary, seam)
+      if (args.mock_preview === true) {
+        for (const post of delta.posts ?? []) {
+          if (post?.fact?.type === 'finish') post.fact.mock = true
+        }
+      }
+      rt.close(root, board, delta)
       return 'Whale Pod complete. Deliver the verified summary to the user.'
     })
 

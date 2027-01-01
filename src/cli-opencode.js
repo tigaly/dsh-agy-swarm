@@ -9,6 +9,7 @@ import { CLI_PERMISSIONS, DEFAULT_CLI_PERMISSION } from './cli-mock.js'
 import { resolveCliBinary, runCli, sanitizeCliEnv } from './cli-runner.js'
 
 export const OPENCODE_AGENT_ID = 'whale-pod'
+export const OPENCODE_PREFLIGHT_TIMEOUT_MS = 30_000
 
 // Read-only policy: deny everything first, explicitly deny every mutating or
 // command-executing action, then allow only read-only tools. Explicit denies
@@ -51,6 +52,7 @@ export function opencodePermissionRules(permission = DEFAULT_CLI_PERMISSION) {
 export function opencodeConfig(permission = DEFAULT_CLI_PERMISSION) {
   const rules = opencodePermissionRules(permission)
   return {
+    update: 'disable',
     ...(rules.length ? { permissions: copyRules(rules) } : {}),
     agents: {
       [OPENCODE_AGENT_ID]: {
@@ -107,6 +109,96 @@ export function opencodeRunEnv(source = process.env, configContent) {
   const env = opencodeBaseEnv(source)
   if (typeof configContent === 'string' && configContent !== '') env.OPENCODE_CONFIG_CONTENT = configContent
   return env
+}
+
+function wildcardRegex(pattern) {
+  const source = String(pattern ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/\\\*/g, '.*').replace(/\\\?/g, '.')
+  return new RegExp('^' + source + '$', 'i')
+}
+
+/** Last-match-wins evaluation of OpenCode permission rules, matching its documented semantics. */
+export function evaluateOpencodePermission(permissions, action, resource) {
+  let effect = 'ask'
+  for (const rule of Array.isArray(permissions) ? permissions : []) {
+    if (!rule || typeof rule !== 'object') continue
+    if (wildcardRegex(rule.action).test(action) && wildcardRegex(rule.resource).test(resource)) effect = rule.effect
+  }
+  return effect
+}
+
+function unverified(message, code = 'OPENCODE_POLICY_UNVERIFIED') {
+  return Object.assign(new Error(message), { code })
+}
+
+/**
+ * Fail-closed check of `opencode debug agents --standalone` output. A config
+ * parse error silently drops the injected document and falls back to the
+ * default allow-all agent, so read-only mode must prove its denies are in the
+ * effective `whale-pod` policy before the real run starts.
+ */
+export function assertOpencodeReadOnlyPolicy(stdout) {
+  const raw = String(stdout ?? '').replace(/^\uFEFF/, '')
+  let agents
+  try { agents = JSON.parse(raw) } catch {
+    const start = raw.indexOf('['), end = raw.lastIndexOf(']')
+    try { agents = start >= 0 && end > start ? JSON.parse(raw.slice(start, end + 1)) : null } catch { agents = null }
+  }
+  if (!Array.isArray(agents)) {
+    throw unverified('OpenCode read-only policy preflight could not read the agent list; refusing to run.')
+  }
+  const agent = agents.find(item => item && item.id === OPENCODE_AGENT_ID)
+  if (!agent) {
+    throw unverified(`OpenCode read-only policy preflight: agent "${OPENCODE_AGENT_ID}" was not loaded; refusing to run without enforced permissions.`)
+  }
+  const permissions = Array.isArray(agent.permissions) ? agent.permissions : []
+  const required = [
+    ['edit', 'src/file.js', 'deny'],
+    ['edit', 'C:\\outside\\file.txt', 'deny'],
+    ['shell', 'echo hello', 'deny'],
+    ['subagent', 'general', 'deny'],
+    ['execute', '*', 'deny'],
+    ['external_directory', '*', 'deny'],
+    ['some_mcp_server_tool', '*', 'deny'],
+    ['read', 'src/app.js', 'allow'],
+    ['read', 'README.md', 'allow'],
+    ['read', '.env.example', 'allow'],
+    ['glob', '*.js', 'allow'],
+    ['grep', 'TODO', 'allow'],
+  ]
+  for (const [action, resource, expected] of required) {
+    const actual = evaluateOpencodePermission(permissions, action, resource)
+    if (actual !== expected) {
+      throw unverified(`OpenCode read-only policy preflight: ${action} ${resource} resolves to "${actual}" instead of "${expected}"; refusing to run.`)
+    }
+  }
+  for (const resource of ['.env', '.env.local']) {
+    if (evaluateOpencodePermission(permissions, 'read', resource) === 'allow') {
+      throw unverified(`OpenCode read-only policy preflight: read ${resource} is allowed; refusing to run.`)
+    }
+  }
+  return { agent, permissions }
+}
+
+export async function verifyOpencodeReadOnlyPolicy({ bin, env, cwd, signal, spawnImpl, killImpl, timeoutMs } = {}) {
+  const limit = Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? Math.min(timeoutMs, OPENCODE_PREFLIGHT_TIMEOUT_MS)
+    : OPENCODE_PREFLIGHT_TIMEOUT_MS
+  const result = await runCli(bin, ['--standalone', 'debug', 'agents'], {
+    cwd, env, signal, spawnImpl, killImpl, timeoutMs: limit,
+  })
+  if (result.aborted) {
+    const error = new Error('The OpenCode policy preflight was aborted.')
+    error.name = 'AbortError'
+    error.code = 'ABORT_ERR'
+    throw error
+  }
+  if (result.timedOut) throw unverified('OpenCode read-only policy preflight timed out; refusing to run.', 'OPENCODE_POLICY_TIMEOUT')
+  if (!result.ok || result.stdoutTruncated) {
+    const detail = String(result.stderr || ('debug agents exited with ' + result.exitCode)).trim().slice(0, 300)
+    throw unverified('OpenCode read-only policy preflight failed: ' + detail)
+  }
+  return assertOpencodeReadOnlyPolicy(result.stdout)
 }
 
 export function buildOpencodeInvocation(request = {}) {
@@ -203,10 +295,19 @@ export function parseOpencodeStream(stdout) {
     error.errorType = errorInfo.type
     throw error
   }
+  // OpenCode emits one `text` stream per assistant text part. The final answer
+  // belongs to the last assistant message (messageID) that has non-empty text;
+  // earlier messages are narration around tool calls.
   let finalText = ''
-  for (let index = order.length - 1; index >= 0; index--) {
-    const record = order[index]
-    if (record.kind === 'text' && record.text.trim()) { finalText = record.text; break }
+  const messages = new Map()
+  for (const record of order) {
+    if (record.kind !== 'text') continue
+    if (!messages.has(record.messageID)) messages.set(record.messageID, [])
+    messages.get(record.messageID).push(record)
+  }
+  for (const records of messages.values()) {
+    const answer = records.map(record => record.text).join('')
+    if (answer.trim()) finalText = answer.trim()
   }
   if (!finalText.trim()) {
     const error = new Error('OpenCode returned an empty final answer.')
@@ -241,11 +342,20 @@ export function createOpencodeExecutor(options = {}) {
         ? request.allowUnsandboxedOpencode
         : options.allowUnsandboxedOpencode
       const invocation = buildOpencodeInvocation({ ...request, allowUnsandboxedOpencode: allowUnsandboxedOpencode === true })
-      const result = await runCli(options.bin ?? probe.path, invocation.args, {
+      const bin = options.bin ?? probe.path
+      const env = opencodeRunEnv(source, invocation.configContent)
+      if (invocation.permission === 'read-only') {
+        await verifyOpencodeReadOnlyPolicy({
+          bin, env, cwd: invocation.cwd, signal,
+          spawnImpl: options.spawnImpl, killImpl: options.killImpl,
+          timeoutMs: options.timeoutMs ?? request.timeoutMs,
+        })
+      }
+      const result = await runCli(bin, invocation.args, {
         cwd: invocation.cwd,
         stdin: invocation.stdin,
         signal,
-        env: opencodeRunEnv(source, invocation.configContent),
+        env,
         timeoutMs: options.timeoutMs ?? request.timeoutMs,
         spawnImpl: options.spawnImpl,
         killImpl: options.killImpl,

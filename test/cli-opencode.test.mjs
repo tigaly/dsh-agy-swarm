@@ -9,8 +9,9 @@ import { listCliModels, parseCliCatalog, assertCatalogSelection } from '../src/c
 import { isCliExecutor, isMockCliExecutor, assertCliAvailable, normalizeMemberRoute } from '../src/cli-mock.js'
 import { cliSelection, isCliModelId, isOpencodeModelId } from '../src/cli-models.js'
 import {
-  OPENCODE_AGENT_ID, assertOpencodePermissionAllowed, buildOpencodeInvocation, createOpencodeExecutor,
-  opencodeBaseEnv, opencodeConfig, opencodePermissionRules, opencodeRunEnv, parseOpencodeStream, probeOpencode,
+  OPENCODE_AGENT_ID, assertOpencodePermissionAllowed, assertOpencodeReadOnlyPolicy, buildOpencodeInvocation,
+  createOpencodeExecutor, evaluateOpencodePermission, opencodeBaseEnv, opencodeConfig, opencodePermissionRules,
+  opencodeRunEnv, parseOpencodeStream, probeOpencode,
 } from '../src/cli-opencode.js'
 import { normalizeConfig } from '../src/config.js'
 
@@ -182,6 +183,7 @@ test('parseOpencodeStream concatenates text deltas per part and takes the last n
     line({ type: 'text', timestamp: 9, sessionID: 'ses_1', part: { id: 't2', messageID: 'm2', type: 'text', text: '   ' } }),
     line({ type: 'text', timestamp: 10, sessionID: 'ses_1', part: { id: 't3', messageID: 'm2', type: 'text', text: '```json\n{"type":"report",' } }),
     line({ type: 'text', timestamp: 11, sessionID: 'ses_1', part: { id: 't3', messageID: 'm2', type: 'text', text: '"brief":2,"evidence":"ok"}\n```' } }),
+    line({ type: 'text', timestamp: 11, sessionID: 'ses_1', part: { id: 't3b', messageID: 'm2', type: 'text', text:'\n[final]' } }),
     line({ type: 'background_wait', timestamp: 12, sessionID: 'ses_1', jobs: [] }),
     line({ type: 'retry', timestamp: 13, sessionID: 'ses_1', attempt: 1 }),
     line({ type: 'step_finish', timestamp: 14, sessionID: 'ses_1', part: { id: 's2', type: 'step-finish', messageID: 'm2', reason: 'stop', cost: 0.01, tokens: { input: 2, output: 3 } } }),
@@ -191,11 +193,11 @@ test('parseOpencodeStream concatenates text deltas per part and takes the last n
     '',
   ].join('\n')
   const parsed = parseOpencodeStream(stdout)
-  assert.equal(parsed.finalText, '```json\n{"type":"report","brief":2,"evidence":"ok"}\n```')
+  assert.equal(parsed.finalText, '```json\n{"type":"report","brief":2,"evidence":"ok"}\n```\n[final]')
   assert.equal(parsed.sessionId, 'ses_1')
   assert.equal(parsed.toolCalls, 1)
   assert.equal(parsed.steps, 2)
-  assert.equal(parsed.events, 16)
+  assert.equal(parsed.events, 17)
   assert.equal(parsed.badLines, 2)
   assert.equal(parsed.stepFinish.cost, 0.01)
 })
@@ -211,10 +213,51 @@ test('parseOpencodeStream fails closed on error events, empty output, malformed-
   assert.throws(() => parseOpencodeStream(line({ type: 'reasoning', part: { id: 'p', messageID: 'm', text: 'only thoughts' } })), /empty final answer/)
 })
 
+test('read-only preflight fails closed when the injected policy is missing, allow-all or overridden', () => {
+  const base = [
+    { action: '*', resource: '*', effect: 'allow' },
+    { action: 'read', resource: '*.env', effect: 'ask' },
+    { action: 'read', resource: '*.env.*', effect: 'ask' },
+    { action: 'read', resource: '*.env.example', effect: 'allow' },
+  ]
+  const rules = opencodePermissionRules('read-only')
+  const agents = permissions => JSON.stringify([
+    { id: 'build', mode: 'primary', permissions: base },
+    { id: OPENCODE_AGENT_ID, mode: 'primary', permissions },
+  ])
+  assert.doesNotThrow(() => assertOpencodeReadOnlyPolicy(agents([...base, ...rules, ...rules, { action: 'browser', resource: '*', effect: 'deny' }])))
+  assert.doesNotThrow(() => assertOpencodeReadOnlyPolicy('warning: noise\n' + agents([...base, ...rules, ...rules]) + '\n'))
+  assert.throws(() => assertOpencodeReadOnlyPolicy('not json'), /could not read the agent list/)
+  assert.throws(() => assertOpencodeReadOnlyPolicy(JSON.stringify([{ id: 'build', permissions: rules }])), /was not loaded/)
+  assert.throws(() => assertOpencodeReadOnlyPolicy(agents([...base, { action: 'edit', resource: '*', effect: 'deny' }])),
+    /shell echo hello resolves to "allow" instead of "deny"/)
+  assert.throws(() => assertOpencodeReadOnlyPolicy(agents([...base, ...rules, ...rules, { action: 'edit', resource: '*', effect: 'allow' }])),
+    /edit src\/file\.js resolves to "allow" instead of "deny"/)
+  assert.throws(() => assertOpencodeReadOnlyPolicy(agents([...base, ...rules, ...rules, { action: 'read', resource: '*.env*', effect: 'allow' }])),
+    /read \.env is allowed/)
+  assert.equal(evaluateOpencodePermission([], 'edit', 'x'), 'ask')
+  assert.equal(evaluateOpencodePermission([{ action: 'edit', resource: '*', effect: 'deny' }], 'edit', 'x'), 'deny')
+  assert.equal(evaluateOpencodePermission([{ action: 'read', resource: '*.env', effect: 'allow' }], 'read', '.env'), 'allow')
+})
+
 function fakeOpencodeScript() {
   return [
     "const fs = require('fs')",
     "const path = require('path')",
+    "if (process.argv.includes('debug')) {",
+    "  const cfg = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || '{}')",
+    "  const whale = (cfg.agents && cfg.agents['whale-pod']) || {}",
+    "  const base = [",
+    "    { action: '*', resource: '*', effect: 'allow' },",
+    "    { action: 'read', resource: '*.env', effect: 'ask' },",
+    "    { action: 'read', resource: '*.env.*', effect: 'ask' },",
+    "    { action: 'read', resource: '*.env.example', effect: 'allow' },",
+    "  ]",
+    "  const permissions = [...base, ...(cfg.permissions || []), ...(whale.permissions || []), { action: 'browser', resource: '*', effect: 'deny' }]",
+    "  fs.writeFileSync(path.join(__dirname, 'preflight.json'), JSON.stringify(process.argv.slice(2)))",
+    "  process.stdout.write(JSON.stringify([{ id: 'build', mode: 'primary', permissions: base }, { id: 'whale-pod', mode: whale.mode || 'primary', permissions }]))",
+    "  process.exit(0)",
+    "}",
     "const stdin = fs.readFileSync(0, 'utf8')",
     "const record = { argv: process.argv.slice(2), cwd: process.cwd(), stdin, env: {",
     "  config: process.env.OPENCODE_CONFIG_CONTENT,",
@@ -277,6 +320,9 @@ test('createOpencodeExecutor spawns a real fake opencode executable with stdin p
   assert.match(result.finalText, /"evidence":"ok"/)
   assert.equal(result.sessionId, 'ses_fake')
   assert.equal(result.steps, 1)
+  const preflight = JSON.parse(readFileSync(join(fake.dir, 'preflight.json'), 'utf8'))
+  assert.ok(preflight.includes('debug') && preflight.includes('agents') && preflight.includes('--standalone'),
+    'read-only runs verify the injected policy with debug agents before run')
   const record = JSON.parse(readFileSync(join(fake.dir, 'record.json'), 'utf8'))
   assert.deepEqual(record.argv, [
     'run', '--standalone', '--archived', '--format', 'json', '--agent', OPENCODE_AGENT_ID,
@@ -320,41 +366,53 @@ test('createOpencodeExecutor spawns a real fake opencode executable with stdin p
 
 test('createOpencodeExecutor fails closed on error events, non-zero exit, empty/bad output, aborts and timeouts', async () => {
   const env = { ...process.env, WHALE_OPENCODE_BIN: process.execPath }
-  const invoke = async (child, request = {}, options = {}) => createOpencodeExecutor({
-    bin: process.execPath, env, spawnImpl: () => child, ...options,
-  }).invoke({ permission: 'read-only', prompt: 'x', ...request }, new AbortController().signal)
+  const base = [
+    { action: '*', resource: '*', effect: 'allow' },
+    { action: 'read', resource: '*.env', effect: 'ask' },
+    { action: 'read', resource: '*.env.*', effect: 'ask' },
+    { action: 'read', resource: '*.env.example', effect: 'allow' },
+  ]
+  const rules = opencodePermissionRules('read-only')
+  const agents = JSON.stringify([{ id: OPENCODE_AGENT_ID, mode: 'primary', permissions: [...base, ...rules, ...rules] }])
+  const invoke = async (child, request = {}, options = {}) => {
+    const { spawnImpl, ...rest } = options
+    const dispatch = spawnImpl ?? ((bin, args) => args.includes('debug') ? fakeChild({ stdout: agents })
+      : typeof child === 'function' ? child() : child)
+    return createOpencodeExecutor({ bin: process.execPath, env, ...rest, spawnImpl: dispatch })
+      .invoke({ permission: 'read-only', prompt: 'x', ...request }, new AbortController().signal)
+  }
 
-  const errored = await invoke(fakeChild({ stdout: line({ type: 'error', timestamp: 1, sessionID: '', error: { type: 'provider.no-route', message: 'No route for model' } }), code: 0 }))
+  const errored = await invoke(() => fakeChild({ stdout: line({ type: 'error', timestamp: 1, sessionID: '', error: { type: 'provider.no-route', message: 'No route for model' } }), code: 0 }))
   assert.equal(errored.ok, false)
   assert.equal(errored.mock, false)
   assert.equal(errored.executor, 'opencode')
   assert.equal(errored.finalText, '')
   assert.match(errored.stderr, /OpenCode error \(provider\.no-route\): No route for model/)
 
-  const failedExit = await invoke(fakeChild({ stdout: line({ type: 'text', part: { id: 'p', messageID: 'm', text: 'looks fine' } }), code: 3 }))
+  const failedExit = await invoke(() => fakeChild({ stdout: line({ type: 'text', part: { id: 'p', messageID: 'm', text: 'looks fine' } }), code: 3 }))
   assert.equal(failedExit.ok, false)
   assert.equal(failedExit.exitCode, 3)
   assert.equal(failedExit.mock, false)
   assert.equal(failedExit.finalText, '')
 
-  const empty = await invoke(fakeChild({ stdout: '', code: 0 }))
+  const empty = await invoke(() => fakeChild({ stdout: '', code: 0 }))
   assert.equal(empty.ok, false)
   assert.equal(empty.mock, false)
   assert.match(empty.stderr, /empty output/)
 
-  const malformed = await invoke(fakeChild({ stdout: 'not json\n{broken\n', code: 0 }))
+  const malformed = await invoke(() => fakeChild({ stdout: 'not json\n{broken\n', code: 0 }))
   assert.equal(malformed.ok, false)
   assert.match(malformed.stderr, /no valid JSON events/)
 
-  const child = hangingChild()
   const controller = new AbortController()
-  setTimeout(() => controller.abort(), 10)
+  const dispatch = (bin, args) => args.includes('debug') ? fakeChild({ stdout: agents }) : hangingChild()
+  setTimeout(() => controller.abort(), 30)
   await assert.rejects(createOpencodeExecutor({
-    bin: process.execPath, env, spawnImpl: () => child, killImpl: c => { setTimeout(() => c.emit('close', null, 'SIGKILL'), 5) },
+    bin: process.execPath, env, spawnImpl: dispatch, killImpl: c => { setTimeout(() => c.emit('close', null, 'SIGKILL'), 5) },
   }).invoke({ permission: 'read-only', prompt: 'x' }, controller.signal), { name: 'AbortError' })
 
-  const timed = await invoke(hangingChild(), {}, {
-    timeoutMs: 20, killImpl: c => { setTimeout(() => c.emit('close', null, 'SIGKILL'), 5) },
+  const timed = await invoke(() => hangingChild(), {}, {
+    timeoutMs: 80, killImpl: c => { setTimeout(() => c.emit('close', null, 'SIGKILL'), 5) },
   })
   assert.equal(timed.ok, false)
   assert.equal(timed.timedOut, true)
